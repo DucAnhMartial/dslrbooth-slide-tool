@@ -73,7 +73,28 @@ export const FIELD_CAPS = {
   qr_cta_text: 60,
   guest_name_template: 2_000,
   custom_css: 20_000,
+  /** D999.2-14: the whole serialised caption_items payload. Matched to
+   *  custom_css deliberately — both end up inside the same <style> block. */
+  caption_items: 20_000,
 } as const;
+
+/**
+ * D999.2-14's per-item caps. Separate from FIELD_CAPS because these bound the
+ * MEMBERS of one item rather than a form field: the form posts one JSON
+ * string, so FIELD_CAPS.caption_items alone would let 25 items each smuggle a
+ * 700-character CSS blob past a check that only looked at the total.
+ */
+export const CAPTION_ITEM_CAPS = { items: 25, text: 200, css: 500 } as const;
+/** D999.2-07: honoured in random mode only. */
+export const CAPTION_WEIGHT_RANGE = { min: 1, max: 10 } as const;
+/** D999.2-08: percent of the computed caption size. */
+export const CAPTION_SIZE_RANGE = { min: 50, max: 200 } as const;
+export const CAPTION_FONTS = ['system-ui', 'be-vietnam-pro', 'lora'] as const;
+export const CAPTION_POSITIONS = [
+  'top-left', 'top-center', 'top-right',
+  'middle-left', 'middle-center', 'middle-right',
+  'bottom-left', 'bottom-center', 'bottom-right',
+] as const;
 
 /** How many photos the slideshow holds. */
 export const PHOTO_COUNT_RANGE = { min: 1, max: 50 } as const;

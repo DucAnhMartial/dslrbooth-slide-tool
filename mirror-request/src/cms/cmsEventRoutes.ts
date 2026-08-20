@@ -14,9 +14,14 @@ import {
   PHOTO_COUNT_RANGE,
   BACKGROUND_OVERLAY_RANGE,
   PHOTO_DURATION_RANGE,
+  CAPTION_ITEM_CAPS,
+  CAPTION_WEIGHT_RANGE,
+  CAPTION_SIZE_RANGE,
+  CAPTION_FONTS,
+  CAPTION_POSITIONS,
   SAVE_ERROR,
 } from './cmsEventPages';
-import type { EventConfig } from '../types';
+import type { EventConfig, CaptionItem } from '../types';
 import type { EventSummary, EventUpdatePatch } from '../state/localStore';
 
 const log = labelLogger('cms');
@@ -130,6 +135,101 @@ const customCssField: FieldValidator = (raw) => {
 };
 
 /**
+ * D999.2-01/D999.2-09/D999.2-14: the whole caption list, validated as ONE
+ * value.
+ *
+ * The form posts a single JSON string, and this returns either the canonical
+ * re-serialisation of a fully valid list or `undefined`. `undefined` makes the
+ * surrounding save refuse the ENTIRE patch, which is the behaviour every other
+ * field here already has and the reason an operator never gets a half-applied
+ * event.
+ *
+ * Two properties are load-bearing and easy to lose in a later edit:
+ *
+ *   1. What gets stored is what THIS function built, never the caller's
+ *      string. Echoing the raw body back into the column would store members
+ *      this contract does not name and would preserve whatever whitespace,
+ *      key order or duplicate keys the sender chose.
+ *   2. `css` is a DECLARATION LIST, so a brace is refused outright. The
+ *      renderer wraps the value in a generated rule keyed by item index; a
+ *      value containing `}` would close that rule and let one caption restyle
+ *      the whole screen. This is not an XSS boundary — style text reaches the
+ *      page through textContent (slidesPage.ts:296) — it is a scope boundary,
+ *      and it is cheaper to enforce with one character class than to parse CSS.
+ */
+const captionItemsField: FieldValidator = (raw) => {
+  if (typeof raw !== 'string') return undefined;
+  const source = raw.trim();
+  // An absent or empty box is a valid, meaningful state: D999.2-01 says an
+  // empty list falls back to guestNameTemplate.
+  if (source === '' || source === '[]') return '[]';
+  if (source.length > FIELD_CAPS.caption_items) return undefined;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length > CAPTION_ITEM_CAPS.items) return undefined;
+
+  const items: CaptionItem[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
+    const row = entry as Record<string, unknown>;
+
+    if (typeof row.text !== 'string') return undefined;
+    const text = row.text.trim();
+    if (text.length === 0 || text.length > CAPTION_ITEM_CAPS.text) return undefined;
+    const item: CaptionItem = { text };
+
+    if (row.enabled !== undefined) {
+      if (typeof row.enabled !== 'boolean') return undefined;
+      item.enabled = row.enabled;
+    }
+    if (row.position !== undefined) {
+      if (!CAPTION_POSITIONS.includes(row.position as (typeof CAPTION_POSITIONS)[number])) return undefined;
+      item.position = row.position as CaptionItem['position'];
+    }
+    if (row.weight !== undefined) {
+      if (
+        typeof row.weight !== 'number' || !Number.isInteger(row.weight) ||
+        row.weight < CAPTION_WEIGHT_RANGE.min || row.weight > CAPTION_WEIGHT_RANGE.max
+      ) return undefined;
+      item.weight = row.weight;
+    }
+    if (row.font !== undefined) {
+      if (!CAPTION_FONTS.includes(row.font as (typeof CAPTION_FONTS)[number])) return undefined;
+      item.font = row.font as CaptionItem['font'];
+    }
+    if (row.size !== undefined) {
+      if (
+        typeof row.size !== 'number' || !Number.isInteger(row.size) ||
+        row.size < CAPTION_SIZE_RANGE.min || row.size > CAPTION_SIZE_RANGE.max
+      ) return undefined;
+      item.size = row.size;
+    }
+    if (row.css !== undefined) {
+      if (typeof row.css !== 'string' || row.css.length > CAPTION_ITEM_CAPS.css) return undefined;
+      if (/[{}]/.test(row.css)) return undefined;
+      if (/@import\b/i.test(row.css)) return undefined;
+      const css = row.css.trim();
+      if (css) item.css = css;
+    }
+    items.push(item);
+  }
+
+  const canonical = JSON.stringify(items);
+  // A backstop, not a gate: the per-item caps already bound the total at
+  // roughly 18.2k (25 x (200 text + 500 css + overhead)), inside the 20k
+  // budget, so this cannot be reached through input that is legal item by
+  // item. It stays because the two sets of caps are separate constants that a
+  // later edit can push out of step — caption-items-validator.test.ts pins
+  // that relationship, and this line is what makes the drift fail closed.
+  return canonical.length <= FIELD_CAPS.caption_items ? canonical : undefined;
+};
+
+/**
  * Exactly six hex digits after a `#`, and nothing else.
  *
  * These values are written into CSS custom properties on the room screen, so
@@ -206,6 +306,7 @@ const FIELD_VALIDATORS: Record<string, FieldValidator> = {
   caption_position: enumField(['top-left', 'top-center', 'top-right', 'middle-left', 'middle-center', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right']),
   photo_fit: enumField(['contain', 'cover', 'contain_blur']),
   caption_mode: enumField(['sequential', 'random']),
+  caption_items: captionItemsField,
   custom_css: customCssField,
 };
 

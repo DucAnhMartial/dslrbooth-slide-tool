@@ -122,6 +122,12 @@ export interface EventConfig {
   captionPosition: CaptionPosition;
   photoFit: PhotoFit;
   captionMode: 'sequential' | 'random';
+  /**
+   * D999.2-01: the per-item caption list. Empty means "fall back to
+   * guestNameTemplate's lines", which is what every event reads as until an
+   * operator opens the new form — see D999.2-03.
+   */
+  captionItems: CaptionItem[];
   /** Slides-only operator CSS. It is applied as style text, never HTML. */
   customCss: string;
   /**
@@ -144,6 +150,41 @@ export type CaptionPosition =
   | 'bottom-left' | 'bottom-center' | 'bottom-right';
 
 export type PhotoFit = 'contain' | 'cover' | 'contain_blur';
+
+/** D999.2-08: the three curated faces the slides page already ships. */
+export type CaptionFont = 'system-ui' | 'be-vietnam-pro' | 'lora';
+
+/**
+ * D999.2-04: one caption in the event's rotation list.
+ *
+ * `text` is the ONLY required member. Every other member is optional, and
+ * absent means INHERIT the event-level value — never "use a hardcoded item
+ * default". That distinction is what lets D999.2-03's migration turn an
+ * existing newline list into items without copying the whole event config
+ * into each of them, and it is why a later change to the event-level position
+ * still moves every caption that never overrode it.
+ */
+export interface CaptionItem {
+  text: string;
+  /** D999.2-06: absent reads as enabled. A disabled item is filtered out
+   *  server-side and never reaches a browser (D999.2-16). */
+  enabled?: boolean;
+  /** D999.2-05: absent inherits EventConfig.captionPosition. */
+  position?: CaptionPosition;
+  /** D999.2-07: integer 1-10, honoured in random mode ONLY. Absent reads as 1. */
+  weight?: number;
+  /** D999.2-08: absent inherits the event's font. */
+  font?: CaptionFont;
+  /** D999.2-08: percent of the computed caption size, 50-200. Applied through
+   *  a CSS custom property, never concatenated into a selector. */
+  size?: number;
+  /**
+   * D999.2-09: a CSS DECLARATION LIST, never a full rule. Braces are refused
+   * by the validator so an item cannot close its own generated block and
+   * restyle the rest of the page.
+   */
+  css?: string;
+}
 
 export interface DisplaySnapshot {
   // D-15: no `currentJob: QueueJob` field exists here, deliberately. The

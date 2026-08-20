@@ -4,7 +4,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { getConfig } from '../config';
 import logger from '../logging/logger';
-import type { Registration, QueueJob, BoothState, NotificationRecord, EventConfig } from '../types';
+import type { Registration, QueueJob, BoothState, NotificationRecord, EventConfig, CaptionItem, CaptionPosition, CaptionFont } from '../types';
 
 const CONFIG = getConfig();
 
@@ -52,6 +52,9 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = Object.freeze({
   captionPosition: 'bottom-left',
   photoFit: 'contain',
   captionMode: 'sequential',
+  // D999.2-01: empty means "fall back to guestNameTemplate", which is what
+  // every event reads as until an operator opens the repeater form.
+  captionItems: [] as CaptionItem[],
   customCss: '',
   heroEnabled: true,
   /* CMS-10: how strongly the event background is dimmed, 0-100.
@@ -92,6 +95,7 @@ interface EventRow {
   caption_position: string | null;
   photo_fit: string | null;
   caption_mode: string | null;
+  caption_items: string | null;
   custom_css: string | null;
   background_overlay: number | null;
   hero_enabled: number | null;
@@ -109,6 +113,74 @@ interface EventRow {
  * future column added to `event` for the CMS cannot ride out to every TV just
  * because someone widened a SELECT.
  */
+/**
+ * D999.2-14's ceiling, restated here rather than imported: this module must
+ * not depend on the CMS layer. The CMS validator is the real gate; this is
+ * the projection's own floor under it, so a hand-edited or rolled-back row
+ * cannot put an unbounded list on every TV.
+ */
+const CAPTION_ITEMS_MAX = 25;
+
+const CAPTION_POSITIONS: readonly CaptionPosition[] = [
+  'top-left', 'top-center', 'top-right',
+  'middle-left', 'middle-center', 'middle-right',
+  'bottom-left', 'bottom-center', 'bottom-right',
+];
+const CAPTION_FONTS: readonly CaptionFont[] = ['system-ui', 'be-vietnam-pro', 'lora'];
+
+function normaliseCaptionPosition(value: unknown): CaptionPosition | undefined {
+  return CAPTION_POSITIONS.includes(value as CaptionPosition) ? (value as CaptionPosition) : undefined;
+}
+
+/**
+ * D999.2-01's projection, and it never throws.
+ *
+ * A corrupt `caption_items` — invalid JSON, an object where an array belongs,
+ * an entry with no text — must degrade to an empty list, which every consumer
+ * already reads as "fall back to guestNameTemplate". Throwing here would take
+ * every connected screen down over one bad row, which is the opposite of what
+ * a display surface should do; the same reasoning backgroundOverlay's
+ * clamp-on-the-way-out comment states a few lines below.
+ *
+ * Unknown members are DROPPED rather than passed through: this value is
+ * projected onto the wire and then into a generated CSS rule, so anything the
+ * current contract does not name has no business travelling with it.
+ */
+function parseCaptionItems(raw: string | null): CaptionItem[] {
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const items: CaptionItem[] = [];
+  for (const entry of parsed.slice(0, CAPTION_ITEMS_MAX)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.text !== 'string' || row.text.trim().length === 0) continue;
+    const item: CaptionItem = { text: row.text };
+    if (typeof row.enabled === 'boolean') item.enabled = row.enabled;
+    const position = normaliseCaptionPosition(row.position);
+    if (position) item.position = position;
+    if (typeof row.weight === 'number' && Number.isInteger(row.weight) && row.weight >= 1 && row.weight <= 10) {
+      item.weight = row.weight;
+    }
+    if (CAPTION_FONTS.includes(row.font as CaptionFont)) item.font = row.font as CaptionFont;
+    if (typeof row.size === 'number' && Number.isFinite(row.size) && row.size >= 50 && row.size <= 200) {
+      item.size = row.size;
+    }
+    // D999.2-09, defence in depth: a braced value cannot have come through the
+    // validator, so one here means a hand-edited row. Drop the CSS, keep the
+    // caption — losing a style is recoverable, letting an item escape its own
+    // generated block is not.
+    if (typeof row.css === 'string' && !/[{}]/.test(row.css)) item.css = row.css;
+    items.push(item);
+  }
+  return items;
+}
+
 function toEventConfig(row: EventRow): EventConfig {
   return {
     id: row.id,
@@ -141,6 +213,7 @@ function toEventConfig(row: EventRow): EventConfig {
       ? row.photo_fit
       : DEFAULT_EVENT_CONFIG.photoFit,
     captionMode: row.caption_mode === 'random' || row.caption_mode === 'sequential' ? row.caption_mode : DEFAULT_EVENT_CONFIG.captionMode,
+    captionItems: parseCaptionItems(row.caption_items),
     customCss: row.custom_css ?? DEFAULT_EVENT_CONFIG.customCss,
     // Clamped on the way OUT as well as on the way in: a hand-edited database
     // or a rolled-back deploy must not be able to put an out-of-range number
@@ -185,6 +258,7 @@ const EVENT_UPDATABLE_COLUMNS = [
   'caption_position',
   'photo_fit',
   'caption_mode',
+  'caption_items',
   'custom_css',
   'background_overlay',
   'hero_enabled',
@@ -345,6 +419,12 @@ export class LocalStore {
         caption_position    TEXT NOT NULL DEFAULT 'bottom-left',
         photo_fit           TEXT NOT NULL DEFAULT 'contain',
         caption_mode        TEXT NOT NULL DEFAULT 'sequential',
+        -- D999.2-01: the per-item caption list, as JSON. One column rather
+        -- than a table: the list is capped at 25, is always read whole and
+        -- written whole by the event form, and is never queried by predicate
+        -- or joined. See migrate() for the backfill that keeps an existing
+        -- event's screen identical.
+        caption_items       TEXT NOT NULL DEFAULT '[]',
         custom_css          TEXT NOT NULL DEFAULT '',
         created_at        INTEGER NOT NULL,
         updated_at        INTEGER NOT NULL
@@ -614,6 +694,38 @@ export class LocalStore {
     }
     if (!eventColumns.some((c) => c.name === 'caption_mode')) {
       this.db.exec("ALTER TABLE event ADD COLUMN caption_mode TEXT NOT NULL DEFAULT 'sequential'");
+    }
+    // event.caption_items — D999.2-01/D999.2-03. The ADD COLUMN and the
+    // backfill live in ONE guard on purpose: the column is what records that
+    // the backfill already ran, so migrate() is idempotent without a version
+    // table. Splitting them would re-derive the list on every boot and
+    // silently discard whatever the operator had since edited.
+    //
+    // The backfill reproduces the screen rather than the storage: each
+    // non-empty trimmed line becomes one item IN ORDER, inheriting the row's
+    // own caption_position, so an operator who never opens the new form sees
+    // no pixel change. guest_name_template is deliberately left intact — this
+    // file's migrations are additive-only (see migrate()'s header), and the
+    // column is still the documented fallback for an empty list.
+    if (!eventColumns.some((c) => c.name === 'caption_items')) {
+      this.db.exec("ALTER TABLE event ADD COLUMN caption_items TEXT NOT NULL DEFAULT '[]'");
+      const rows = this.db
+        .prepare('SELECT id, guest_name_template, caption_position FROM event')
+        .all() as Array<{ id: string; guest_name_template: string | null; caption_position: string | null }>;
+      const write = this.db.prepare('UPDATE event SET caption_items = ? WHERE id = ?');
+      for (const row of rows) {
+        const items: CaptionItem[] = (row.guest_name_template ?? '')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((text) => ({
+            text,
+            enabled: true,
+            weight: 1,
+            position: normaliseCaptionPosition(row.caption_position) ?? DEFAULT_EVENT_CONFIG.captionPosition,
+          }));
+        if (items.length > 0) write.run(JSON.stringify(items), row.id);
+      }
     }
 
     // event_photo.image_url — the file behind dslrBooth's share page. See the

@@ -300,7 +300,10 @@ describe('an event saved with only a name still renders a correct screen', () =>
 
 describe('every text field is capped, and the cap is enforced server-side', () => {
   it('publishes the caps, including multi-line captions and bounded custom CSS', () => {
-    expect(FIELD_CAPS).toEqual({ name: 60, idle_heading: 80, idle_sub: 120, qr_cta_text: 60, guest_name_template: 2_000, custom_css: 20_000 });
+    // caption_items (D999.2-14) is the one entry here whose cap bounds a
+    // JSON document rather than free text; its own accept/refuse cases live
+    // in caption-items-validator.test.ts.
+    expect(FIELD_CAPS).toEqual({ name: 60, idle_heading: 80, idle_sub: 120, qr_cta_text: 60, guest_name_template: 2_000, custom_css: 20_000, caption_items: 20_000 });
   });
 
   it('renders each cap as a maxlength attribute on its input', async () => {
@@ -336,6 +339,12 @@ describe('every text field is capped, and the cap is enforced server-side', () =
     const id = await createEvent(h, 'Tiệc cưới A');
 
     for (const [field, cap] of Object.entries(FIELD_CAPS)) {
+      // caption_items holds a JSON document, so a run of 'x' at its cap is
+      // over-long AND malformed — refusing it says nothing about off-by-one.
+      // The over-cap loop above still covers its length check, and its
+      // at-the-boundary case is the maximal-legal-list test in
+      // caption-items-validator.test.ts.
+      if (field === 'caption_items') continue;
       const res = await request(h.app)
         .post(`/cms/api/events/${id}`)
         .set('Cookie', h.cookie)

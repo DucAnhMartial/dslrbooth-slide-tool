@@ -865,3 +865,78 @@ for the whole event.
 
 Plans:
 - [ ] TBD (promote with /gsd-review-backlog when ready)
+
+### Phase 999.2: Caption list — per-item config (BACKLOG)
+
+**Goal:** Turn the caption list from one newline textarea into a list of records, each with
+its own enabled flag, position, random-mode weight, font, size and scoped CSS. The CMS form
+becomes a repeater — one box per caption. Scope agreed with the operator 2026-08-20.
+**Requirements:** TBD (derives from CMS-01's event config path; narrows D999.1-04)
+**Plans:** 0 plans
+
+**Why this phase exists.** The multi-caption textarea was never designed. Commit `411422b`
+(2026-08-19, 36 insertions, 0 files under `.planning/`) shipped it outside the planning
+process: no CONTEXT, no locked decision, no research. It reused the existing
+`guest_name_template TEXT` column, the existing `requiredTextField` validator and the existing
+snapshot field precisely so nothing else had to change — the cheapest change that works, not a
+considered choice. This phase supplies the design that commit skipped.
+
+**The real limitation.** Position, selection mode and fit are event-level, not caption-level:
+
+| Setting | Today | After |
+|---|---|---|
+| `caption_position` | one value for the whole event | per item, event value as fallback |
+| `caption_mode` | one value for the whole event | unchanged (event-level) |
+| enabled / weight / font / size / css | do not exist | per item |
+
+**Storage: one JSON column, not a table.** `event.caption_items TEXT NOT NULL DEFAULT '[]'`.
+The list is capped at 25, always read whole and written whole by the event form, never queried
+by predicate and never joined. A table would add ordering columns and a second write path for
+no benefit, and `EVENT_UPDATABLE_COLUMNS` already guards the single-column update path.
+`guest_name_template` is NOT dropped — `localStore.ts:480` makes migrations additive-only on a
+file carrying live operational data. It stays as the migration source and the empty-list
+fallback.
+
+**Defaults must reproduce today's screen exactly.** The migration converts each non-empty
+trimmed line into one item, in order, inheriting the event's current `caption_position`, with
+`enabled: true` and `weight: 1`. An operator who never opens the form sees no pixel change —
+the discipline D9-04 set for its toggles and D999.1-06 set for `photoFit`.
+
+**Weight applies to random mode only.** In `sequential` the sequence is exactly one pass per
+enabled item, in order. Repeating items to honour weight would make the sequence length depend
+on the weights and break the property operators rely on: a given photo position always shows
+the same caption.
+
+**The CSS field is the risky part, and it is bounded two ways.** Per-item CSS is a DECLARATION
+LIST, never a full rule: the validator rejects `{` and `}`, and the renderer wraps the value in
+a generated scoped rule keyed by item index. Without that an item closes its own block and
+restyles the rest of the page — not code execution, but one caption's config breaking every
+other element. The composed string then travels the SAME channel `custom_css` already uses:
+assigned to a `<style>` element by `textContent` (`slidesPage.ts:296`), whose comment already
+states why that is safe.
+
+**What this phase does NOT reopen.** Caption text still renders through
+`name.textContent = template.replace(/\{guest_name\}/g, photo.name || '')` — D999.1-02 stands
+untouched. `font` is one of the three curated values already in the page's `FONTS` map, never a
+free-text family, because a free value would land inside a CSS declaration. D999.1-04 is
+narrowed, not deleted: uniformity now holds within one caption rather than across the list, and
+per-word emphasis stays deferred.
+
+**Phone rendering is a defect in the same CSS block, folded in here.**
+`.shotname` is `clamp(1.7rem, 2.75vw, 3.25rem)` — the caption is POSITIONED inside the photo
+frame but SIZED against the viewport. On a TV the two boxes nearly coincide, so nobody saw it.
+On a 390px phone `2.75vw` is 10.7px, the `1.7rem` floor wins at 27.2px, and a 16:9 photo
+reduced to a thin band carries a caption bigger than the photo can hold, which
+`-webkit-line-clamp: 2` then truncates. Fix: `container-type: inline-size` on `.photo-frame`
+and a `cqw` clamp, shipped AFTER the existing `vw` clamp so a browser without container-query
+units keeps today's behaviour. This deliberately changes TV output for non-16:9 frames — a 4x6
+drops to roughly 19px and a 2x6 strip to roughly 10px against today's uniform 52px, using the
+frame-width shares measured in §999.1. Operator accepted 2026-08-20; the coefficient is
+expected to need tuning by eye on the real TV. Phones only became an audience for this page on
+2026-08-20, when the slides view went onto a public hostname.
+
+**Disabled captions are filtered server-side.** The slides page is published on a public
+hostname as of 2026-08-20, so a disabled caption must never be delivered to a viewer at all.
+
+Plans:
+- [ ] TBD (promote with /gsd-review-backlog when ready)
