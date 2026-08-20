@@ -928,8 +928,12 @@ frame but SIZED against the viewport. On a TV the two boxes nearly coincide, so 
 On a 390px phone `2.75vw` is 10.7px, the `1.7rem` floor wins at 27.2px, and a 16:9 photo
 reduced to a thin band carries a caption bigger than the photo can hold, which
 `-webkit-line-clamp: 2` then truncates. Fix: `container-type: inline-size` on `.photo-frame`
-and a `cqw` clamp, shipped AFTER the existing `vw` clamp so a browser without container-query
-units keeps today's behaviour. This deliberately changes TV output for non-16:9 frames — a 4x6
+and sizing from a measured `--photo-w` custom property published by a ResizeObserver, with a
+`100vw` var() fallback so a browser without one still improves on the bug. Container queries
+were the first design and do NOT work here: `container-type: inline-size` applies inline-size
+containment, and the box captions live in is shrink-to-fit around the photograph, so containing
+it collapses it to zero width. Insets and padding need no measurement — percentages there
+already resolve against the photo box. This deliberately changes TV output for non-16:9 frames — a 4x6
 drops to roughly 19px and a 2x6 strip to roughly 10px against today's uniform 52px, using the
 frame-width shares measured in §999.1. Operator accepted 2026-08-20; the coefficient is
 expected to need tuning by eye on the real TV. Phones only became an audience for this page on

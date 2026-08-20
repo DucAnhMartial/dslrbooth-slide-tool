@@ -123,23 +123,48 @@ export function renderSlidesPage(): string {
     /* web-slide's bottom overlay: name small and bold over a gradient, fixed
        white on fixed black-fade — legibility over an arbitrary photo cannot
        depend on the event's own theme choices. */
-    .slide-overlay{position:absolute;z-index:2;display:flex;max-width:calc(100% - 2rem);padding:.8rem 1rem;
+    .slide-overlay{position:absolute;z-index:2;display:flex;max-width:calc(100% - 2rem);
+      /* D999.2-20: percentages on padding and the inset properties below
+         resolve against the CONTAINING BLOCK, which is .photo-content — the
+         box that shrinks to the visible photo. So these are frame-relative
+         for free, with no containment and no measurement. Fixed rem values
+         ate most of a small frame on a phone. */
+      padding:clamp(.3rem,1.6%,.8rem) clamp(.4rem,2%,1rem);
       background:linear-gradient(to top,rgba(0,0,0,.72),transparent);pointer-events:none}
-    .caption-top-left{top:1rem;left:1rem;justify-content:flex-start;text-align:left}
-    .caption-top-center{top:1rem;left:50%;transform:translateX(-50%);justify-content:center;text-align:center}
-    .caption-top-right{top:1rem;right:1rem;justify-content:flex-end;text-align:right}
-    .caption-middle-left{top:50%;left:1rem;transform:translateY(-50%);justify-content:flex-start;text-align:left}
+    .caption-top-left{top:clamp(.35rem,2%,1rem);left:clamp(.35rem,2%,1rem);justify-content:flex-start;text-align:left}
+    .caption-top-center{top:clamp(.35rem,2%,1rem);left:50%;transform:translateX(-50%);justify-content:center;text-align:center}
+    .caption-top-right{top:clamp(.35rem,2%,1rem);right:clamp(.35rem,2%,1rem);justify-content:flex-end;text-align:right}
+    .caption-middle-left{top:50%;left:clamp(.35rem,2%,1rem);transform:translateY(-50%);justify-content:flex-start;text-align:left}
     .caption-middle-center{top:50%;left:50%;transform:translate(-50%,-50%);justify-content:center;text-align:center}
-    .caption-middle-right{top:50%;right:1rem;transform:translateY(-50%);justify-content:flex-end;text-align:right}
-    .caption-bottom-left{bottom:1rem;left:1rem;justify-content:flex-start;text-align:left}
-    .caption-bottom-center{bottom:1rem;left:50%;transform:translateX(-50%);justify-content:center;text-align:center}
-    .caption-bottom-right{bottom:1rem;right:1rem;justify-content:flex-end;text-align:right}
+    .caption-middle-right{top:50%;right:clamp(.35rem,2%,1rem);transform:translateY(-50%);justify-content:flex-end;text-align:right}
+    .caption-bottom-left{bottom:clamp(.35rem,2%,1rem);left:clamp(.35rem,2%,1rem);justify-content:flex-start;text-align:left}
+    .caption-bottom-center{bottom:clamp(.35rem,2%,1rem);left:50%;transform:translateX(-50%);justify-content:center;text-align:center}
+    .caption-bottom-right{bottom:clamp(.35rem,2%,1rem);right:clamp(.35rem,2%,1rem);justify-content:flex-end;text-align:right}
     /* Cover has no letterbox bar, so its position token selects one of these
        static contrast treatments. No snapshot text or URL enters CSS. */
     .fit-cover .caption-top-left,.fit-cover .caption-top-center,.fit-cover .caption-top-right{background:linear-gradient(to bottom,rgba(0,0,0,.85),transparent)}
     .fit-cover .caption-middle-left,.fit-cover .caption-middle-center,.fit-cover .caption-middle-right{background:rgba(0,0,0,.55)}
     .fit-cover .caption-bottom-left,.fit-cover .caption-bottom-center,.fit-cover .caption-bottom-right{background:linear-gradient(to top,rgba(0,0,0,.85),transparent)}
-    .shotname{font-size:clamp(1.7rem,2.75vw,3.25rem);font-weight:700;letter-spacing:-.02em;
+    /* D999.2-17: the caption is POSITIONED inside the photo box but used to be
+       SIZED against the viewport (clamp(1.7rem,2.75vw,3.25rem)). On a TV the
+       two boxes nearly coincide, so nobody saw it; on a 390px phone 2.75vw is
+       10.7px, the 1.7rem floor won at 27.2px, and a 16:9 photo reduced to a
+       thin band carried a caption bigger than it could hold — which the
+       two-line clamp below then truncated.
+
+       --photo-w is the measured inline size of .photo-content, published by
+       the ResizeObserver in this page's script. Pure CSS cannot do this:
+       container queries need container-type:inline-size, which applies
+       inline-size containment, and .photo-content is shrink-to-fit around the
+       photo — contained, it would collapse to zero width. The var() fallback
+       is 100vw, so a browser without ResizeObserver reproduces the old
+       viewport behaviour with a floor that no longer dwarfs a phone.
+
+       --cap-scale is the per-item size override (D999.2-08), 1 unless the
+       generated per-caption rule sets it. */
+    .shotname{--cap-scale:1;
+      font-size:calc(clamp(.9rem,var(--photo-w,100vw) * .0275,3.25rem) * var(--cap-scale));
+      font-weight:700;letter-spacing:-.02em;
       margin:0;max-width:24ch;overflow-wrap:anywhere;color:#fff;display:-webkit-box;
       -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 
@@ -255,6 +280,23 @@ export function renderSlidesPage(): string {
   var eventCustomCss=document.createElement('style');
   eventCustomCss.id='eventCustomCss';
   document.head.appendChild(eventCustomCss);
+  /* D999.2-10: the generated per-caption rules ride the SAME channel the
+     operator's event CSS already uses — one string, assigned by textContent.
+     Kept in its own element so a config update replaces exactly these rules
+     and the operator's own block is not rebuilt underneath them. */
+  var captionCss=document.createElement('style');
+  captionCss.id='captionCss';
+  document.head.appendChild(captionCss);
+  /* Publishes the visible photo's inline size as --photo-w so the caption can
+     be sized against the PHOTO rather than the viewport (D999.2-17). Guarded
+     because a browser without ResizeObserver must still render: the CSS falls
+     back to 100vw, i.e. the pre-phase behaviour. */
+  var photoSizer=typeof ResizeObserver==='function'?new ResizeObserver(function(entries){
+    for(var i=0;i<entries.length;i++){
+      var box=entries[i].contentRect?entries[i].contentRect.width:entries[i].target.clientWidth;
+      entries[i].target.style.setProperty('--photo-w',Math.round(box)+'px');
+    }
+  }):null;
 
   function updateFullscreenToggle(){
     if(!fullscreenToggle||!fullscreenToggleLabel)return;
@@ -283,11 +325,66 @@ export function renderSlidesPage(): string {
   // default screen's applier, run on every snapshot rather than once at load
   // (D-12). Not a loop over the snapshot's keys — see displayPage.ts's
   // comment on why that would be a hazard.
+  var POSITIONS=['top-left','top-center','top-right','middle-left','middle-center','middle-right','bottom-left','bottom-center','bottom-right'];
   var FONTS={
     'system-ui':'system-ui,-apple-system,"Segoe UI",sans-serif',
     'be-vietnam-pro':'"Be Vietnam Pro",system-ui,-apple-system,sans-serif',
     'lora':'"Lora",Georgia,"Times New Roman",serif'
   };
+  /* D999.2-08/D999.2-09/D999.2-10: rebuild the generated per-caption rules.
+     Every value written into CSS here is either a trusted local constant (the
+     FONTS stack, the class name, the item index) or a number the server has
+     already bounded. The operator's declaration list is the only free text,
+     and it is emitted only after a second brace check — the validator already
+     refuses braces, so one arriving here means a hand-edited row, and the
+     cheap answer is to drop the style and keep the caption.
+
+     Nothing is interpolated into HTML: the whole block is assigned by
+     textContent, exactly as the operator's own CSS is. */
+  function applyCaptions(list){
+    var next=[];
+    if(Object.prototype.toString.call(list)==='[object Array]'){
+      for(var i=0;i<list.length;i++){
+        var raw=list[i];
+        if(!raw||typeof raw.text!=='string'||!raw.text)continue;
+        next.push({
+          text:raw.text,
+          position:POSITIONS.indexOf(raw.position)>=0?raw.position:captionPosition,
+          weight:typeof raw.weight==='number'&&raw.weight>0?raw.weight:1,
+          font:FONTS[raw.font]?raw.font:'system-ui',
+          size:typeof raw.size==='number'&&raw.size>0?raw.size:100,
+          css:typeof raw.css==='string'&&raw.css.indexOf('{')<0&&raw.css.indexOf('}')<0?raw.css:''
+        });
+      }
+    }
+    if(!next.length)next=[{text:'{guest_name}',position:captionPosition,weight:1,font:'system-ui',size:100,css:''}];
+    captions=next;
+    captionWeights=[];
+    var running=0,rules='';
+    for(var j=0;j<captions.length;j++){
+      running+=captions[j].weight;
+      captionWeights.push(running);
+      var decls='font-family:'+FONTS[captions[j].font]+';';
+      if(captions[j].size!==100)decls+='--cap-scale:'+(captions[j].size/100)+';';
+      if(captions[j].css)decls+=captions[j].css+';';
+      rules+='.shotname.cap-'+j+'{'+decls+'}\n';
+    }
+    captionCss.textContent=rules;
+  }
+
+  function pickCaption(ordinal){
+    if(captions.length===1)return 0;
+    /* D999.2-07: weight is a random-mode concept. In sequential the run is
+       exactly one pass per caption, in order, so a given photo position always
+       shows the same sentence — repeating entries to honour weight would make
+       the cycle length depend on the weights. */
+    if(captionMode!=='random')return (ordinal||0)%captions.length;
+    var total=captionWeights[captionWeights.length-1];
+    var roll=Math.random()*total;
+    for(var i=0;i<captionWeights.length;i++){if(roll<captionWeights[i])return i;}
+    return captions.length-1;
+  }
+
   function applyEventConfig(cfg){
     if(!cfg)return;
     var root=document.documentElement.style;
@@ -362,6 +459,7 @@ export function renderSlidesPage(): string {
       });
       img.src=photo.photoUrl;
       photoContent.appendChild(img);
+      if(photoSizer)photoSizer.observe(photoContent);
       frame.appendChild(photoContent);
       slide.appendChild(frame);
     }else{
@@ -376,14 +474,20 @@ export function renderSlidesPage(): string {
     // both in step with the latest snapshot. The name rides web-slide's
     // bottom-gradient overlay, small and bold, never at display size.
     if(guestNameEnabled){
+      var chosen=pickCaption(captionOrdinal);
+      var caption=captions[chosen];
       var overlay=document.createElement('div');
-      overlay.className='slide-overlay caption-'+captionPosition;
+      /* D999.2-05: the item's own position when it set one, otherwise the
+         event's — resolved on the server, so this is a straight read. Both
+         halves are tokens from POSITIONS, never snapshot text in a selector. */
+      overlay.className='slide-overlay caption-'+caption.position;
       var name=document.createElement('p');
-      name.className='shotname';
-      var templates=guestNameTemplate.split(/\\r?\\n/).map(function(line){return line.trim()}).filter(Boolean);
-      if(!templates.length)templates=['{guest_name}'];
-      var ordinal=captionMode==='random'?Math.floor(Math.random()*templates.length):(captionOrdinal||0)%templates.length;
-      name.textContent=templates[ordinal].replace(/\{guest_name\}/g,(photo&&photo.name)||'');
+      /* The scope key is the item's INDEX, generated locally. It is what ties
+         this element to the rule applyCaptions() emitted for it. */
+      name.className='shotname cap-'+chosen;
+      /* D999.1-02 / D999.2-11, unchanged and deliberately so: substitute into
+         a STRING, assign through textContent. This phase touched styling only. */
+      name.textContent=caption.text.replace(/\{guest_name\}/g,(photo&&photo.name)||'');
       overlay.appendChild(name);
       (photo&&photo.photoUrl ? photoContent : slide).appendChild(overlay);
     }
@@ -433,6 +537,11 @@ export function renderSlidesPage(): string {
   // the snapshot's eventConfig (never captured once at load) and read by
   // shotTile()/drawSlide() outside render()'s own call stack.
   var heroTakeoverEnabled=true,guestNameEnabled=true,guestNameTemplate='{guest_name}',captionPosition='bottom-left',photoFit='contain',captionMode='sequential';
+  /* D999.2-15: already resolved and already filtered by the server — every
+     member is present and no disabled caption is in here. The page selects
+     from this list; it never re-derives a fallback. */
+  var captions=[{text:'{guest_name}',position:'bottom-left',weight:1,font:'system-ui',size:100,css:''}];
+  var captionWeights=[1];
   function stopSlideshow(){ if(slideTimer){clearInterval(slideTimer);slideTimer=null} }
   function syncSlides(data){
     var cfg=data.eventConfig||{};
@@ -487,9 +596,10 @@ export function renderSlidesPage(): string {
     heroTakeoverEnabled=cfg.heroEnabled!==false;
     guestNameEnabled=cfg.showGuestName!==false;
     guestNameTemplate=typeof cfg.guestNameTemplate==='string'&&cfg.guestNameTemplate?cfg.guestNameTemplate:'{guest_name}';
-    captionPosition=['top-left','top-center','top-right','middle-left','middle-center','middle-right','bottom-left','bottom-center','bottom-right'].indexOf(cfg.captionPosition)>=0?cfg.captionPosition:'bottom-left';
+    captionPosition=POSITIONS.indexOf(cfg.captionPosition)>=0?cfg.captionPosition:'bottom-left';
     photoFit=['contain','cover','contain_blur'].indexOf(cfg.photoFit)>=0?cfg.photoFit:'contain';
     captionMode=cfg.captionMode==='random'?'random':'sequential';
+    applyCaptions(cfg.captionItems);
     // T-09-13: the fault-only Agent signal, re-derived every snapshot.
     agentOffline.hidden=data.agentOnline!==false;
     syncSlides(data);

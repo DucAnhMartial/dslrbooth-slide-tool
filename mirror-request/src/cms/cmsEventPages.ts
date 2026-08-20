@@ -1,6 +1,6 @@
 import { escapeHtml } from './cmsPages';
 import type { EventSummary } from '../state/localStore';
-import type { EventConfig } from '../types';
+import type { EventConfig, CaptionItem } from '../types';
 
 /**
  * The CMS Console's event surface: the library list, the configuration form,
@@ -196,6 +196,21 @@ const PREVIEW_STYLES = `
  * a rendering bug, not a control. This block scopes the checkbox row to its
  * own flex layout instead of overriding the shared rules globally.
  */
+const CAPTION_STYLES = `
+  #captionList{display:flex;flex-direction:column;gap:.75rem;margin:.5rem 0}
+  .caption-row{border:1px solid rgba(255,255,255,.12);border-radius:.5rem;padding:.6rem .7rem}
+  .caption-row-main{display:flex;gap:.5rem;align-items:center}
+  .caption-row-main input[type=text]{flex:1}
+  .caption-enabled{display:flex;align-items:center;gap:.3rem;white-space:nowrap}
+  .caption-row-opts{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.5rem}
+  .caption-row-opts label{display:flex;align-items:center;gap:.3rem;font-size:.85rem}
+  .caption-row-opts input[type=number]{width:5rem}
+  .caption-css{flex:1;min-width:14rem}
+  .caption-css input{flex:1}
+  .caption-hint{margin:.4rem 0 0}
+  #captionTemplate{display:none}
+`;
+
 const CHECKBOX_STYLES = `
     .checkbox-row{display:flex;align-items:center;gap:var(--sp-sm);min-height:44px;margin-bottom:0;cursor:pointer}
     .checkbox-row input[type=checkbox]{width:20px;height:20px;flex:none;min-height:0}
@@ -521,6 +536,7 @@ export const FIELD_SCREEN_MAP: Record<string, ScreenTagKey> = {
   show_guest_name: 'slides',
   hero_enabled: 'slides',
   guest_name_template: 'slides',
+  caption_items: 'slides',
   caption_position: 'slides',
   photo_fit: 'slides',
   caption_mode: 'slides',
@@ -609,6 +625,68 @@ function assetField(opts: { name: string; label: string; value: string | null; h
  * without a matching column in the projection would change nothing on any
  * screen while looking, to the operator, exactly like a working control.
  */
+/**
+ * D999.2-13: what the repeater shows when it first opens.
+ *
+ * An event that predates the repeater has an empty `caption_items` and a
+ * populated `guest_name_template`, and its screen is still rendering those
+ * lines (resolveCaptions does the same derivation on the display side). If the
+ * form showed an empty list there, the operator would see "no captions" while
+ * the TV showed three, and the first save would wipe them.
+ *
+ * Deliberately the same split/trim/filter as resolveCaptions. The two are
+ * allowed to be separate because they answer different questions — what to
+ * SHOW an operator versus what to SEND a screen — but they must agree on this
+ * one derivation, and a test pins that they do.
+ */
+export function captionSeed(event: EventConfig): CaptionItem[] {
+  if (event.captionItems.length > 0) return event.captionItems;
+  return event.guestNameTemplate
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    // Minimal items on purpose: an absent member means INHERIT (D999.2-04),
+    // and that is exactly what these derived rows should do. Writing the
+    // event's current position into each of them would freeze today's value
+    // and stop a later event-level change from moving them. It also keeps this
+    // seed byte-identical to what syncCaptions() rebuilds the moment the page
+    // loads, so the hidden field does not appear to change on first render.
+    //
+    // The MIGRATION does the opposite and writes position explicitly — there
+    // the goal is to freeze a pre-phase screen exactly as it was (D999.2-03).
+    .map((text) => ({ text }));
+}
+
+function captionRows(event: EventConfig): string {
+  return captionSeed(event).map((item, index) => captionRow(item, index, event)).join('');
+}
+
+function captionRow(item: CaptionItem, index: number, event: EventConfig): string {
+  const positionOptions = CAPTION_POSITIONS
+    .map((value) => `<option value="${value}"${(item.position ?? event.captionPosition) === value ? ' selected' : ''}>${value}</option>`)
+    .join('');
+  const fontOptions = CAPTION_FONTS
+    .map((value) => `<option value="${value}"${item.font === value ? ' selected' : ''}>${value}</option>`)
+    .join('');
+  return `<div class="caption-row" data-cap-row>
+    <div class="caption-row-main">
+      <input type="text" data-cap-text maxlength="${CAPTION_ITEM_CAPS.text}" value="${escapeHtml(item.text)}" placeholder="Cảm ơn {guest_name}">
+      <label class="caption-enabled"><input type="checkbox" data-cap-enabled${item.enabled === false ? '' : ' checked'}> Bật</label>
+      <button type="button" class="ghost" data-cap-up aria-label="Đưa lên trên">↑</button>
+      <button type="button" class="ghost" data-cap-down aria-label="Đưa xuống dưới">↓</button>
+      <button type="button" class="ghost danger" data-cap-remove aria-label="Xoá mẫu này">✕</button>
+    </div>
+    <div class="caption-row-opts">
+      <label>Vị trí <select data-cap-position>${positionOptions}</select></label>
+      <label>Phông <select data-cap-font><option value=""${item.font ? '' : ' selected'}>theo sự kiện</option>${fontOptions}</select></label>
+      <label>Cỡ % <input type="number" data-cap-size min="${CAPTION_SIZE_RANGE.min}" max="${CAPTION_SIZE_RANGE.max}" step="1" value="${item.size ?? 100}"></label>
+      <label>Trọng số <input type="number" data-cap-weight min="${CAPTION_WEIGHT_RANGE.min}" max="${CAPTION_WEIGHT_RANGE.max}" step="1" value="${item.weight ?? 1}"></label>
+      <label class="caption-css">CSS riêng <input type="text" data-cap-css maxlength="${CAPTION_ITEM_CAPS.css}" value="${escapeHtml(item.css ?? '')}" placeholder="color:#fff; letter-spacing:.04em"></label>
+    </div>
+    <p class="muted caption-hint" data-cap-index="${index}">Chỉ ghi các khai báo CSS, không có dấu <code>{</code> hay <code>}</code>. Trọng số chỉ có tác dụng khi chọn Ngẫu nhiên.</p>
+  </div>`;
+}
+
 export function renderCmsEventFormPage(data: {
   event: EventConfig;
   notice?: 'saved' | 'error';
@@ -765,9 +843,18 @@ export function renderCmsEventFormPage(data: {
         checked: event.heroEnabled,
         hint: 'Chỉ áp dụng cho màn hình trình chiếu (?view=slides) — màn hình chờ chụp không hiển thị ảnh nào. Tắt để ảnh vừa chụp vào thẳng vòng trình chiếu, không phóng to riêng trước.',
       })}
-      <div class="field"><label for="guest_name_template">Danh sách mẫu chú thích${screenTag('guest_name_template')}</label>
-        <textarea id="guest_name_template" name="guest_name_template" maxlength="${FIELD_CAPS.guest_name_template}" rows="5" spellcheck="false">${escapeHtml(event.guestNameTemplate)}</textarea>
-        <p class="muted">Mỗi dòng là một mẫu; dùng {guest_name} trong từng dòng.</p></div>
+      <div class="field">
+        <label>Danh sách mẫu chú thích${screenTag('caption_items')}</label>
+        <p class="muted">Mỗi ô là một mẫu, có cấu hình riêng. Dùng <code>{guest_name}</code> để chèn tên khách; mẫu không có nó là một câu cố định. Tối đa ${CAPTION_ITEM_CAPS.items} mẫu.</p>
+        <div id="captionList">${captionRows(event)}</div>
+        <button type="button" class="ghost" id="captionAdd" data-cap-add>+ Thêm mẫu</button>
+        <template id="captionTemplate">${captionRow({ text: '' }, 0, event)}</template>
+        <!-- D999.2-13: the repeater's own controls carry data-cap-* and NEVER
+             a name attribute. collect() harvests every [name] in this form, so
+             a named per-row input would arrive at the API as a top-level
+             field. This ONE hidden input is the whole caption payload. -->
+        <input type="hidden" id="caption_items" name="caption_items" value="${escapeHtml(JSON.stringify(captionSeed(event)))}">
+      </div>
       <div class="grid">
         <div class="field">
           <label for="caption_mode">Cách chọn chú thích${screenTag('caption_mode')}</label>
@@ -822,6 +909,69 @@ export function renderCmsEventFormPage(data: {
     });
     return payload;
   }
+
+  /* D999.2-13: the repeater keeps ONE hidden field in sync. Everything the
+     API sees is produced here, so the shape the validator refuses is the shape
+     this function can build — the two are meant to be read together.
+
+     Members are omitted when they equal the inherited value (D999.2-04): a row
+     left alone must not freeze today's event-level position into the item. */
+  var captionList = document.querySelector('#captionList');
+  var captionField = document.querySelector('#caption_items');
+  var captionTemplate = document.querySelector('#captionTemplate');
+  var CAPTION_MAX = ${CAPTION_ITEM_CAPS.items};
+  var eventPosition = document.querySelector('#caption_position').value;
+
+  function syncCaptions(){
+    var out = [];
+    captionList.querySelectorAll('[data-cap-row]').forEach(function(row){
+      var text = row.querySelector('[data-cap-text]').value.trim();
+      if (!text) return;
+      var item = { text: text };
+      if (!row.querySelector('[data-cap-enabled]').checked) item.enabled = false;
+      var position = row.querySelector('[data-cap-position]').value;
+      if (position && position !== eventPosition) item.position = position;
+      var font = row.querySelector('[data-cap-font]').value;
+      if (font) item.font = font;
+      var size = parseInt(row.querySelector('[data-cap-size]').value, 10);
+      if (size && size !== 100) item.size = size;
+      var weight = parseInt(row.querySelector('[data-cap-weight]').value, 10);
+      if (weight && weight !== 1) item.weight = weight;
+      var css = row.querySelector('[data-cap-css]').value.trim();
+      if (css) item.css = css;
+      out.push(item);
+    });
+    captionField.value = JSON.stringify(out);
+    document.querySelector('#captionAdd').disabled = captionList.querySelectorAll('[data-cap-row]').length >= CAPTION_MAX;
+  }
+
+  captionList.addEventListener('input', syncCaptions);
+  captionList.addEventListener('change', syncCaptions);
+  captionList.addEventListener('click', function(e){
+    var row = e.target.closest('[data-cap-row]');
+    if (!row) return;
+    if (e.target.hasAttribute('data-cap-remove')) row.remove();
+    else if (e.target.hasAttribute('data-cap-up') && row.previousElementSibling) {
+      captionList.insertBefore(row, row.previousElementSibling);
+    } else if (e.target.hasAttribute('data-cap-down') && row.nextElementSibling) {
+      captionList.insertBefore(row.nextElementSibling, row);
+    } else return;
+    syncCaptions();
+  });
+  document.querySelector('#captionAdd').addEventListener('click', function(){
+    if (captionList.querySelectorAll('[data-cap-row]').length >= CAPTION_MAX) return;
+    captionList.appendChild(captionTemplate.content.cloneNode(true));
+    var rows = captionList.querySelectorAll('[data-cap-row]');
+    rows[rows.length - 1].querySelector('[data-cap-text]').focus();
+    syncCaptions();
+  });
+  /* The event-level position is the inheritance source, so changing it has to
+     re-derive which rows still count as "not overridden". */
+  document.querySelector('#caption_position').addEventListener('change', function(e){
+    eventPosition = e.target.value;
+    syncCaptions();
+  });
+  syncCaptions();
 
   form.addEventListener('submit', async function(e){
     e.preventDefault();
@@ -888,7 +1038,7 @@ export function renderCmsEventFormPage(data: {
   });
 `;
 
-  return page('Cấu hình sự kiện', PREVIEW_STYLES + CHECKBOX_STYLES, body, script);
+  return page('Cấu hình sự kiện', PREVIEW_STYLES + CHECKBOX_STYLES + CAPTION_STYLES, body, script);
 }
 
 // ---------------------------------------------------------------------------

@@ -186,6 +186,41 @@ export interface CaptionItem {
   css?: string;
 }
 
+/**
+ * D999.2-15/D999.2-16: what a caption looks like ON THE WIRE.
+ *
+ * Every member is REQUIRED here even though CaptionItem makes them optional.
+ * That is the whole point of the type: inheritance from the event-level
+ * values is resolved once, on the server, so the page renders what it is
+ * given and never re-derives a fallback. A browser that had to fall back
+ * would need the event's own position and font on hand, which is exactly the
+ * "two implementations of one rule" drift slidesPage.ts's header warns about.
+ *
+ * Disabled captions are ABSENT rather than flagged. The slides view is
+ * published on a public hostname, so a caption the operator switched off must
+ * not be delivered to a viewer at all — a `hidden: true` field would ship the
+ * text and rely on the client to keep it out of sight.
+ */
+export interface ResolvedCaption {
+  text: string;
+  position: CaptionPosition;
+  /** D999.2-07: honoured in random mode only. */
+  weight: number;
+  font: CaptionFont;
+  /** Percent of the computed caption size. */
+  size: number;
+  /** A declaration list, already brace-free. Empty means no override. */
+  css: string;
+}
+
+/**
+ * The event config as the WIRE carries it: identical to EventConfig except
+ * that the raw caption list is replaced by its resolved projection.
+ */
+export type DisplayEventConfig = Omit<EventConfig, 'captionItems'> & {
+  captionItems: ResolvedCaption[];
+};
+
 export interface DisplaySnapshot {
   // D-15: no `currentJob: QueueJob` field exists here, deliberately. The
   // guarantee that no operator column (registration_id, stall_reason,
@@ -206,7 +241,7 @@ export interface DisplaySnapshot {
   // the same URL and renders whatever event is active, so this rides the
   // existing snapshot rather than a per-screen URL or a second feed. It is
   // never null — see EventConfig above.
-  eventConfig: EventConfig;
+  eventConfig: DisplayEventConfig;
   // D-09's hero moment: the guest who JUST finished shooting, distinct from
   // `guestName` above (the guest being ANNOUNCED). At one instant those are
   // two different people — one walking away from the booth, one walking

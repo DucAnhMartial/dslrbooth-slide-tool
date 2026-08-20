@@ -157,7 +157,11 @@ describe('CMS-01: the form exposes every configurable field', () => {
       'photo_count',
       'photo_duration_ms',
       'layout_style',
-      'guest_name_template',
+      // D999.2-13: the newline textarea is gone; the caption list reaches the
+      // API as one hidden field the repeater keeps in sync.
+      // guest_name_template is still a column and still the empty-list
+      // fallback, but it is no longer an editable form control.
+      'caption_items',
       'caption_position',
       'photo_fit',
       'custom_css',
@@ -541,6 +545,15 @@ describe('UI-SPEC contracts in the rendered CMS markup', () => {
 
       for (const form of forms) {
         for (const button of form.match(/<button[^>]*>/g) ?? []) {
+          // G1 is about controls that START WORK — anything that fires a
+          // request has to be un-clickable while that request is in flight.
+          // The caption repeater's add/remove/reorder buttons (data-cap-*)
+          // touch nothing but local form state, exactly like typing into one
+          // of the inputs beside them; there is no in-flight state for them
+          // to have. Marking them data-mutating would make the attribute mean
+          // "is a button" rather than "starts work", which is the property
+          // this case exists to protect.
+          if (/data-cap-(add|up|down|remove)/.test(button)) continue;
           expect(button, `${url}: every button inside a form needs the shared hook`).toContain(
             'data-mutating',
           );

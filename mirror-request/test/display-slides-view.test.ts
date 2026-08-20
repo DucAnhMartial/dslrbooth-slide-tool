@@ -132,21 +132,58 @@ class FakeElement {
   setAttribute(): void { /* no-op */ }
 }
 
-function renderedTile(template: string, photoFit = 'contain', photoUrl = 'https://example.test/photo.jpg'): FakeElement {
+interface WireCaption { text: string; position: string; weight: number; font: string; size: number; css: string }
+
+/** D999.2-15: what the SERVER now sends — already resolved, already filtered. */
+function wire(text: string, over: Partial<WireCaption> = {}): WireCaption {
+  return { text, position: 'bottom-left', weight: 1, font: 'system-ui', size: 100, css: '', ...over };
+}
+
+/**
+ * Evaluates the page's own shotTile AND its own pickCaption in a fake
+ * document. Both are sliced from the emitted page rather than reimplemented,
+ * so a change to the selection rule cannot pass here while shipping something
+ * else to the TV.
+ */
+function renderedTile(
+  captions: WireCaption[],
+  photoFit = 'contain',
+  photoUrl = 'https://example.test/photo.jpg',
+  captionMode = 'sequential',
+  captionOrdinal: number | null = null,
+): FakeElement {
   const start = SLIDES_HTML.indexOf('function shotTile(');
   const end = SLIDES_HTML.indexOf('\n\n  /* The cross-fade', start);
   const shotTileSource = SLIDES_HTML.slice(start, end);
-  const context = { document: { createElement: () => new FakeElement() }, guestNameEnabled: true, guestNameTemplate: template, captionPosition: 'bottom-left', photoFit, captionMode: 'sequential' };
-  vm.runInNewContext(`${shotTileSource}; result=shotTile({photoUrl:${JSON.stringify(photoUrl)},name:'An'},null);`, context);
+  const pickStart = SLIDES_HTML.indexOf('function pickCaption(');
+  const pickSource = SLIDES_HTML.slice(pickStart, SLIDES_HTML.indexOf('function applyEventConfig', pickStart));
+  const captionWeights: number[] = [];
+  captions.reduce((running, c) => { captionWeights.push(running + c.weight); return running + c.weight; }, 0);
+  const context = {
+    document: { createElement: () => new FakeElement() },
+    guestNameEnabled: true, captionPosition: 'bottom-left', photoFit, captionMode,
+    captions, captionWeights,
+    // The page guards on this so a browser without ResizeObserver still
+    // renders; null exercises that guard.
+    photoSizer: null,
+    Math,
+  };
+  vm.runInNewContext(
+    `${pickSource}; ${shotTileSource}; result=shotTile({photoUrl:${JSON.stringify(photoUrl)},name:'An'},null,${captionOrdinal});`,
+    context,
+  );
   return (context as typeof context & { result: FakeElement }).result;
 }
 
-function renderedCaption(template: string): string {
-  const result = renderedTile(template);
-  const frame = result.children[0];
+function captionOf(tile: FakeElement): FakeElement {
+  const frame = tile.children[0];
   const content = frame.children.find((child) => child.className === 'photo-content')!;
   const overlay = content.children.find((child) => child.className.includes('slide-overlay'))!;
-  return overlay.children[0].textContent;
+  return overlay.children[0];
+}
+
+function renderedCaption(template: string): string {
+  return captionOf(renderedTile([wire(template)])).textContent;
 }
 
 describe('Slides screen — caption templates are rendered as text, not markup', () => {
@@ -155,10 +192,35 @@ describe('Slides screen — caption templates are rendered as text, not markup',
     expect(renderedCaption('Cảm ơn bạn đã đến')).toBe('Cảm ơn bạn đã đến');
   });
 
-  it('uses one caption line per slide sequentially, or randomly when configured', () => {
-    expect(SLIDES_HTML).toContain("guestNameTemplate.split(/\\r?\\n/)");
-    expect(SLIDES_HTML).toContain("captionMode==='random'");
-    expect(SLIDES_HTML).toContain("captionMode=cfg.captionMode==='random'?'random':'sequential'");
+  it('walks the list one caption per slide in sequential mode (D999.2-07)', () => {
+    const list = [wire('Câu một'), wire('Câu hai'), wire('Câu ba')];
+    // The cycle length is the number of captions, not the sum of weights: a
+    // given photo position must always show the same sentence.
+    const seen = [0, 1, 2, 3, 4].map((i) => captionOf(renderedTile(list, 'contain', 'https://e.test/p.jpg', 'sequential', i)).textContent);
+    expect(seen).toEqual(['Câu một', 'Câu hai', 'Câu ba', 'Câu một', 'Câu hai']);
+  });
+
+  it('ignores weight in sequential mode and honours it in random mode (D999.2-07)', () => {
+    const weighted = [wire('Hiếm', { weight: 1 }), wire('Thường xuyên', { weight: 9 })];
+    // Sequential: strictly alternating, weight has no effect at all.
+    expect([0, 1, 2, 3].map((i) => captionOf(renderedTile(weighted, 'contain', 'https://e.test/p.jpg', 'sequential', i)).textContent))
+      .toEqual(['Hiếm', 'Thường xuyên', 'Hiếm', 'Thường xuyên']);
+    // Random: the 9:1 split has to show up. 200 draws makes a false failure
+    // vanishingly unlikely without pinning an exact count.
+    const draws = Array.from({ length: 200 }, () => captionOf(renderedTile(weighted, 'contain', 'https://e.test/p.jpg', 'random')).textContent);
+    const often = draws.filter((t) => t === 'Thường xuyên').length;
+    expect(often).toBeGreaterThan(draws.length * 0.7);
+    expect(often).toBeLessThan(draws.length);
+  });
+
+  it('reads its position from the item, and tags the element with the item index', () => {
+    const list = [wire('Trên cùng', { position: 'top-center' }), wire('Dưới đáy', { position: 'bottom-right' })];
+    const tile = renderedTile(list, 'contain', 'https://e.test/p.jpg', 'sequential', 1);
+    const content = tile.children[0].children.find((c) => c.className === 'photo-content')!;
+    const overlay = content.children.find((c) => c.className.includes('slide-overlay'))!;
+    expect(overlay.className).toBe('slide-overlay caption-bottom-right');
+    // The scope key that ties this element to its generated rule.
+    expect(overlay.children[0].className).toBe('shotname cap-1');
   });
 });
 
@@ -182,7 +244,17 @@ describe('Slides screen — trusted caption layout and contain_blur composition 
     expect(SLIDES_HTML).toContain("eventCustomCss.textContent=typeof cfg.customCss==='string'?cfg.customCss:''");
     expect(SLIDES_HTML).toContain("eventCustomCss.id='eventCustomCss'");
     expect(SLIDES_HTML).toContain('opacity:.94');
-    expect(SLIDES_HTML).toContain('font-size:clamp(1.7rem,2.75vw,3.25rem)');
+    // D999.2-17: the caption is sized against the PHOTO now, not the
+    // viewport. --photo-w is published by the ResizeObserver; its var()
+    // fallback of 100vw is what a browser without ResizeObserver gets, and it
+    // reproduces the old 2.75%-of-viewport slope with a floor that no longer
+    // dwarfs a phone. --cap-scale is the per-item size override, 1 by default.
+    expect(SLIDES_HTML).toContain('font-size:calc(clamp(.9rem,var(--photo-w,100vw) * .0275,3.25rem) * var(--cap-scale))');
+    expect(SLIDES_HTML).toContain('.shotname{--cap-scale:1;');
+    // The generated per-caption rules ride their own style element, so an
+    // event-config save cannot rebuild the operator's own block underneath.
+    expect(SLIDES_HTML).toContain("captionCss.id='captionCss'");
+    expect(SLIDES_HTML).toContain('captionCss.textContent=rules');
   });
 
   it('uses static two-line and nine-position layout tokens, with cover-only contrast', () => {
@@ -195,7 +267,7 @@ describe('Slides screen — trusted caption layout and contain_blur composition 
 
   it('creates a decorative blurred img and foreground img with direct, exact adversarial URL properties', () => {
     const adversarialUrl = 'https://example.test/a\" ) ; background:evil( // .jpg';
-    const tile = renderedTile('{guest_name}', 'contain_blur', adversarialUrl);
+    const tile = renderedTile([wire('{guest_name}')], 'contain_blur', adversarialUrl);
     const frame = tile.children[0];
     const content = frame.children.find((child) => child.className === 'photo-content')!;
     const blur = frame.children.find((child) => child.className === 'photo-blur')!;
@@ -455,7 +527,7 @@ describe('Slides screen — D9-04, both toggles honoured (hero takeover + guest 
     expect(SLIDES_HTML).toMatch(/guestNameEnabled\s*=\s*cfg\.showGuestName\s*!==\s*false/);
     const shotTileFn = SLIDES_HTML.slice(SLIDES_HTML.indexOf('function shotTile'));
     const shotTileBody = shotTileFn.slice(0, shotTileFn.indexOf('/* D-10/D-12 slideshow state'));
-    expect(shotTileBody).toMatch(/if\s*\(\s*guestNameEnabled\s*\)\s*\{[\s\S]{0,200}shotname/);
+    expect(shotTileBody).toMatch(/if\s*\(\s*guestNameEnabled\s*\)\s*\{[\s\S]{0,900}shotname/);
   });
 });
 
@@ -619,7 +691,7 @@ describe('Slides screen — the design pass, third operator revision (UI-01, SC-
   it('the name rides the overlay inside the layer, gated by the toggle', () => {
     const shotTileFn = SLIDES_HTML.slice(SLIDES_HTML.indexOf('function shotTile'));
     const shotTileBody = shotTileFn.slice(0, shotTileFn.indexOf('function showLayer'));
-    expect(shotTileBody).toMatch(/if\s*\(\s*guestNameEnabled\s*\)\s*\{[\s\S]{0,300}slide-overlay/);
+    expect(shotTileBody).toMatch(/if\s*\(\s*guestNameEnabled\s*\)\s*\{[\s\S]{0,900}slide-overlay/);
     expect(shotTileBody).toMatch(/overlay\.appendChild\(name\)/);
   });
 

@@ -8,6 +8,7 @@ import logger from '../logging/logger';
 import type { QueueService } from '../queue/queueService';
 import type { AgentServer } from '../agent/agentServer';
 import type { DisplaySnapshot } from '../types';
+import { resolveCaptions } from './resolveCaptions';
 
 const DEFAULT_POLL_INTERVAL_MS = 250;
 
@@ -172,7 +173,12 @@ export class DisplayServer {
     // `getMostRecentEventPhoto()` and `listEventPhotos()` are purpose-built
     // narrow projections, in keeping with this method's header note: no
     // `event_photo` row reaches the wire.
-    const eventConfig = this.store.getActiveEventConfig();
+    const storedEventConfig = this.store.getActiveEventConfig();
+    // D999.2-15/D999.2-16: the raw caption list never reaches the wire.
+    // Inheritance is resolved here, once, and a disabled caption is absent
+    // rather than flagged — this page is published publicly, so "switched
+    // off" has to mean "not delivered", not "not displayed".
+    const eventConfig = { ...storedEventConfig, captionItems: resolveCaptions(storedEventConfig) };
     const activeEventId = this.store.getActiveEventId();
     const recentPhoto = activeEventId ? this.store.getMostRecentEventPhoto(activeEventId) : undefined;
     const justCaptured =
