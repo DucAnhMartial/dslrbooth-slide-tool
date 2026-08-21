@@ -984,3 +984,30 @@ describe('Slides screen — the photo box is measured, not inferred from the box
     expect([m.width, m.height]).toEqual(['1919px', '1052px']);
   });
 });
+
+describe('Slides screen — the dot rail sits clear of the caption', () => {
+  const SLIDES_HTML = renderSlidesPage();
+
+  // Both the rail and a bottom-centre caption are centred on the same x, so
+  // nothing separates them horizontally: the only thing that can keep the
+  // pips off the words is vertical order. Measured in Chromium at 1919x1052
+  // with the event's 3600x2400 photo and its longest caption: at the old
+  // 5.5rem the rail landed at y=958 INSIDE the caption box (y=902..1023) and
+  // getBoundingClientRect overlap was true; at .5rem it sits at y=1038 with
+  // 15px of daylight and overlap is false.
+  it('parks the rail below the floor of a bottom caption', () => {
+    const rail = /#dots\{[^}]*bottom:([\d.]+)rem/.exec(SLIDES_HTML);
+    expect(rail).not.toBeNull();
+    const railBottom = Number(rail![1]);
+    // .pip is .4rem tall, so the rail's top edge is bottom + .4rem.
+    const pip = /\.pip\{[^}]*height:([\d.]+)rem/.exec(SLIDES_HTML);
+    expect(pip).not.toBeNull();
+    const railTop = railBottom + Number(pip![1]);
+
+    // The caption box bottoms out at the upper end of its clamp — 1rem on any
+    // stage taller than 280px, which is every screen this runs on.
+    const caption = /\.caption-bottom-center\{bottom:clamp\([\d.]+rem,\d+%,([\d.]+)rem\)/.exec(SLIDES_HTML);
+    expect(caption).not.toBeNull();
+    expect(railTop).toBeLessThanOrEqual(Number(caption![1]));
+  });
+});

@@ -227,8 +227,16 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
     @keyframes slideIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 
     /* web-slide's dot rail: floating over the photo near the bottom, white
-       pill for the active slide. Sits ABOVE the layers so it never fades. */
-    #dots{position:absolute;bottom:5.5rem;left:50%;transform:translateX(-50%);
+       pill for the active slide. Sits ABOVE the layers so it never fades.
+
+       The rail used to sit at 5.5rem, which put it INSIDE the caption's
+       column: the caption box ends 1rem off the bottom (see
+       .caption-bottom-*) and a two-line caption at TV size is well over
+       5.5rem tall, so the pips landed on top of the words. Both are
+       horizontally centred, so no horizontal nudge separates them - the rail
+       has to go below the caption's bottom edge. .5rem + the .4rem pip ends
+       at .9rem, clearing the 1rem caption floor. */
+    #dots{position:absolute;bottom:.5rem;left:50%;transform:translateX(-50%);
       display:flex;gap:.5rem;align-items:center;z-index:3}
     .pip{width:.4rem;height:.4rem;border-radius:50%;background:rgba(255,255,255,.25);transition:all .2s}
     .pip.on{width:1.25rem;border-radius:.2rem;background:#fff}
