@@ -805,6 +805,43 @@ Plans:
   and reinstall on each booth PC before it takes effect; the server fix alone is sufficient to
   stop the guest receiving the rejected photo in the meantime.
 
+## M9: Event Resilience
+
+### Phase 12: Event Resilience (imported plan — audit 2026-08-21)
+
+**Req:** BTH-01..02, QUE-02..04, NOT-01
+**Source:** audit of the 2026-08-21 production event — 71 composites shot, 23 recorded.
+Root causes traced live: orphan grace timer closed 3 guests mid-capture; the
+delivering-late branch left `queue_job` at `no_photo` with the photo on the wall;
+agent_nak retries (3×7s) always lost to the booth's ~41s return-to-start; 38 unbound
+walk-up sessions were dropped end-to-end after the queue drained at 18:18; the WS link
+is fire-and-forget in both directions. D-04 superseded in part (07-CONTEXT.md) to allow
+anonymous walk-in photo history — notifications for unbound sessions stay forbidden.
+
+**Plans:**
+- 12-01: Server hotfixes — orphan-grace guard, late-delivery promotion, sendCommand
+  failure requeue, recovery sweep without retry charge (F1/F2/F6/F7/F8)
+- 12-02: Server resilience — walk-in photo capture (supersedes D-04 in part),
+  agent_nak dispatch backoff without retry charge, grace postponement while the
+  Agent is offline (F3/F4/F5)
+- 12-03: Agent — start_session retry-until-ready, durable event outbox with
+  event_id ack/dedup on the server side (A1/A2); server half is
+  backward-compatible and deploys first
+
+**Success:**
+1. A stale session_end arriving before any session_start for the bound job opens no
+   grace window and closes nothing (the three 2026-08-21 no_photo-at-20s cases replay green)
+2. A print upload landing after a no_photo close promotes the job to completed —
+   `/status/:jobId` and the wall never disagree again
+3. A print upload with no bound job lands in event_photo as a WALKIN- row, reaches
+   the slideshow, and sends no notification
+4. An agent_nak "not on the start screen" spends no retry and re-dispatches with
+   backoff; 8 consecutive busy-naks fail the job as booth_busy_timeout
+5. With the Agent offline, no grace window can finalize a job; recovery and failed
+   sends requeue without charging the guest's retry budget
+6. Agent replays outboxed events after a reconnect; the server acks and dedups by
+   event_id; a 60s network cut mid-session loses no photo
+
 ## Backlog
 
 ### Phase 999.1: Slide caption config — template, position, fit (BACKLOG)

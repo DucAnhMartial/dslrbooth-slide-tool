@@ -85,6 +85,17 @@ the `dslrbooth-agent` repository is not modified at all.
   walks up and presses start on the booth's own screen gets their photo sent to
   the email and phone number of the last real guest.
 
+  > **SUPERSEDED IN PART — 2026-08-21, Phase 12 (event-resilience), user-approved.**
+  > The audit of the 2026-08-21 event measured the full cost of the blanket drop:
+  > 38 of 71 real composites were discarded because no job was bound (queue
+  > drained by agent_nak failures at 18:18, walk-up guests kept shooting for 52
+  > minutes with zero photos recorded). D-04 is therefore narrowed, not removed:
+  > **no NOTIFICATION is ever sent for an unbound session** — the misdelivery
+  > hazard this decision exists to close stays closed — but the photo itself IS
+  > recorded to `event_photo` under a synthetic `WALKIN-` id with an anonymous
+  > guest name, so it reaches the room display and the event's photo history.
+  > See Phase 12 plan 12-02 (F3).
+
 ### Where the session ↔ job binding lives
 
 - **D-05:** The fix is **Extension Service only**. The `dslrbooth-agent`
