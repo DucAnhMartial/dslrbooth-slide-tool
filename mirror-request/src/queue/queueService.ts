@@ -1323,8 +1323,9 @@ export class QueueService {
       // the finalize gate (which has already run and will not run again for
       // this job).
       const lateByMs = pending.approvedAt !== undefined ? Date.now() - pending.approvedAt : undefined;
+      const promoted = this.store.promoteNoPhotoToCompleted(jobId, Date.now());
       queueLogger.warn(
-        `Print upload for ${jobId} arrived${lateByMs !== undefined ? ` ${Math.round(lateByMs / 1000)}s` : ''} after its job was already closed with no photo; delivering late`,
+        `Print upload for ${jobId} arrived${lateByMs !== undefined ? ` ${Math.round(lateByMs / 1000)}s` : ''} after its job was already closed with no photo; delivering late (${promoted ? 'promoted to completed' : 'already terminal elsewhere'})`,
       );
       this.recordPhotoHistory(jobId, photoUrl);
       void this.sendNotification(jobId, photoUrl);

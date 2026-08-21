@@ -858,6 +858,24 @@ export class LocalStore {
     return result.changes === 1;
   }
 
+  // Audit 2026-08-21: the late-arrival branch of onFileUpload() (a print
+  // upload landing AFTER the grace door already closed the job no_photo)
+  // recorded the photo to event_photo and delivered it, but left queue_job at
+  // 'no_photo' — so /status/:jobId told the guest "failed" while their photo
+  // ran on the wall (jobs 7A7R6Y56, TZ31GJY6). completeJob() above cannot be
+  // reused for this: its `AND status = 'in_progress'` guard is load-bearing
+  // for double-delivery idempotency and must not be widened. This is the one
+  // sanctioned no_photo → completed transition, scoped exactly like every
+  // other terminal writer here: by jobId, guarded by the one status it may
+  // overwrite. session_ended_at is left as the sweep wrote it — the session
+  // really did end then; only the outcome was wrong.
+  promoteNoPhotoToCompleted(jobId: string, completedAt: number): boolean {
+    const result = this.db.prepare(
+      "UPDATE queue_job SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'no_photo'"
+    ).run(completedAt, jobId);
+    return result.changes === 1;
+  }
+
   // D-09/D-03: the session ended with no print composite ever seen, so no
   // photo was ever produced. Shaped identically to completeJob() above and
   // guarded by the same `AND status = 'in_progress'` predicate, which is what
