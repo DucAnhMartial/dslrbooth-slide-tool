@@ -9,7 +9,7 @@ import { createMirrorReceiver } from './ingestion/mirrorReceiver';
 import { jsonWithRawBody } from './ingestion/webhookAuth';
 import { readAgentConfigForAgent } from './agent/agentConfigContract';
 import { renderDisplayPage } from './display/displayPage';
-import { renderSlidesPage } from './display/slidesPage';
+import { renderSlidesPage, safeInsetFromQuery } from './display/slidesPage';
 import { createStatusRouter } from './status/statusRoute';
 import { createHealthRouter } from './ops/healthRoute';
 import { createCmsIpGate } from './cms/cmsIpGate';
@@ -159,7 +159,12 @@ export function createApp(deps: ServiceDeps): express.Express {
     // space, '__proto__', a repeated param — falls to the default page.
     const view = req.query.view;
     if (typeof view === 'string' && view === 'slides') {
-      res.type('html').send(renderSlidesPage());
+      // Overscan compensation, per SCREEN rather than per event (see
+      // renderSlidesPage's header). The parse lives beside the renderer so
+      // this route and the tests that reproduce it cannot drift apart; it is
+      // passed as a number and re-clamped at the far end, never interpolated
+      // into markup here.
+      res.type('html').send(renderSlidesPage(safeInsetFromQuery(req.query.safe)));
       return;
     }
     res.type('html').send(renderDisplayPage());

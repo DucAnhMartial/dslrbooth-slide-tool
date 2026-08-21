@@ -5,7 +5,7 @@ import request from 'supertest';
 import { WebSocket } from 'ws';
 import Database from 'better-sqlite3';
 import vm from 'node:vm';
-import { renderSlidesPage } from '../src/display/slidesPage';
+import { renderSlidesPage, SAFE_INSET_MAX_PERCENT, safeInsetFromQuery } from '../src/display/slidesPage';
 import { renderDisplayPage } from '../src/display/displayPage';
 import { DisplayServer } from '../src/display/displayServer';
 import { LocalStore, DEFAULT_EVENT_CONFIG } from '../src/state/localStore';
@@ -73,7 +73,7 @@ function buildDisplayScreenApp(whitelist: string[], fakeIp: string): express.Exp
     (req, res) => {
       const view = req.query.view;
       if (typeof view === 'string' && view === 'slides') {
-        res.type('html').send(renderSlidesPage());
+        res.type('html').send(renderSlidesPage(safeInsetFromQuery(req.query.safe)));
         return;
       }
       res.type('html').send(renderDisplayPage());
@@ -349,11 +349,20 @@ describe('Slides screen — carries no queue region and no queue metadata of any
   });
 });
 
-describe('Slides screen — full-bleed photo surface, no per-screen identity, argument-free render', () => {
-  it('renderSlidesPage() takes zero arguments and is byte-stable across calls', () => {
-    expect(renderSlidesPage.length).toBe(0);
+describe('Slides screen — full-bleed photo surface, no per-screen identity, one calibration argument', () => {
+  it('renders identically on every call and carries no per-screen identity', () => {
+    // This used to assert renderSlidesPage.length === 0. It now takes ONE
+    // argument — the overscan inset — and that is a deliberate narrowing, not
+    // a loosening: the parameter is a display calibration number, bounded and
+    // defaulted to off. What the original assertion was protecting is that no
+    // screen IDENTITY (a name, a room, a device id) is baked into the markup,
+    // so that is what is asserted here, alongside the byte-stability the
+    // argument must not cost us.
     expect(renderSlidesPage()).toBe(SLIDES_HTML);
     expect(renderSlidesPage()).toBe(renderSlidesPage());
+    expect(renderSlidesPage(4)).toBe(renderSlidesPage(4));
+    // Every default-shaped call, however it is spelled, is byte-identical.
+    expect(renderSlidesPage(0)).toBe(SLIDES_HTML);
   });
 
   it('carries data-view="slides" on the body and no layout_style token', () => {
@@ -776,5 +785,68 @@ describe('Both room screens — the emitted script parses as JavaScript', () => 
     const line = SLIDES_HTML.split('\n').find((l) => l.includes(".shotname.cap-'+j+'{"));
     expect(line).toBeDefined();
     expect(line).toContain("+'}\\n'");
+  });
+});
+
+/**
+ * Overscan compensation. The knob exists because a rented projector's menu is
+ * sometimes locked; it costs photo size on every correctly-configured screen,
+ * so the contract worth pinning is that it is OFF unless someone asks for it,
+ * BOUNDED when they do, and incapable of carrying anything but a number into
+ * the stylesheet.
+ */
+describe('Slides screen — the overscan safe inset (per screen, off by default)', () => {
+  function stageRule(html: string): string {
+    const line = html.split('\n').find((l) => l.includes('.stage{position:fixed'));
+    expect(line).toBeDefined();
+    return line as string;
+  }
+
+  it('renders a zero inset when nothing asks for one', () => {
+    expect(stageRule(renderSlidesPage())).toContain('--stage-safe:0%');
+    // The layer reads the variable rather than hard-coding inset:0, so the
+    // knob is one declaration away and the default costs nothing.
+    expect(SLIDES_HTML).toContain('.slide{position:absolute;inset:var(--stage-safe,0px)');
+  });
+
+  it('emits the requested inset and clamps it at both ends', () => {
+    expect(stageRule(renderSlidesPage(4))).toContain('--stage-safe:4%');
+    expect(stageRule(renderSlidesPage(SAFE_INSET_MAX_PERCENT + 40))).toContain(
+      `--stage-safe:${SAFE_INSET_MAX_PERCENT}%`,
+    );
+    expect(stageRule(renderSlidesPage(-8))).toContain('--stage-safe:0%');
+  });
+
+  it('cannot be made to carry anything but a number into the stylesheet', () => {
+    // A caller that ever forwards raw text must not be able to close the
+    // declaration or open a rule of its own.
+    for (const hostile of ['4%}body{display:none', '0;--x:url(javascript:1)', 'NaN', '']) {
+      const rule = stageRule(renderSlidesPage(hostile as unknown as number));
+      expect(rule).toContain('--stage-safe:0%');
+      expect(rule).not.toContain('body{');
+      expect(rule).not.toContain('javascript:');
+    }
+  });
+
+  it('accepts ?safe= only as a bare one-or-two-digit number, on the slides view only', async () => {
+    const app = buildDisplayScreenApp(['127.0.0.1'], '127.0.0.1');
+    const cases: Array<[string, string]> = [
+      ['?view=slides&safe=4', '--stage-safe:4%'],
+      ['?view=slides&safe=99', `--stage-safe:${SAFE_INSET_MAX_PERCENT}%`],
+      // Rejected shapes all fall back to the default rather than erroring.
+      ['?view=slides&safe=-2', '--stage-safe:0%'],
+      ['?view=slides&safe=4.5', '--stage-safe:0%'],
+      ['?view=slides&safe=4%25%7Dbody%7Bdisplay:none', '--stage-safe:0%'],
+      // Express parses a repeated param as an array, which the typeof guard drops.
+      ['?view=slides&safe=4&safe=6', '--stage-safe:0%'],
+      ['?view=slides', '--stage-safe:0%'],
+    ];
+    for (const [query, expected] of cases) {
+      const res = await request(app).get(`/display-screen${query}`).expect(200);
+      expect(stageRule(res.text), query).toContain(expected);
+    }
+    // The default screen has no stage inset and must not grow one.
+    const plain = await request(app).get('/display-screen?safe=8').expect(200);
+    expect(plain.text).not.toContain('--stage-safe');
   });
 });

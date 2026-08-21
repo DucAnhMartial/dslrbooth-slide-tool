@@ -53,8 +53,48 @@
 export const SLIDES_BADGE_LABEL = 'Màn trình chiếu';
 export const SLIDES_BADGE_HINT = 'Chỉ ảnh, không hàng chờ';
 export const SLIDES_BADGE_PROMINENT_MS = 8000;
+/** Past this the photo is smaller than the loss it is compensating for. */
+export const SAFE_INSET_MAX_PERCENT = 10;
 
-export function renderSlidesPage(): string {
+/**
+ * `?safe=` → a bounded integer percent. Exported so the route and its tests
+ * read the SAME rule: the test harness reproduces app.ts's handler chain by
+ * hand, and a second copy of this parse there would be a copy that can drift.
+ *
+ * Same discipline as the `view` param it sits beside: a `typeof` guard, so a
+ * repeated `?safe=` (which Express hands over as an array) is dropped rather
+ * than coerced; a digits-only pattern, so no sign, decimal point, unit or
+ * brace is ever considered; and a clamp. Anything else is 0 — the knob off,
+ * never an error page.
+ */
+export function safeInsetFromQuery(raw: unknown): number {
+  if (typeof raw !== 'string' || !/^\d{1,2}$/.test(raw)) return 0;
+  return Math.min(SAFE_INSET_MAX_PERCENT, Number(raw));
+}
+
+/**
+ * A projector or TV running with overscan enlarges the HDMI signal past its
+ * own visible area and clips the border — the browser is never told, and the
+ * page has no way to detect it. A 3:2 photo on a 16:9 stage is fitted by
+ * HEIGHT, so it touches the top and bottom edges exactly; overscan therefore
+ * eats the composed frame's own border first, which is the part a photo-booth
+ * template can least afford to lose.
+ *
+ * The real fix is on the display ("Just Scan" / "Dot by Dot"). This is the
+ * fallback for a rented projector whose menu is locked: it insets the whole
+ * stage layer by a percentage so the clipped band falls on black instead of
+ * on the photograph. It costs size on a correctly-configured screen, which is
+ * exactly why it DEFAULTS TO ZERO and is set per screen at the URL rather
+ * than per event in the CMS — overscan is a property of the panel in the
+ * room, not of the party being photographed.
+ *
+ * `safeInsetPercent` is an already-clamped integer (app.ts). It is emitted
+ * into a CSS length, so it is re-clamped here and coerced through Math.round
+ * rather than trusted: a caller that ever forwards raw query text must not be
+ * able to close the declaration.
+ */
+export function renderSlidesPage(safeInsetPercent = 0): string {
+  const safe = Math.min(SAFE_INSET_MAX_PERCENT, Math.max(0, Math.round(Number(safeInsetPercent) || 0)));
   return `<!doctype html>
 <html lang="vi">
 <head>
@@ -96,12 +136,12 @@ export function renderSlidesPage(): string {
        var(--event-bg) — a photo wall reads best on black regardless of the
        event's branding, and the reference hard-coded exactly this. The
        event's theme still owns the idle copy colours and the badge accent. */
-    .stage{position:fixed;inset:0;overflow:hidden;background:#000}
+    .stage{position:fixed;inset:0;overflow:hidden;background:#000;--stage-safe:${safe}%}
 
     /* The cross-fade. Slides are stacked absolute layers; showing one is an
        opacity transition, never an innerHTML swap — this is the single
        biggest piece of what made the reference feel finished. */
-    .slide{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    .slide{position:absolute;inset:var(--stage-safe,0px);display:flex;align-items:center;justify-content:center;
       opacity:0;transition:opacity .6s ease;pointer-events:none}
     .slide.active{opacity:1}
     .photo-frame{position:relative;max-width:100%;max-height:100%;display:flex;align-items:center;justify-content:center}
