@@ -71,6 +71,7 @@ function buildDisplayScreenApp(whitelist: string[], fakeIp: string): express.Exp
       next();
     },
     (req, res) => {
+      res.set('Cache-Control', 'no-store');
       const view = req.query.view;
       if (typeof view === 'string' && view === 'slides') {
         res.type('html').send(renderSlidesPage(safeInsetFromQuery(req.query.safe)));
@@ -848,5 +849,23 @@ describe('Slides screen — the overscan safe inset (per screen, off by default)
     // The default screen has no stage inset and must not grow one.
     const plain = await request(app).get('/display-screen?safe=8').expect(200);
     expect(plain.text).not.toContain('--stage-safe');
+  });
+});
+
+/**
+ * A room screen is reloaded by a person on a ladder, if at all. A cached copy
+ * of this page therefore outlives any deploy that fixes it — which is exactly
+ * what happened once already: a broken build reached a TV, the fix shipped,
+ * and the TV kept drawing the broken copy.
+ */
+describe('Both room screens — the HTML is never stored by the browser', () => {
+  it('sends Cache-Control: no-store on both variants', async () => {
+    const app = buildDisplayScreenApp(['127.0.0.1'], '127.0.0.1');
+    for (const query of ['?view=slides', '']) {
+      const res = await request(app).get(`/display-screen${query}`).expect(200);
+      // no-store, not no-cache: no-cache still writes the response to disk and
+      // only promises to revalidate, which an offline moment can undo.
+      expect(res.headers['cache-control'], query).toBe('no-store');
+    }
   });
 });

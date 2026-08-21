@@ -148,6 +148,16 @@ export function createApp(deps: ServiceDeps): express.Express {
     }
     next();
   }, (req, res) => {
+    // A room screen runs unattended for the whole event and is reloaded by a
+    // person on a ladder, if at all. Without this header the page carries an
+    // ETag and no freshness directive, so the browser applies its own
+    // heuristic and may hold a copy for hours — including a copy from a
+    // deploy that shipped broken. `no-store` costs one small HTML fetch per
+    // reload and removes "hard-refresh the TV" from the operator's job.
+    // Deliberately NOT no-cache: that still stores the response and only
+    // revalidates, which leaves a stale copy on disk for an offline moment to
+    // resurrect.
+    res.set('Cache-Control', 'no-store');
     // D9-01/D9-03/T-09-02: the ONLY variant selection mechanism, and it lives
     // INSIDE this second handler, below the allow-list gate above — a
     // variant mounted as its own route would be a display surface with no
