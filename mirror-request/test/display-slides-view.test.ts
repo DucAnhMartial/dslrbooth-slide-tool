@@ -737,3 +737,44 @@ describe('Slides screen — the design pass, third operator revision (UI-01, SC-
     expect(SLIDES_HTML).toMatch(/layer\.className='slide idle-compose'/);
   });
 });
+
+/**
+ * The whole inline <script> of each room screen must PARSE. Every other test
+ * in this file slices out one function and evaluates it in isolation, which is
+ * precise but blind to exactly one failure: a page whose script is a syntax
+ * error from its first byte. That page still returns 200 with all its markup,
+ * still passes every structural assertion, and never executes a line — so the
+ * TV sits on the server-rendered idle backstop forever, looking like an empty
+ * database rather than a broken build.
+ *
+ * That is not hypothetical. `rules+='...}\n'` inside these template literals
+ * emitted a REAL newline into the string, cutting it in half; the page shipped,
+ * and no sliced-function test could see it. This parses what the browser
+ * parses.
+ */
+describe('Both room screens — the emitted script parses as JavaScript', () => {
+  function inlineScripts(html: string): string[] {
+    const out: string[] = [];
+    const re = /<script>([\s\S]*?)<\/script>/g;
+    for (let m = re.exec(html); m; m = re.exec(html)) out.push(m[1]);
+    return out;
+  }
+
+  for (const [label, html] of [['slides', SLIDES_HTML], ['default', DEFAULT_HTML]] as const) {
+    it(`compiles every inline script on the ${label} screen`, () => {
+      const scripts = inlineScripts(html);
+      expect(scripts.length).toBeGreaterThan(0);
+      // `new vm.Script()` compiles without running: a parse error throws here,
+      // and nothing in the page's own bootstrap (WebSocket, timers, DOM) runs.
+      for (const source of scripts) expect(() => new vm.Script(source)).not.toThrow();
+    });
+  }
+
+  it('emits the per-caption rules as one rule per line, not one broken string', () => {
+    // The specific regression: the separator has to survive into the page as
+    // an ESCAPE, so the emitted source contains a backslash-n, never a break.
+    const line = SLIDES_HTML.split('\n').find((l) => l.includes(".shotname.cap-'+j+'{"));
+    expect(line).toBeDefined();
+    expect(line).toContain("+'}\\n'");
+  });
+});

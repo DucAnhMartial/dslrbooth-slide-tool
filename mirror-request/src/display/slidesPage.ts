@@ -367,7 +367,7 @@ export function renderSlidesPage(): string {
       var decls='font-family:'+FONTS[captions[j].font]+';';
       if(captions[j].size!==100)decls+='--cap-scale:'+(captions[j].size/100)+';';
       if(captions[j].css)decls+=captions[j].css+';';
-      rules+='.shotname.cap-'+j+'{'+decls+'}\n';
+      rules+='.shotname.cap-'+j+'{'+decls+'}\\n';
     }
     captionCss.textContent=rules;
   }
