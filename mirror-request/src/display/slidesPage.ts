@@ -144,19 +144,30 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
     .slide{position:absolute;inset:var(--stage-safe,0px);display:flex;align-items:center;justify-content:center;
       opacity:0;transition:opacity .6s ease;pointer-events:none}
     .slide.active{opacity:1}
-    .photo-frame{position:relative;max-width:100%;max-height:100%;display:flex;align-items:center;justify-content:center}
-    .slide img{max-width:100%;max-height:100%;object-fit:contain}
-    /* The content box shrinks to the visible foreground image. Captions live
-       here, never on the full 16:9 blur frame, so their nine positions keep
-       following the real photograph in contain_blur mode. */
-    .photo-content{position:relative;display:inline-flex;align-items:center;justify-content:center;max-width:100%;max-height:100%;z-index:1}
-    .photo-frame .photo-foreground{position:relative;z-index:1;max-width:100%;max-height:100%;object-fit:contain}
-    .photo-frame.fit-cover .photo-content{width:100%;height:100%}
-    .photo-frame.fit-cover{width:100%;height:100%}.photo-frame.fit-cover .photo-foreground{width:100%;height:100%;object-fit:cover}
+    /* The frame always fills the stage layer and always clips. The photograph
+       is fitted INSIDE it by object-fit, so it can never exceed these bounds
+       whatever its aspect ratio — see .photo-content below for why that is
+       stated as a rule rather than left to the box model. */
+    .photo-frame{position:relative;width:100%;height:100%;overflow:hidden}
+    .photo-frame .photo-foreground{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:1}
+    .photo-frame.fit-cover .photo-foreground{object-fit:cover}
+    /* The caption anchor: the rectangle the photograph ACTUALLY occupies once
+       object-fit has letterboxed it, so the nine caption positions and the
+       percentage insets below follow the photograph rather than the black.
+       left/top/width/height are written by measureFrame() in px.
+       This box is deliberately NOT in the photograph's sizing chain any more.
+       It used to wrap the <img>, and because its own height was auto, the
+       image's max-height:100% resolved against an indefinite height — which
+       CSS treats as 'none'. The photograph then rendered at natural size,
+       constrained only horizontally, and the frame's overflow:hidden cropped
+       the top and bottom off a composed photo-booth template. Sizing the
+       image against the frame and MEASURING the result cannot fail that way.
+       Until the first measurement it covers the frame, so a caption is never
+       parked at 0×0 in the corner. */
+    .photo-content{position:absolute;left:0;top:0;width:100%;height:100%;z-index:2;pointer-events:none}
     /* D999.1-06: preserve a composed frame, with its own softened copy only
        filling the otherwise-black stage. The source URL is never CSS; the
        decorative layer receives it through its img.src property in shotTile. */
-    .photo-frame.fit-contain-blur{width:100%;height:100%;overflow:hidden}
     .photo-frame .photo-blur{position:absolute;inset:-6%;width:112%;height:112%;object-fit:cover;
       max-width:none;max-height:none;filter:blur(24px);transform:scale(1.04);opacity:.94}
 
@@ -327,16 +338,55 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
   var captionCss=document.createElement('style');
   captionCss.id='captionCss';
   document.head.appendChild(captionCss);
-  /* Publishes the visible photo's inline size as --photo-w so the caption can
-     be sized against the PHOTO rather than the viewport (D999.2-17). Guarded
-     because a browser without ResizeObserver must still render: the CSS falls
-     back to 100vw, i.e. the pre-phase behaviour. */
-  var photoSizer=typeof ResizeObserver==='function'?new ResizeObserver(function(entries){
-    for(var i=0;i<entries.length;i++){
-      var box=entries[i].contentRect?entries[i].contentRect.width:entries[i].target.clientWidth;
-      entries[i].target.style.setProperty('--photo-w',Math.round(box)+'px');
+  /* Where the photograph actually lands inside its frame.
+
+     The <img> now fills the frame and object-fit letterboxes the picture
+     inside it, so the picture can never overflow — that part is the browser's
+     job and it cannot fail. What the browser does NOT expose is the rectangle
+     the picture ends up occupying, and the caption has to sit on that
+     rectangle rather than on the black around it. So it is computed here from
+     the intrinsic size, which is the same arithmetic object-fit just did.
+
+     This replaces a ResizeObserver that measured the wrapper. Measured in
+     Chromium on a 3600x2400 photo in a 1919x1052 frame, that wrapper reported
+     1919px - the full frame - because it was a flex item clamped to the frame
+     height, not a box hugging the photograph. Every caption was therefore
+     sized against the frame, which is exactly what D999.2-17 set out to stop.
+     The same measurement showed the image itself rendering 1279px tall in a
+     1052px frame and being cropped by overflow:hidden: its max-height:100%
+     resolved against the wrapper's auto height, which CSS treats as none. */
+  function measureFrame(frame){
+    if(!frame)return;
+    var img=frame.querySelector('.photo-foreground');
+    var content=frame.querySelector('.photo-content');
+    if(!img||!content)return;
+    var cw=frame.clientWidth,ch=frame.clientHeight;
+    var nw=img.naturalWidth,nh=img.naturalHeight;
+    var x=0,y=0,w=cw,h=ch;
+    /* cover fills the frame by definition, so the frame IS the photo box.
+       Anything else is object-fit:contain. With no intrinsic size yet (the
+       file has not decoded) the box stays the whole frame, which is the
+       pre-measurement default in the stylesheet - never 0x0. */
+    if(nw&&nh&&cw&&ch&&frame.className.indexOf('fit-cover')<0){
+      var scale=Math.min(cw/nw,ch/nh);
+      w=nw*scale;h=nh*scale;x=(cw-w)/2;y=(ch-h)/2;
     }
+    content.style.left=x+'px';content.style.top=y+'px';
+    content.style.width=w+'px';content.style.height=h+'px';
+    content.style.setProperty('--photo-w',Math.round(w)+'px');
+  }
+  /* Every photo layer on the stage, including the one fading out: a caption
+     that jumped size mid-cross-fade would be visible. */
+  function remeasure(){
+    var frames=stage.querySelectorAll('.photo-frame');
+    for(var i=0;i<frames.length;i++)measureFrame(frames[i]);
+  }
+  /* Guarded: a browser without ResizeObserver still gets the load and resize
+     paths below, which is every case that changes the box in practice. */
+  var photoSizer=typeof ResizeObserver==='function'?new ResizeObserver(function(entries){
+    for(var i=0;i<entries.length;i++)measureFrame(entries[i].target);
   }):null;
+  window.addEventListener('resize',remeasure);
 
   function updateFullscreenToggle(){
     if(!fullscreenToggle||!fullscreenToggleLabel)return;
@@ -484,8 +534,6 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
         blur.src=photo.photoUrl;
         frame.appendChild(blur);
       }
-      var photoContent=document.createElement('div');
-      photoContent.className='photo-content';
       var img=document.createElement('img');
       img.className='photo-foreground';
       img.alt='';
@@ -497,10 +545,16 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
           +'</svg><span></span></div>';
         slide.querySelector('.broken span').textContent='Không tải được ảnh';
       });
+      /* The photo box cannot be known until the file has decoded, so the
+         measurement is driven by the image's own load event rather than by
+         anything on the snapshot path. */
+      img.addEventListener('load',function(){measureFrame(frame)});
       img.src=photo.photoUrl;
-      photoContent.appendChild(img);
-      if(photoSizer)photoSizer.observe(photoContent);
+      frame.appendChild(img);
+      var photoContent=document.createElement('div');
+      photoContent.className='photo-content';
       frame.appendChild(photoContent);
+      if(photoSizer)photoSizer.observe(frame);
       slide.appendChild(frame);
     }else{
       var avatar=document.createElement('div');

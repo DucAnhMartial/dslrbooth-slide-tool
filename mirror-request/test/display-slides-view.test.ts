@@ -272,10 +272,17 @@ describe('Slides screen — trusted caption layout and contain_blur composition 
     const frame = tile.children[0];
     const content = frame.children.find((child) => child.className === 'photo-content')!;
     const blur = frame.children.find((child) => child.className === 'photo-blur')!;
-    const foreground = content.children.find((child) => child.className === 'photo-foreground')!;
+    // The foreground image is a child of the FRAME, not of .photo-content.
+    // .photo-content is no longer a wrapper around the photograph: it is the
+    // measured rectangle the photograph occupies, and it holds the caption
+    // alone. Wrapping the image is what broke its sizing chain - measured in
+    // Chromium, a 3600x2400 photo rendered 1279px tall in a 1052px frame and
+    // was cropped, because max-height:100% against the wrapper's auto height
+    // is treated as none.
+    const foreground = frame.children.find((child) => child.className === 'photo-foreground')!;
     expect([blur.src, foreground.src]).toEqual([adversarialUrl, adversarialUrl]);
     expect(content.children.find((child) => child.className.includes('slide-overlay'))).toBeTruthy();
-    expect(SLIDES_HTML).toMatch(/\.photo-content\{position:relative/);
+    expect(SLIDES_HTML).toMatch(/\.photo-content\{position:absolute/);
     expect(SLIDES_HTML).toMatch(/\? photoContent : slide\)\.appendChild\(overlay\)/);
     expect(SLIDES_HTML).toMatch(/blur\.src=photo\.photoUrl/);
     expect(SLIDES_HTML).toMatch(/img\.src=photo\.photoUrl/);
@@ -688,7 +695,12 @@ describe('Slides screen — the design pass, third operator revision (UI-01, SC-
     expect(SLIDES_HTML).toMatch(/\.stage\{[^}]*background:#000/);
     expect(SLIDES_HTML).toMatch(/\.slide\{[^}]*transition:opacity/);
     expect(SLIDES_HTML).toMatch(/\.slide\.active\{opacity:1\}/);
-    expect(SLIDES_HTML).toMatch(/\.slide img\{[^}]*object-fit:contain/);
+    // Was `.slide img{...object-fit:contain}`. The blanket rule is gone: the
+    // foreground image is now sized explicitly against the frame, and the
+    // decorative blur deliberately overflows it, so one rule covering every
+    // img in a slide could only be right for one of them.
+    expect(SLIDES_HTML).toMatch(/\.photo-frame \.photo-foreground\{[^}]*object-fit:contain/);
+    expect(SLIDES_HTML).toMatch(/\.photo-frame \.photo-foreground\{[^}]*inset:0;width:100%;height:100%/);
   });
 
   it('draws the name small over a bottom gradient, fixed white — never at display size', () => {
@@ -867,5 +879,108 @@ describe('Both room screens — the HTML is never stored by the browser', () => 
       // only promises to revalidate, which an offline moment can undo.
       expect(res.headers['cache-control'], query).toBe('no-store');
     }
+  });
+});
+
+/**
+ * The photo box, pinned by arithmetic rather than by markup.
+ *
+ * This is the defect that made a composed photo-booth template lose its
+ * border on the wall. Measured in Chromium (Electron 43, 1919x1052 viewport,
+ * the event's real 3600x2400 photograph) BEFORE the fix:
+ *
+ *   frame 1919x1052   img 1919x1279 at y=-114   -> 227px cropped by
+ *                                                  overflow:hidden
+ *   img computed max-height: "100%", computed height: 1279.33px
+ *
+ * `max-height:100%` was present and inert, because .photo-content wrapped the
+ * image with an auto height and CSS treats a percentage max-height against an
+ * indefinite containing block as `none`. The same run showed --photo-w
+ * reporting 1919px - the whole frame - so D999.2-17's "size the caption to the
+ * photo" had never actually been sizing to the photo.
+ *
+ * AFTER: img 1919x1052 at y=0 (no overflow at all), .photo-content
+ * 1578x1052 at x=171, --photo-w 1578px, caption 43.4px instead of 52px.
+ *
+ * measureFrame is sliced from the emitted page rather than reimplemented, so
+ * the numbers below are the ones the TV computes.
+ */
+describe('Slides screen — the photo box is measured, not inferred from the box model', () => {
+  interface Measured { left: string; top: string; width: string; height: string; photoW: string }
+
+  function measure(
+    natural: { w: number; h: number },
+    frameBox: { w: number; h: number },
+    frameClass = 'photo-frame fit-contain-blur',
+  ): Measured {
+    const start = SLIDES_HTML.indexOf('function measureFrame(');
+    const source = SLIDES_HTML.slice(start, SLIDES_HTML.indexOf('function remeasure(', start));
+    const style: Record<string, string> = {};
+    const content = {
+      style: {
+        get left() { return style.left; }, set left(v: string) { style.left = v; },
+        get top() { return style.top; }, set top(v: string) { style.top = v; },
+        get width() { return style.width; }, set width(v: string) { style.width = v; },
+        get height() { return style.height; }, set height(v: string) { style.height = v; },
+        setProperty(name: string, value: string) { style[name] = value; },
+      },
+    };
+    const img = { naturalWidth: natural.w, naturalHeight: natural.h };
+    const frame = {
+      className: frameClass,
+      clientWidth: frameBox.w,
+      clientHeight: frameBox.h,
+      querySelector: (sel: string) => (sel === '.photo-foreground' ? img : content),
+    };
+    const context = { Math, frame };
+    vm.runInNewContext(`${source}; measureFrame(frame);`, context);
+    return {
+      left: style.left, top: style.top, width: style.width, height: style.height,
+      photoW: style['--photo-w'],
+    };
+  }
+
+  it('reproduces the Chromium measurement for the event photo on a 16:9 stage', () => {
+    const m = measure({ w: 3600, h: 2400 }, { w: 1919, h: 1052 });
+    // 1919/3600 = 0.533, 1052/2400 = 0.438 -> height-limited.
+    expect(m.width).toBe('1578px');
+    expect(m.height).toBe('1052px');
+    expect(m.left).toBe('170.5px');
+    expect(m.top).toBe('0px');
+    expect(m.photoW).toBe('1578px');
+  });
+
+  it('never lets the box exceed the frame, whatever the aspect ratio', () => {
+    // A wide panorama is width-limited; a tall strip is height-limited. The
+    // old box model got the second case wrong by 227px on a 4x6.
+    for (const natural of [
+      { w: 3600, h: 2400 }, { w: 2400, h: 3600 }, { w: 3600, h: 1200 },
+      { w: 1200, h: 3600 }, { w: 1919, h: 1052 }, { w: 100, h: 100 },
+    ]) {
+      const m = measure(natural, { w: 1919, h: 1052 });
+      const w = parseFloat(m.width);
+      const h = parseFloat(m.height);
+      expect(w, JSON.stringify(natural)).toBeLessThanOrEqual(1919);
+      expect(h, JSON.stringify(natural)).toBeLessThanOrEqual(1052);
+      // The aspect ratio of the box is the aspect ratio of the photograph:
+      // the caption sits on the picture, never on the black beside it.
+      expect(w / h).toBeCloseTo(natural.w / natural.h, 3);
+      // And it is centred: equal bars on both sides.
+      expect(parseFloat(m.left)).toBeCloseTo((1919 - w) / 2, 3);
+      expect(parseFloat(m.top)).toBeCloseTo((1052 - h) / 2, 3);
+    }
+  });
+
+  it('gives cover the whole frame, because that is what cover means', () => {
+    const m = measure({ w: 3600, h: 2400 }, { w: 1919, h: 1052 }, 'photo-frame fit-cover');
+    expect([m.left, m.top, m.width, m.height]).toEqual(['0px', '0px', '1919px', '1052px']);
+  });
+
+  it('falls back to the whole frame while the file has not decoded yet', () => {
+    // naturalWidth is 0 until decode. A caption parked at 0x0 in the corner
+    // for the length of a download would be worse than one briefly centred on
+    // the frame, so the box stays the frame until there is something to measure.
+    const m = measure({ w: 0, h: 0 }, { w: 1919, h: 1052 });
+    expect([m.width, m.height]).toEqual(['1919px', '1052px']);
   });
 });
