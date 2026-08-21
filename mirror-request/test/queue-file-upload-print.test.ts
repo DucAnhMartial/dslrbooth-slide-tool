@@ -85,6 +85,12 @@ function buildStore(currentJobId: string | undefined = JOB, pending: PendingSeed
   const updateJobStatus = vi.fn();
   const completeJob = vi.fn(() => true);
   const closeJobNoPhotoJob = vi.fn(() => true);
+  let jobStatus = pending === 'resolved' ? 'no_photo' : 'in_progress';
+  const promoteNoPhotoToCompleted = vi.fn(() => {
+    if (jobStatus !== 'no_photo') return false;
+    jobStatus = 'completed';
+    return true;
+  });
   const failJob = vi.fn();
   const store = {
     getBoothState: () => booth,
@@ -108,7 +114,7 @@ function buildStore(currentJobId: string | undefined = JOB, pending: PendingSeed
     // 07-04: session_end reads the bound job, and every tick sweeps for
     // no-photo candidates. This fixture tracks no job status of its own, so
     // the job reads as in_progress and is never a sweep candidate.
-    getJob: (id: string) => ({ id, status: 'in_progress' }),
+    getJob: (id: string) => ({ id, status: jobStatus }),
     getJobsAwaitingNoPhotoClose: () => [],
     getQueuePosition: () => undefined,
     // Phase 8 plan 08-02: a resolved print upload now also writes a photo-
@@ -124,9 +130,19 @@ function buildStore(currentJobId: string | undefined = JOB, pending: PendingSeed
     }),
     getActiveEventId: () => 'evt-fixture',
     recordEventPhoto: vi.fn(() => true),
+    promoteNoPhotoToCompleted,
     ...registry,
   } as unknown as LocalStore;
-  return { store, rows, updateJobStatus, completeJob, closeJobNoPhoto: closeJobNoPhotoJob, failJob };
+  return {
+    store,
+    rows,
+    updateJobStatus,
+    completeJob,
+    closeJobNoPhoto: closeJobNoPhotoJob,
+    failJob,
+    promoteNoPhotoToCompleted,
+    getJobStatus: () => jobStatus,
+  };
 }
 
 function buildService(store: LocalStore) {
@@ -290,7 +306,7 @@ describe("dslrBooth file_upload -> pending-print slot, never a direct notificati
   });
 
   it('an upload arriving for a job already finalized WITH a URL already sent is a logged no-op (post-finalize replay)', () => {
-    const { store, rows } = buildStore(JOB, 'resolved');
+    const { store, rows, promoteNoPhotoToCompleted } = buildStore(JOB, 'resolved');
     rows.get(JOB)!.photoUrl = PRINT_URL;
     rows.get(JOB)!.approvedBy = 'printing';
     const { service, sendPhotoLink } = buildService(store);
@@ -299,6 +315,7 @@ describe("dslrBooth file_upload -> pending-print slot, never a direct notificati
     service.onAgentEvent('file_upload', JOB, REAL_SESSION_UPLOADS[1]);
 
     expect(sendPhotoLink).not.toHaveBeenCalled();
+    expect(promoteNoPhotoToCompleted).not.toHaveBeenCalled();
     expect(rows.get(JOB)?.status).toBe('resolved');
     const messages = infoSpy.mock.calls.map((c) => String(c[0]));
     expect(messages.some((m) => m.includes(JOB) && m.includes('already finalized'))).toBe(true);
@@ -306,7 +323,7 @@ describe("dslrBooth file_upload -> pending-print slot, never a direct notificati
   });
 
   it('an upload arriving for a job finalized WITHOUT a URL yet is delivered late, with a warn (D-11 late-arrival, carried forward)', () => {
-    const { store, rows } = buildStore(JOB, 'resolved'); // resolved, no photoUrl seeded — the no_photo-then-late-upload shape
+    const { store, rows, promoteNoPhotoToCompleted, getJobStatus } = buildStore(JOB, 'resolved'); // resolved, no photoUrl seeded — the no_photo-then-late-upload shape
     const { service, sendPhotoLink } = buildService(store);
     const warnSpy = vi.spyOn(queueLogger, 'warn');
 
@@ -314,6 +331,9 @@ describe("dslrBooth file_upload -> pending-print slot, never a direct notificati
 
     expect(sendPhotoLink).toHaveBeenCalledTimes(1);
     expect(sendPhotoLink).toHaveBeenCalledWith(JOB, PRINT_URL);
+    expect(promoteNoPhotoToCompleted).toHaveBeenCalledTimes(1);
+    expect(getJobStatus()).toBe('completed');
+    expect(store.recordEventPhoto).toHaveBeenCalledTimes(1);
     expect(rows.get(JOB)?.status).toBe('resolved');
     const messages = warnSpy.mock.calls.map((c) => String(c[0]));
     expect(messages.some((m) => m.includes(JOB) && /already closed/i.test(m))).toBe(true);
