@@ -21,6 +21,9 @@ function buildStore(queued: Array<{ id: string }>) {
     }
   });
   const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
+  const requeueNoRetry = vi.fn((id: string) => {
+    if (!queued.some(job => job.id === id)) queued.unshift({ id });
+  });
   const failJob = vi.fn();
   const store = {
     getBoothState: () => booth,
@@ -39,6 +42,7 @@ function buildStore(queued: Array<{ id: string }>) {
     getQueuePosition: () => 1,
     getJobRegistration: () => undefined,
     requeueWithRetry,
+    requeueNoRetry,
     failJob,
     // tick() sweeps the pending-print registry on its first statement, above
     // the IDLE guard, so every mocked store a QueueService is built with has to
@@ -49,7 +53,7 @@ function buildStore(queued: Array<{ id: string }>) {
     ...NO_PHOTO_SWEEP_STUB,
   } as unknown as LocalStore;
 
-  return { store, updateJobStatus, requeueWithRetry, failJob, getBooth: () => booth };
+  return { store, updateJobStatus, requeueWithRetry, requeueNoRetry, failJob, getBooth: () => booth };
 }
 
 describe('QueueService — no dispatch without a connected Agent (D-01..D-04)', () => {
@@ -202,6 +206,34 @@ describe('QueueService — no dispatch without a connected Agent (D-01..D-04)', 
 
     expect(sendCommand).not.toHaveBeenCalled();
 
+    service.stop();
+  });
+
+  it('a false send result requeues without charging a retry or arming the busy timeout', () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const queued = [{ id: 'job-a' }];
+    const { store, updateJobStatus, requeueWithRetry, requeueNoRetry, getBooth } = buildStore(queued);
+    const service = new QueueService(store, CONFIG);
+    let agentOnline = true;
+    service.bindIsAgentOnline(() => agentOnline);
+    service.bindSendCommand(() => {
+      agentOnline = false;
+      return false;
+    });
+
+    service.start();
+    vi.advanceTimersByTime(250 + CONFIG.NEXT_GUEST_COUNTDOWN_MS);
+
+    expect(requeueNoRetry).toHaveBeenCalledWith('job-a');
+    expect(requeueWithRetry).not.toHaveBeenCalled();
+    expect(updateJobStatus).not.toHaveBeenCalled();
+    expect(getBooth()).toBe('IDLE');
+    expect(store.getNextQueuedJob()?.id).toBe('job-a');
+    expect(warnSpy.mock.calls.some(call => String(call[0]).includes('not sent'))).toBe(true);
+
+    vi.advanceTimersByTime(CONFIG.SESSION_TIMEOUT_MS + 1);
+    expect(requeueWithRetry).not.toHaveBeenCalled();
     service.stop();
   });
 });

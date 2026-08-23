@@ -162,7 +162,7 @@ export class QueueService {
 
   private sendCommandCb: ((payload: {
     type: 'command'; action: 'start_session'; jobId: string; mode?: string
-  }) => void) | null = null;
+  }) => boolean | void) | null = null;
   private sendAnnouncementCb: ((payload: {
     jobId: string;
     guestName: string;
@@ -347,7 +347,7 @@ export class QueueService {
     }
   }
 
-  bindSendCommand(cb: (payload: { type: 'command'; action: 'start_session'; jobId: string; mode?: string }) => void): void {
+  bindSendCommand(cb: (payload: { type: 'command'; action: 'start_session'; jobId: string; mode?: string }) => boolean | void): void {
       this.sendCommandCb = cb;
     }
   bindIsAgentOnline(cb: () => boolean): void {
@@ -1190,10 +1190,17 @@ export class QueueService {
     }
     const now = Date.now();
     const registration = this.store.getJobRegistration(job.id)?.registration;
+    const sent = this.sendCommandCb?.({ type: 'command', action: 'start_session', jobId: job.id, mode: registration?.mode });
+    if (sent === false) {
+      queueLogger.warn(`Dispatch for job ${job.id} failed: Agent command was not sent; requeued with no retry charged`);
+      this.store.requeueNoRetry(job.id);
+      this.store.setBoothIdle();
+      this.tick();
+      return;
+    }
     this.store.updateJobStatus(job.id, 'dispatched', 'dispatched_at', now);
     this.store.setBoothBusy(job.id);
     this.startBusyTimer(job.id);
-    this.sendCommandCb?.({ type: 'command', action: 'start_session', jobId: job.id, mode: registration?.mode });
     queueLogger.info(`Dispatched job ${job.id} → Agent`);
   }
 
