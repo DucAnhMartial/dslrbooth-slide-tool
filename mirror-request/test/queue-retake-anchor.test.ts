@@ -179,6 +179,11 @@ function buildStore(opts: {
       jobStatus[jobId] = 'no_photo';
       return true;
     },
+    promoteNoPhotoToCompleted: (jobId: string) => {
+      if (jobStatus[jobId] !== 'no_photo') return false;
+      jobStatus[jobId] = 'completed';
+      return true;
+    },
     getQueuedGuestSummaries: () => [],
     getQueueLength: () => Object.values(jobStatus).filter((s) => s === 'queued').length,
     getQueuePosition: () => undefined,
@@ -428,6 +433,7 @@ describe('QueueService — sequence C (07-EVIDENCE §C), replayed verbatim: what
     // before finalize already ran.
     expect(sendPhotoLink).toHaveBeenCalledTimes(1);
     expect(sendPhotoLink).toHaveBeenCalledWith(JOB_C, SEQ_C_DISCARDED_PRINT_URL);
+    expect(jobStatus[JOB_C]).toBe('completed'); // Phase 12 repairs the late-delivery status contradiction
 
     // --- "LẦN CHỤP 2" (được lấy): the guest's real photo — but the job is
     // already terminal, so nothing here can rescue it. This is the fuller
@@ -435,7 +441,7 @@ describe('QueueService — sequence C (07-EVIDENCE §C), replayed verbatim: what
     // becoming unreachable too. ----------------------------------------------
     vi.advanceTimersByTime(SEQ_C_GAP.uploadPrint1_to_sessionStart2);
     service.onAgentEvent('session_start', JOB_C, { param1: 'PrintOnly' });
-    expect(jobStatus[JOB_C]).toBe('no_photo'); // session_start ignored: already no_photo
+    expect(jobStatus[JOB_C]).toBe('completed'); // session_start ignored: already terminal
 
     vi.advanceTimersByTime(SEQ_C_GAP.sessionStart2_to_captureStart2);
     service.onAgentEvent('capture_start', JOB_C, {});

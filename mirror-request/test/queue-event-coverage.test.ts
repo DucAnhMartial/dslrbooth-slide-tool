@@ -429,6 +429,7 @@ describe('QueueService.onAgentEvent — the five real handlers are unchanged by 
 
     // Unapproved: no pending-print row at all yet. D11-06's grace branch —
     // the booth stays bound, nothing completes, nothing releases.
+    service.onAgentEvent('session_start', 'job-x', {});
     service.onAgentEvent('session_end');
     expect(getBooth()).toBe('BUSY');
     expect(completeJob).not.toHaveBeenCalled();

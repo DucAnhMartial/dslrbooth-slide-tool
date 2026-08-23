@@ -102,6 +102,7 @@ function buildStore(seed: PendingPrintRow[] = [], jobId: string = JOB) {
     },
     completeJob,
     closeJobNoPhoto,
+    promoteNoPhotoToCompleted: vi.fn(() => true),
     getQueuedGuestSummaries: () => [],
     getQueueLength: () => 0,
     getQueuePosition: () => undefined,

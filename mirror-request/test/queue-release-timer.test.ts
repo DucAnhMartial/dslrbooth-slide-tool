@@ -105,6 +105,7 @@ describe('QueueService — the two bounds that replaced the retired release fall
     service.bindSendCommand(() => {});
     service.bindAnnouncement(() => {});
 
+    service.onAgentEvent('session_start', 'job-1', {});
     service.onAgentEvent('processing_start', 'job-1', { param2: COMPOSITE_PATH });
     expect(jobStatus['job-1']).toBe('in_progress'); // D11-02: opens the slot, completes nothing
     service.onAgentEvent('session_end'); // unapproved — opens grace, keeps the booth bound
