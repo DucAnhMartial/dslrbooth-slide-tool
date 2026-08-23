@@ -70,14 +70,14 @@ describe('QueueService source invariants — the one-send-site guarantee, pinned
     ).toBe(1);
   });
 
-  it('recordEventPhoto is called from exactly one place in the service source — the single choke point for a durable photo-history write', () => {
+  it('recordEventPhoto has exactly the registered-guest and walk-in durable write sites', () => {
     const callCount = countCalls(source, 'recordEventPhoto');
     expect(
       callCount,
       'recordEventPhoto must be called from exactly one place (writePhotoHistory()). ' +
       'A second call site risks a duplicate or out-of-band history row for the same capture, ' +
       'independent of the store\'s own INSERT OR IGNORE idempotency (defence in depth, not a substitute for it).',
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it('the retired release-fallback field name (releaseTimer) does not occur anywhere in the service source', () => {

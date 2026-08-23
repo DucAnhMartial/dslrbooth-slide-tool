@@ -5,6 +5,7 @@ import type { EnvConfig } from '../types';
 import { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { toGivenName } from '../display/displayServer';
+import { createHash } from 'node:crypto';
 
 // Exported so tests can spy on the exact instance this module logs through.
 export const queueLogger = labelLogger('queue');
@@ -58,6 +59,8 @@ export const PENDING_PRINT_EXPIRY_FLOOR_MS = 307_000;
  * reach it by mutating `process.env`.
  */
 export const NO_PHOTO_CLOSE_DELAY_MS = 900_000;
+const WALK_IN_JOB_PREFIX = 'WALKIN-';
+const WALK_IN_GUEST_NAME = 'Khách vãng lai';
 
 export class QueueService {
   private store: LocalStore;
@@ -1028,8 +1031,12 @@ export class QueueService {
       } else {
         this.sessionAckedFromEvent(effectiveJobId);
       }
-    } else if (eventType === 'file_upload' && jobId && payload) {
-      this.onFileUpload(jobId, payload);
+    } else if (eventType === 'file_upload' && payload) {
+      if (jobId) {
+        this.onFileUpload(jobId, payload);
+      } else if (this.store.getBoothCurrentJobId() === undefined) {
+        this.recordWalkInUpload(payload);
+      }
     } else if (eventType === 'processing_start' && payload) {
       this.onPrintComposite(eventType, jobId, payload);
     } else if (eventType === 'printing' && payload) {
@@ -1322,6 +1329,9 @@ export class QueueService {
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
     if (!wrote) {
       queueLogger.info(`Print upload for ${jobId} ignored: this attempt was already finalized with a photo already sent`);
+      if (this.store.getBoothCurrentJobId() === undefined) {
+        this.recordWalkInPhoto(photoUrl);
+      }
       return;
     }
 
@@ -1342,6 +1352,32 @@ export class QueueService {
     }
 
     queueLogger.info(`Print URL written for ${jobId} attempt ${pending.attemptNo ?? 'unknown'}`);
+  }
+
+  private recordWalkInUpload(payload: Record<string, unknown>): void {
+    const kind = typeof payload.param3 === 'string' ? payload.param3 : undefined;
+    if (kind !== undefined && kind !== 'print') return;
+    const photoUrl = String(payload.photoUrl ?? payload.param2 ?? '');
+    if (photoUrl) this.recordWalkInPhoto(photoUrl);
+  }
+
+  private recordWalkInPhoto(photoUrl: string): void {
+    const eventId = this.store.getActiveEventId();
+    if (!eventId) {
+      queueLogger.warn('Unbound print upload not recorded: no active event');
+      return;
+    }
+    const jobId = `${WALK_IN_JOB_PREFIX}${createHash('sha1').update(photoUrl).digest('hex').slice(0, 8)}`;
+    const written = this.store.recordEventPhoto({
+      jobId,
+      eventId,
+      guestName: WALK_IN_GUEST_NAME,
+      photoUrl,
+      capturedAt: Date.now(),
+    });
+    if (!written) return;
+    void this.resolvePhotoImageUrl(jobId, photoUrl);
+    queueLogger.info(`Unbound print upload recorded as walk-in ${jobId}`);
   }
 
   /**
