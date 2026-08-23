@@ -3,6 +3,7 @@ import http from 'http';
 import { timingSafeEqual } from 'crypto';
 import { getConfig } from '../config';
 import logger from '../logging/logger';
+import type { LocalStore } from '../state/localStore';
 
 const HEARTBEAT_INTERVAL = 15_000;
 
@@ -33,10 +34,14 @@ export class AgentServer {
   private disconnectHandler: () => void = () => {};
   private configRequestHandler: AgentConfigRequestHandler = () => undefined;
 
-  constructor(opts: { heartbeatIntervalMs?: number; heartbeatTimeoutMs?: number } = {}) {
+  constructor(opts: { heartbeatIntervalMs?: number; heartbeatTimeoutMs?: number; store?: LocalStore } = {}) {
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL;
     this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs ?? this.config.HEARTBEAT_TIMEOUT_MS;
+    this.store = opts.store;
+    this.store?.purgeAgentEventReplay();
   }
+
+  private store: LocalStore | undefined;
 
   registerAckHandler(fn: AgentAckHandler): void { this.ackHandler = fn; }
   registerEventHandler(fn: AgentEventHandler): void { this.eventHandler = fn; }
@@ -133,6 +138,14 @@ export class AgentServer {
             typeof msg.errorMessage === 'string' ? msg.errorMessage : undefined
           );
         } else if (type === 'event') {
+          const eventId = typeof msg.event_id === 'string' ? msg.event_id : undefined;
+          if (eventId) {
+            ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
+            if (this.store && !this.store.markAgentEventSeen(eventId)) {
+              logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
+              return;
+            }
+          }
           this.eventHandler(
             String(msg.event ?? ''),
             typeof msg.jobId === 'string' ? msg.jobId : undefined,

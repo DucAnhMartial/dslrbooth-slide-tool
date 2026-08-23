@@ -20,7 +20,7 @@ const log = labelLogger('server');
 registerLogLevelSignalHandler();
 
 const store = getStore();
-const agentServer = new AgentServer();
+const agentServer = new AgentServer({ store });
 const notifier = createNotificationService();
 const queue = createQueueService(agentServer, notifier);
 const displayServer = new DisplayServer(queue, agentServer);

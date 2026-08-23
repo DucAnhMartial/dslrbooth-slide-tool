@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { WebSocket } from 'ws';
+import { AgentServer } from '../src/agent/agentServer';
+import { LocalStore } from '../src/state/localStore';
+
+describe('Agent event replay protection', () => {
+  let dir: string;
+  let server: http.Server;
+  let agentServer: AgentServer;
+  let store: LocalStore;
+  let client: WebSocket;
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-event-replay-'));
+    store = new LocalStore(path.join(dir, 'store.db'));
+    server = http.createServer();
+    agentServer = new AgentServer({ store });
+    agentServer.start(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing address');
+    client = new WebSocket(`ws://127.0.0.1:${address.port}/agent`, {
+      headers: { authorization: 'Bearer test-agent-token' },
+    });
+    await new Promise<void>((resolve, reject) => {
+      client.once('open', resolve);
+      client.once('error', reject);
+    });
+  });
+
+  afterEach(async () => {
+    client?.close();
+    agentServer?.stop();
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+    store?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function sendAndCollect(message: object): Promise<Record<string, unknown>> {
+    return new Promise((resolve) => {
+      client.once('message', (raw) => resolve(JSON.parse(raw.toString())));
+      client.send(JSON.stringify(message));
+    });
+  }
+
+  it('acks every identified delivery but handles an event id only once', async () => {
+    const handler = vi.fn();
+    agentServer.registerEventHandler(handler);
+    const event = { type: 'event', event_id: 'evt-1', event: 'session_start', jobId: 'job-1' };
+
+    await expect(sendAndCollect(event)).resolves.toEqual({ type: 'event_ack', event_id: 'evt-1' });
+    await expect(sendAndCollect(event)).resolves.toEqual({ type: 'event_ack', event_id: 'evt-1' });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the old Agent path without an ack or dedup requirement', async () => {
+    const handler = vi.fn();
+    agentServer.registerEventHandler(handler);
+    const messages: unknown[] = [];
+    client.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+
+    client.send(JSON.stringify({ type: 'event', event: 'session_end', jobId: 'job-1' }));
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    expect(messages).toEqual([]);
+  });
+});

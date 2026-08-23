@@ -344,6 +344,10 @@ export class LocalStore {
         webhook_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS agent_event_replay (
+        event_id TEXT PRIMARY KEY,
+        received_at INTEGER NOT NULL
+      );
       -- D-07/D-08's pending-print registry: the durable slot for a photo that
       -- has not arrived yet. A brand-new table, so it belongs here under
       -- CREATE TABLE IF NOT EXISTS — this file's idempotency mechanism for new
@@ -1067,6 +1071,18 @@ export class LocalStore {
   countWebhookIds(): number {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM webhook_replay').get() as { n: number };
     return Number(row.n);
+  }
+
+  /** Records an Agent event atomically and reports whether this delivery is new. */
+  markAgentEventSeen(eventId: string, receivedAt = Date.now()): boolean {
+    const result = this.db.prepare(
+      'INSERT OR IGNORE INTO agent_event_replay (event_id, received_at) VALUES (?, ?)'
+    ).run(eventId, receivedAt);
+    return result.changes === 1;
+  }
+
+  purgeAgentEventReplay(before = Date.now() - 48 * 60 * 60 * 1000): number {
+    return this.db.prepare('DELETE FROM agent_event_replay WHERE received_at < ?').run(before).changes;
   }
 
   // cursor
