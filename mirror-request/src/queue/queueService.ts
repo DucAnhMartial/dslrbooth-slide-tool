@@ -396,24 +396,6 @@ export class QueueService {
       return;
     }
 
-    // Audit 2026-08-21: a session_end arriving while attempt_no is still 0
-    // cannot belong to the bound job — an attempt only ever opens on that
-    // job's own session_start (sessionAckedFromEvent), so a session_end
-    // before any attempt is the PREVIOUS guest's session_end arriving after
-    // the booth was already released and re-dispatched. Three production
-    // jobs (7A7R6Y56, 71RJQAS8, Z3KH850V) were closed no_photo mid-capture
-    // by the grace window this used to open — the log shows "Grace opened
-    // ... attempt 0 ended unapproved" followed by the REAL session_start and
-    // a finalize at exactly RETAKE_GRACE_MS. Ignore it entirely: no attempt
-    // close, no grace, no booth release. The real session_end for this job
-    // will arrive after its own session_start has opened attempt 1.
-    if (this.store.getBoothAttempt().attemptNo === 0) {
-      queueLogger.warn(
-        `session_end ignored for ${currentJobId}: no attempt was ever opened — stale session_end from a previous session`,
-      );
-      return;
-    }
-
     // No print check happens here, and none may be added back. dslrBooth's
     // print upload has no fixed ordering relative to session_end — measured 26
     // seconds BEFORE it on one session and about one second AFTER it on job
@@ -538,13 +520,6 @@ export class QueueService {
 
     const acked = this.sessionAcked(jobId);
     if (acked) {
-      // Defense in depth for the stale-session_end guard in sessionEnded():
-      // if a grace timer somehow survived to this point it belongs to a
-      // session that can no longer be the one starting now, and letting it
-      // fire would finalize THIS job mid-capture (the exact 2026-08-21
-      // defect). The retake branch above already clears it; the first-attempt
-      // path must too.
-      this.clearReleaseGraceTimer();
       this.store.openBoothAttempt();
     }
   }
