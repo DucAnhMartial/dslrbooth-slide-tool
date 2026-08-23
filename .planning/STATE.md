@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: In progress
-stopped_at: Phase 999.1 context gathered
-last_updated: "2026-08-19T14:07:16.078Z"
+stopped_at: Phase 12 Plan 01 complete; ready for 12-02
+last_updated: "2026-08-23T14:38:00.000Z"
 progress:
   total_phases: 12
   completed_phases: 10
   total_plans: 55
-  completed_plans: 51
-current_phase_name: retake-approval-anchor
+  completed_plans: 52
+current_phase_name: event-resilience
 ---
 
 # State
@@ -18,6 +18,21 @@ current_phase_name: retake-approval-anchor
 ## Project Reference
 
 See: .planning/PROJECT.md
+
+## Phase 12 Plan 01 — server event-resilience hotfixes (2026-08-23)
+
+**Execution state:** 4/4 tasks committed (`372dad6`, `30301fb`, `6e63c5e`,
+`90fc4ea`), plus legacy-fixture alignment (`f9dcd44`). Full summary at
+`.planning/phases/12-event-resilience/12-01-SUMMARY.md`.
+
+The 2026-08-21 failure modes are now pinned and fixed: an attempt-0 `session_end`
+cannot arm grace; late delivery promotes `no_photo` to `completed`; an Agent command
+that returns false leaves no dispatched/BUSY trace and requeues without retry; restart
+recovery requeues every swept job without spending retries or changing FIFO age.
+Photo-history logs now distinguish a missing registration from no active event.
+
+`mirror-request npm test`: **93/93 files, 1131/1131 tests**. Typecheck and build
+clean. Production PM2 restart/log smoke remains an operator deployment step.
 
 ## Phase 11 Plan 06 — gap closure: the live 2026-08-18 11:22 retake defect (2026-08-18)
 

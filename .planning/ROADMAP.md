@@ -820,7 +820,9 @@ anonymous walk-in photo history — notifications for unbound sessions stay forb
 
 **Plans:**
 - 12-01: Server hotfixes — orphan-grace guard, late-delivery promotion, sendCommand
-  failure requeue, recovery sweep without retry charge (F1/F2/F6/F7/F8)
+  failure requeue, recovery sweep without retry charge (F1/F2/F6/F7/F8) —
+  **complete 2026-08-23** (`12-01-SUMMARY.md`; commits `372dad6`, `30301fb`,
+  `6e63c5e`, `90fc4ea`, fixture alignment `f9dcd44`)
 - 12-02: Server resilience — walk-in photo capture (supersedes D-04 in part),
   agent_nak dispatch backoff without retry charge, grace postponement while the
   Agent is offline (F3/F4/F5)
