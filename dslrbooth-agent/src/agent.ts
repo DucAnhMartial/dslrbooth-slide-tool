@@ -103,6 +103,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   let socketState: 'connected' | 'disconnected' = 'disconnected'
   let dslrBoothReachable: 'unknown' | 'reachable' | 'unreachable' = 'unknown'
   let lastEventAt: number | null = null
+  let lastLocalSessionStartAt: number | null = null
   let startedAt: number | null = null
   let reachabilityTimer: ReturnType<typeof setInterval> | null = null
   const statusSubscribers: Array<(status: AgentStatus) => void> = []
@@ -161,6 +162,9 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     updateDisplay: (patch) => { triggerServer?.updateDisplay(patch) },
     closeDisplay: () => closeDisplayWindow(logger),
     setActiveJobId: (jobId) => { activeJobId = jobId },
+    getLastLocalSessionStartAt: () => lastLocalSessionStartAt,
+    readyPollMs: config.readyPollMs ?? 2_000,
+    readyRetryTotalMs: config.readyRetryTotalMs ?? 45_000,
   })
 
   // Registered once, at construction time. Registering a callback opens
@@ -186,6 +190,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
         port: config.triggerServerPort,
         onEvent: (eventType, params) => {
           lastEventAt = Date.now()
+          if (eventType === 'session_start') lastLocalSessionStartAt = lastEventAt
           if (eventType === 'session_end') {
             triggerServer?.updateDisplay({ phase: 'idle', guestName: null, endsAt: null })
           }

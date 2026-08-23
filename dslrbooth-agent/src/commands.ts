@@ -34,6 +34,11 @@ export interface CommandDeps {
    * trigger-forwarding path also needs to read the same jobId from.
    */
   setActiveJobId(jobId: string | undefined): void
+  getLastLocalSessionStartAt(): number | null
+  readyPollMs: number
+  readyRetryTotalMs: number
+  now?(): number
+  sleep?(ms: number): Promise<void>
 }
 
 /**
@@ -70,7 +75,23 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // session_start it was. Stamping here closes the window at its source;
     // the server-side fallback is defense in depth, not a substitute.
     deps.setActiveJobId(jobId)
-    const result = await deps.dslrBooth.startSession(mode)
+    const arrivedAt = (deps.now ?? Date.now)()
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    let result = await deps.dslrBooth.startSession(mode)
+
+    while (!result.isSuccessful && /not on the start screen/i.test(result.errorMessage ?? '')) {
+      const localStartAt = deps.getLastLocalSessionStartAt()
+      if (localStartAt !== null && localStartAt > arrivedAt) {
+        deps.setActiveJobId(undefined)
+        const errorMessage = 'a local session started while waiting for the start screen'
+        deps.logger.warn(errorMessage)
+        deps.send({ type: 'ack', jobId, ok: false, errorMessage })
+        return true
+      }
+      if ((deps.now ?? Date.now)() - arrivedAt + deps.readyPollMs > deps.readyRetryTotalMs) break
+      await sleep(deps.readyPollMs)
+      result = await deps.dslrBooth.startSession(mode)
+    }
 
     if (result.isSuccessful) {
       deps.updateDisplay({ phase: 'busy', endsAt: null })

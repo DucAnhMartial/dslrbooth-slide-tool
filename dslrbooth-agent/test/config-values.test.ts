@@ -167,6 +167,8 @@ describe('loadConfig(env) — the environment reader built on parseConfigValues'
       logLevel: 'debug',
       logDir: 'custom-logs',
       autoOpenDisplay: false,
+      readyPollMs: 2_000,
+      readyRetryTotalMs: 45_000,
     })
   })
 

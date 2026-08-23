@@ -9,6 +9,8 @@ export interface Config {
   logLevel: string
   logDir: string
   autoOpenDisplay: boolean
+  readyPollMs?: number
+  readyRetryTotalMs?: number
 }
 
 /** The shipped defaults for every optional field — unchanged since before this plan. */
@@ -18,6 +20,8 @@ const DEFAULTS = {
   logLevel: 'info',
   logDir: 'logs',
   autoOpenDisplay: true,
+  readyPollMs: 2_000,
+  readyRetryTotalMs: 45_000,
 } as const
 
 export type ConfigFieldErrors = Partial<Record<keyof Config, string>>
@@ -40,6 +44,8 @@ export interface ConfigValues {
   logLevel?: string
   logDir?: string
   autoOpenDisplay?: boolean
+  readyPollMs?: number
+  readyRetryTotalMs?: number
 }
 
 function isValidPort(value: unknown): value is number {
@@ -89,6 +95,15 @@ export function parseConfigValues(values: ConfigValues): ParseConfigResult {
     errors.logLevel = `logLevel must be one of ${LOG_LEVELS.join(', ')}`
   }
 
+  const readyPollMs = values.readyPollMs ?? DEFAULTS.readyPollMs
+  if (!Number.isInteger(readyPollMs) || readyPollMs < 1) {
+    errors.readyPollMs = 'readyPollMs must be a positive integer'
+  }
+  const readyRetryTotalMs = values.readyRetryTotalMs ?? DEFAULTS.readyRetryTotalMs
+  if (!Number.isInteger(readyRetryTotalMs) || readyRetryTotalMs < 1) {
+    errors.readyRetryTotalMs = 'readyRetryTotalMs must be a positive integer'
+  }
+
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors }
   }
@@ -104,6 +119,8 @@ export function parseConfigValues(values: ConfigValues): ParseConfigResult {
       logLevel,
       logDir: values.logDir || DEFAULTS.logDir,
       autoOpenDisplay: values.autoOpenDisplay ?? DEFAULTS.autoOpenDisplay,
+      readyPollMs,
+      readyRetryTotalMs,
     },
   }
 }
@@ -132,6 +149,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     autoOpenDisplay: env.AUTO_OPEN_DISPLAY === undefined
       ? undefined
       : !['false', '0', 'no'].includes(env.AUTO_OPEN_DISPLAY.toLowerCase()),
+    readyPollMs: env.READY_POLL_MS ? parseInt(env.READY_POLL_MS, 10) : undefined,
+    readyRetryTotalMs: env.READY_RETRY_TOTAL_MS ? parseInt(env.READY_RETRY_TOTAL_MS, 10) : undefined,
   }
 
   const result = parseConfigValues(values)
