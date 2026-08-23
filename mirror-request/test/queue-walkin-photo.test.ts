@@ -61,7 +61,7 @@ describe('QueueService walk-in photo capture', () => {
   it('rescues a stale-id replay as a walk-in when its finalized slot rejects the URL', () => {
     const { service, rows, sendPhotoLink } = build();
     const store = (service as unknown as { store: Record<string, unknown> }).store;
-    store.getPendingPrint = () => ({ status: 'resolved', photoUrl: 'https://old', attemptNo: 1 });
+    store.getPendingPrint = () => ({ status: 'resolved', photoUrl: 'https://fotoshare.co/i/old', attemptNo: 1 });
     store.setPendingPrintPhotoUrl = () => false;
 
     service.onAgentEvent('file_upload', 'stale-job', { param2: PHOTO_URL, param3: 'print' });

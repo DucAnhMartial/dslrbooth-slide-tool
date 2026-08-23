@@ -1363,7 +1363,7 @@ export class QueueService {
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
     if (!wrote) {
       queueLogger.info(`Print upload for ${jobId} ignored: this attempt was already finalized with a photo already sent`);
-      if (this.store.getBoothCurrentJobId() === undefined) {
+      if (this.store.getBoothCurrentJobId() === undefined && pending.photoUrl !== photoUrl) {
         this.recordWalkInPhoto(photoUrl);
       }
       return;
