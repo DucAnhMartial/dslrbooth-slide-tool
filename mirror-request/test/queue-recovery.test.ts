@@ -31,7 +31,7 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('resets a six-hour-stale BUSY booth and resolves every stranded row under the bounded retry policy', () => {
+  it('resets a six-hour-stale BUSY booth and requeues every stranded row without charging a retry', () => {
     // Seed 4 queue_job rows with explicit ascending queued_at, reproducing
     // the live 4-row scenario (3 stranded 'dispatched' rows + 1 guest queued
     // behind them, never dispatched).
@@ -77,18 +77,18 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
 
     const jobA = store.getJob('job-a')!;
     expect(jobA.status).toBe('queued');
-    expect(jobA.retries).toBe(1);
+    expect(jobA.retries).toBe(0);
     expect(jobA.queued_at).toBe(1_000);
 
     const jobC = store.getJob('job-c')!;
     expect(jobC.status).toBe('queued');
-    expect(jobC.retries).toBe(1);
+    expect(jobC.retries).toBe(0);
     expect(jobC.queued_at).toBe(3_000);
 
     const jobB = store.getJob('job-b')!;
-    expect(jobB.status).toBe('failed');
-    expect(jobB.retries).toBe(3);
-    expect(jobB.stall_reason).toBe('restart_recovery_timeout');
+    expect(jobB.status).toBe('queued');
+    expect(jobB.retries).toBe(2);
+    expect(jobB.stall_reason).toBeNull();
 
     const jobD = store.getJob('job-d')!;
     expect(jobD.status).toBe('queued');
@@ -122,7 +122,7 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
 
     const orphan = store.getJob('orphan-job')!;
     expect(orphan.status).toBe('queued');
-    expect(orphan.retries).toBe(1);
+    expect(orphan.retries).toBe(0);
     expect(orphan.queued_at).toBe(1_000);
   });
 });
@@ -138,6 +138,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
 
     const setBoothTimeout = vi.fn();
     const setBoothIdle = vi.fn();
+    const requeueNoRetry = vi.fn();
     const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
     const failJob = vi.fn();
     const store = {
@@ -148,6 +149,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       setBoothIdle,
       updateJobStatus: vi.fn(),
       getJobRegistration: () => undefined,
+      requeueNoRetry,
       requeueWithRetry,
       failJob,
       // tick() sweeps the pending-print registry on its first statement, above
@@ -169,7 +171,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     expect(setBoothTimeout).not.toHaveBeenCalled();
     expect(setBoothIdle).not.toHaveBeenCalled();
     // The single in-flight row is the survivor — it is not swept.
-    expect(requeueWithRetry).not.toHaveBeenCalled();
+    expect(requeueNoRetry).not.toHaveBeenCalled();
     expect(failJob).not.toHaveBeenCalled();
 
     // The re-armed busyTimer fires at exactly 240_000ms, not 300_000ms and
@@ -184,7 +186,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
-    const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
+    const requeueNoRetry = vi.fn();
     const store = {
       getBoothState: () => 'BUSY',
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: new Date(NOW - 60_000).toISOString() }),
@@ -194,7 +196,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       setBoothIdle: vi.fn(),
       updateJobStatus: vi.fn(),
       getJobRegistration: () => undefined,
-      requeueWithRetry,
+      requeueNoRetry,
       failJob: vi.fn(),
       // tick() sweeps the pending-print registry on its first statement, above
       // the IDLE guard, so every mocked store a QueueService is built with has to
@@ -211,8 +213,8 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     const queue = new QueueService(store, { SESSION_TIMEOUT_MS: 300_000, NEXT_GUEST_COUNTDOWN_MS: 7_000, SESSION_MAX_RETRIES: 2 });
     queue.recover();
 
-    expect(requeueWithRetry).toHaveBeenCalledTimes(1);
-    expect(requeueWithRetry).toHaveBeenCalledWith('job-old');
+    expect(requeueNoRetry).toHaveBeenCalledTimes(1);
+    expect(requeueNoRetry).toHaveBeenCalledWith('job-old');
   });
 
   it('resets the booth when age is 60s but there are zero in-flight rows — nothing to protect', () => {
@@ -253,7 +255,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
 
     const setBoothTimeout = vi.fn();
     const setBoothIdle = vi.fn();
-    const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
+    const requeueNoRetry = vi.fn();
     const store = {
       getBoothState: () => 'ANNOUNCING',
       getBoothStateDetailed: () => ({ state: 'ANNOUNCING', updated_at: new Date(NOW - 3_000).toISOString() }),
@@ -261,7 +263,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       setBoothTimeout,
       setBoothIdle,
       getJobRegistration: () => undefined,
-      requeueWithRetry,
+      requeueNoRetry,
       failJob: vi.fn(),
       // tick() sweeps the pending-print registry on its first statement, above
       // the IDLE guard, so every mocked store a QueueService is built with has to
@@ -280,7 +282,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
 
     expect(setBoothIdle).toHaveBeenCalledTimes(1);
     expect(setBoothTimeout).not.toHaveBeenCalled();
-    expect(requeueWithRetry).toHaveBeenCalledWith('orphan-job');
+    expect(requeueNoRetry).toHaveBeenCalledWith('orphan-job');
   });
 
   it('treats an unparsable updated_at on a BUSY booth as unknown, therefore dead — resets and sweeps', () => {
@@ -288,7 +290,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     vi.setSystemTime(NOW);
 
     const setBoothTimeout = vi.fn();
-    const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
+    const requeueNoRetry = vi.fn();
     const store = {
       getBoothState: () => 'BUSY',
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: 'not-a-real-timestamp' }),
@@ -296,7 +298,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       setBoothTimeout,
       setBoothIdle: vi.fn(),
       getJobRegistration: () => undefined,
-      requeueWithRetry,
+      requeueNoRetry,
       failJob: vi.fn(),
       // tick() sweeps the pending-print registry on its first statement, above
       // the IDLE guard, so every mocked store a QueueService is built with has to
@@ -314,7 +316,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     queue.recover();
 
     expect(setBoothTimeout).toHaveBeenCalledTimes(1);
-    expect(requeueWithRetry).toHaveBeenCalledWith('job-corrupt-age');
+    expect(requeueNoRetry).toHaveBeenCalledWith('job-corrupt-age');
   });
 });
 

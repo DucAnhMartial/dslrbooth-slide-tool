@@ -253,7 +253,7 @@ export class QueueService {
    * branch. ANNOUNCING resets to IDLE quietly — the countdown is only
    * 5-10s and the announced job stays 'queued' for the next tick to
    * re-announce (D-04). Every in-flight row except the one surviving job is
-   * swept through the retry policy, in every booth state — orphans from an
+   * requeued without charging a retry, in every booth state — orphans from an
    * earlier incident have no link back to the current booth_state
    * (RESEARCH.md Pitfall 1), and the single-booth invariant guarantees at
    * most one row can ever be genuinely in flight.
@@ -275,8 +275,8 @@ export class QueueService {
    * This branch never calls handleStall() — the job it resolves is either
    * genuinely finished or genuinely abandoned, and neither is a stall, the
    * same discipline finalizePendingPrint() itself is built on. Only the
-   * SWEEP loop below (for every OTHER orphaned in-flight row) goes through
-   * handleStall()'s bounded-retry policy.
+   * SWEEP loop below (for every OTHER orphaned in-flight row) requeues without
+   * charging the guest for a process restart.
    */
   recover(): void {
     const { state, updated_at } = this.store.getBoothStateDetailed();
@@ -313,7 +313,9 @@ export class QueueService {
     let sweptCount = 0;
     for (const job of inFlight) {
       if (job.id === survivorId) continue;
-      this.handleStall(job.id, 'restart_recovery_timeout');
+      this.captureCounts.delete(job.id);
+      this.store.requeueNoRetry(job.id);
+      queueLogger.warn(`Job ${job.id} requeued during restart_recovery (no retry charged)`);
       sweptCount++;
     }
 
@@ -1384,8 +1386,14 @@ export class QueueService {
 
   private writePhotoHistory(jobId: string, photoUrl: string): void {
     const registration = this.store.getJobRegistration(jobId)?.registration;
+    if (!registration) {
+      queueLogger.warn(
+        `Print upload for ${jobId} resolved but registration missing for ${jobId} — photo not recorded to history`,
+      );
+      return;
+    }
     const activeEventId = this.store.getActiveEventId();
-    if (activeEventId && registration) {
+    if (activeEventId) {
       this.store.recordEventPhoto({
         jobId,
         eventId: activeEventId,
