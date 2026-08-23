@@ -93,6 +93,7 @@ export class QueueService {
    * a value here.
    */
   private releaseGraceTimer: NodeJS.Timeout | null = null;
+  private gracePostponementWarned = false;
   private announcementTimer: NodeJS.Timeout | null = null;
   private announcingJobId: string | null = null;
   private announcementEndsAt: number | null = null;
@@ -1257,15 +1258,26 @@ export class QueueService {
    */
   private startReleaseGraceTimer(jobId: string): void {
     this.clearReleaseGraceTimer();
-    this.releaseGraceTimer = setTimeout(() => {
+    const expire = () => {
       this.releaseGraceTimer = null;
+      if (!this.isAgentOnlineCb()) {
+        if (!this.gracePostponementWarned) {
+          queueLogger.warn(`Grace postponed for ${jobId}: Agent offline — events may still be in flight`);
+          this.gracePostponementWarned = true;
+        }
+        this.releaseGraceTimer = setTimeout(expire, this.retakeGraceMs);
+        return;
+      }
+      this.gracePostponementWarned = false;
       this.finalizePendingPrint(jobId, 'grace');
-    }, this.retakeGraceMs);
+    };
+    this.releaseGraceTimer = setTimeout(expire, this.retakeGraceMs);
   }
 
   private clearReleaseGraceTimer(): void {
     if (this.releaseGraceTimer) clearTimeout(this.releaseGraceTimer);
     this.releaseGraceTimer = null;
+    this.gracePostponementWarned = false;
   }
 
   /**

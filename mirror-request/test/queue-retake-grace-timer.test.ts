@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { QueueService } from '../src/queue/queueService';
+import { QueueService, queueLogger } from '../src/queue/queueService';
 import type { LocalStore } from '../src/state/localStore';
 import { createPendingPrintRegistry } from './helpers/pendingPrintRegistry';
 
@@ -174,6 +174,36 @@ describe('QueueService — retake grace timer lifecycle (D11-06)', () => {
     expect(sendCommand).toHaveBeenCalledTimes(1);
     expect(sendCommand.mock.calls[0][0]).toMatchObject({ jobId: 'job-2' });
 
+    service.stop();
+  });
+
+  it('postpones grace while the Agent is offline, warns once, then finalizes on the next online expiry', () => {
+    vi.useFakeTimers();
+    const { store, jobStatus, pendingPrintRows } = buildStore();
+    const service = new QueueService(store, CONFIG);
+    const sendPhotoLink = vi.fn(async () => {});
+    const warn = vi.spyOn(queueLogger, 'warn').mockImplementation(() => undefined as never);
+    let online = false;
+    service.bindNotificationService({ sendPhotoLink });
+    service.bindSendCommand(() => {});
+    service.bindAnnouncement(() => {});
+    service.bindIsAgentOnline(() => online);
+
+    service.onAgentEvent('session_start', 'job-1', {});
+    service.onAgentEvent('processing_start', 'job-1', { param1: 'x.jpg', param2: COMPOSITE });
+    service.onAgentEvent('file_upload', 'job-1', { param3: 'print', param2: PHOTO_URL });
+    service.onAgentEvent('session_end');
+
+    vi.advanceTimersByTime(RETAKE_GRACE_MS * 2);
+    expect(jobStatus['job-1']).toBe('in_progress');
+    expect(pendingPrintRows.get('job-1')?.status).toBe('awaiting');
+    expect(sendPhotoLink).not.toHaveBeenCalled();
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('Grace postponed for job-1'))).toHaveLength(1);
+
+    online = true;
+    vi.advanceTimersByTime(RETAKE_GRACE_MS);
+    expect(jobStatus['job-1']).toBe('completed');
+    expect(sendPhotoLink).toHaveBeenCalledWith('job-1', PHOTO_URL);
     service.stop();
   });
 
