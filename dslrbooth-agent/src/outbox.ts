@@ -1,0 +1,80 @@
+import fs from 'fs'
+import path from 'path'
+import type { Logger } from './logging/logger'
+
+export interface OutboxEvent {
+  event_id: string
+  timestamp?: number
+  [key: string]: unknown
+}
+
+interface AckLine { _acked: string }
+
+const MAX_AGE_MS = 24 * 60 * 60 * 1000
+const COMPACT_AFTER_ACKS = 100
+
+export class EventOutbox {
+  private acked = new Set<string>()
+  private ackLines = 0
+
+  constructor(
+    private readonly filePath: string,
+    private readonly logger: Logger,
+    private readonly now: () => number = Date.now,
+  ) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    this.scan().forEach((line) => {
+      if ('_acked' in line && typeof line._acked === 'string') {
+        this.acked.add(line._acked)
+        this.ackLines++
+      }
+    })
+  }
+
+  append(event: OutboxEvent): void {
+    fs.appendFileSync(this.filePath, `${JSON.stringify(event)}\n`, 'utf8')
+  }
+
+  markAcked(eventId: string): void {
+    if (this.acked.has(eventId)) return
+    this.acked.add(eventId)
+    this.ackLines++
+    fs.appendFileSync(this.filePath, `${JSON.stringify({ _acked: eventId })}\n`, 'utf8')
+    if (this.ackLines >= COMPACT_AFTER_ACKS) this.compact()
+  }
+
+  pending(): OutboxEvent[] {
+    const cutoff = this.now() - MAX_AGE_MS
+    const pending = this.scan().filter((line): line is OutboxEvent => !('_acked' in line))
+      .filter((event) => !this.acked.has(event.event_id))
+    const live = pending.filter((event) => typeof event.timestamp !== 'number' || event.timestamp >= cutoff)
+    if (live.length !== pending.length) this.compact(live)
+    return live
+  }
+
+  private scan(): Array<OutboxEvent | AckLine> {
+    if (!fs.existsSync(this.filePath)) return []
+    const lines: Array<OutboxEvent | AckLine> = []
+    for (const raw of fs.readFileSync(this.filePath, 'utf8').split('\n')) {
+      if (!raw.trim()) continue
+      try {
+        const value = JSON.parse(raw) as Record<string, unknown>
+        if (typeof value._acked === 'string') lines.push({ _acked: value._acked })
+        else if (typeof value.event_id === 'string') lines.push(value as OutboxEvent)
+        else this.logger.warn('Event outbox skipped a line without event_id')
+      } catch {
+        this.logger.warn('Event outbox skipped a corrupt JSONL line')
+      }
+    }
+    return lines
+  }
+
+  private compact(events = this.scan().filter((line): line is OutboxEvent =>
+    !('_acked' in line) && !this.acked.has(line.event_id)
+  )): void {
+    const content = events.map((event) => JSON.stringify(event)).join('\n')
+    fs.writeFileSync(this.filePath, content ? `${content}\n` : '', 'utf8')
+    this.acked.clear()
+    this.ackLines = 0
+  }
+}

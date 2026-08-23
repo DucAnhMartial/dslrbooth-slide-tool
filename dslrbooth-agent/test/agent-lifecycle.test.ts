@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import http from 'http'
 import net from 'net'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Config } from '../src/config'
 import type { Logger } from '../src/logging/logger'
@@ -150,6 +153,8 @@ async function setup(overrides: Partial<Config> = {}): Promise<Harness> {
   const boothStub = await startBoothStub()
   const service = await startServiceStub()
   const triggerPort = await getEphemeralPort()
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-lifecycle-'))
+  closers.push(async () => { fs.rmSync(logDir, { recursive: true, force: true }) })
   const config: Config = {
     extensionServiceWsUrl: service.url,
     extensionServiceWsToken: 'test-token',
@@ -157,7 +162,7 @@ async function setup(overrides: Partial<Config> = {}): Promise<Harness> {
     dslrBoothPassword: 'test-password',
     triggerServerPort: triggerPort,
     logLevel: 'info',
-    logDir: 'logs',
+    logDir,
     autoOpenDisplay: true,
     ...overrides,
   }

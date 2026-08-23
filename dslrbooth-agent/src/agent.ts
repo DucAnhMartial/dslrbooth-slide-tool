@@ -8,6 +8,8 @@ import { createCommandHandler, type CommandMessage } from './commands'
 import { probeTcp } from './health/reachability'
 import type { Config } from './config'
 import type { Logger } from './logging/logger'
+import path from 'path'
+import { EventOutbox, type OutboxEvent } from './outbox'
 
 /**
  * The snapshot a window can draw and an IPC channel can carry (plan 10-01,
@@ -66,6 +68,8 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   const reachabilityIntervalMs = options.reachabilityIntervalMs ?? 10_000
   const reachabilityProbe = options.reachabilityProbe ?? probeTcp
   const dslrBooth = new DslrBoothClient(config.dslrBoothApiPort, config.dslrBoothPassword)
+  const outbox = new EventOutbox(path.join(config.logDir, 'event-outbox.jsonl'), logger)
+  let eventSequence = 0
 
   // The four remotely-tunable values (UI-02, D-16), seeded from boot config so
   // an Agent that never hears from the CMS behaves exactly as it did before
@@ -174,10 +178,17 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     logger.info(`WebSocket status: ${status}`)
     socketState = status
     notifyStatusSubscribers()
-    if (status === 'connected') requestConfig((payload) => { ws.send(payload) })
+    if (status === 'connected') {
+      requestConfig((payload) => { ws.send(payload) })
+      for (const event of outbox.pending()) ws.send(event)
+    }
   })
 
   ws.onMessage(async (msg) => {
+    if (msg.type === 'event_ack' && typeof msg.event_id === 'string') {
+      outbox.markAcked(msg.event_id)
+      return
+    }
     if (handleServiceMessage(msg)) return
     await handleCommand(msg as CommandMessage)
   })
@@ -195,13 +206,17 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
             triggerServer?.updateDisplay({ phase: 'idle', guestName: null, endsAt: null })
           }
           const photoUrl = params.photoUrl ?? params.photo_url ?? params.url
-          ws.send({
+          const timestamp = Date.now()
+          const message: OutboxEvent = {
             type: 'event',
+            event_id: `${timestamp}-${eventSequence++}`,
             event: eventType,
             jobId: activeJobId,
             payload: { ...params, ...(photoUrl ? { photoUrl } : {}) },
-            timestamp: Date.now(),
-          })
+            timestamp,
+          }
+          outbox.append(message)
+          ws.send(message)
         },
         onError: (err) => { startFailure = err.message },
       },
