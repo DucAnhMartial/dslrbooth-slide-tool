@@ -158,6 +158,8 @@ export class QueueService {
    * "bounded" claim true rather than merely intended.
    */
   private captureCounts = new Map<string, number>();
+  private busyNakCounts = new Map<string, number>();
+  private dispatchHoldUntil = 0;
   private pendingPrintExpiryMs: number;
   private noPhotoCloseDelayMs: number;
   private resolveImageUrl: (shareUrl: string) => Promise<string | undefined> =
@@ -346,6 +348,7 @@ export class QueueService {
     const { retries } = this.store.requeueWithRetry(jobId);
     if (retries > this.sessionMaxRetries) {
       this.store.failJob(jobId, reason);
+      this.busyNakCounts.delete(jobId);
       queueLogger.warn(`Job ${jobId} failed after ${retries} attempts: ${reason}${detail ? ` — ${detail}` : ''}`);
     } else {
       queueLogger.warn(`Job ${jobId} requeued (attempt ${retries + 1}/${this.sessionMaxRetries + 1}): ${reason}${detail ? ` — ${detail}` : ''}`);
@@ -570,6 +573,7 @@ export class QueueService {
       return false;
     }
     this.store.updateJobStatus(jobId, 'in_progress', 'acknowledged_at', Date.now());
+    this.busyNakCounts.delete(jobId);
     this.store.setBoothCurrentJob(jobId);
     this.clearBusyTimer();
     this.startBusyTimer(jobId);
@@ -755,6 +759,7 @@ export class QueueService {
     }
 
     const photoUrl = result.photoUrl;
+    this.busyNakCounts.delete(jobId);
     if (photoUrl) {
       this.store.completeJob(jobId, now);
       this.recordPhotoHistory(jobId, photoUrl);
@@ -789,7 +794,23 @@ export class QueueService {
       this.store.recordAckError(jobId, reason);
       this.store.setBoothIdle();
       this.clearBusyTimer();
-      this.handleStall(jobId, 'agent_nak', reason);
+      if (/not on the start screen/i.test(reason)) {
+        const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
+        if (count >= 8) {
+          this.store.failJob(jobId, 'booth_busy_timeout');
+          this.busyNakCounts.delete(jobId);
+          this.dispatchHoldUntil = 0;
+          queueLogger.warn(`Job ${jobId} failed after ${count} busy booth refusals: booth_busy_timeout`);
+        } else {
+          this.store.requeueNoRetry(jobId);
+          this.busyNakCounts.set(jobId, count);
+          const holdMs = Math.min(10_000 * (2 ** (count - 1)), 60_000);
+          this.dispatchHoldUntil = Date.now() + holdMs;
+          queueLogger.warn(`Job ${jobId} requeued without retry after busy booth refusal ${count}/8; dispatch held ${holdMs}ms`);
+        }
+      } else {
+        this.handleStall(jobId, 'agent_nak', reason);
+      }
       this.tick();
     }
   }
@@ -1154,6 +1175,7 @@ export class QueueService {
     const booth = this.store.getBoothState();
     if (booth !== 'IDLE') return;
     if (this.announcingJobId) return;
+    if (Date.now() < this.dispatchHoldUntil) return;
     const job = this.store.getNextQueuedJob();
     if (!job) return;
     if (!this.isAgentOnlineCb()) {
@@ -1343,6 +1365,7 @@ export class QueueService {
       // this job).
       const lateByMs = pending.approvedAt !== undefined ? Date.now() - pending.approvedAt : undefined;
       const promoted = this.store.promoteNoPhotoToCompleted(jobId, Date.now());
+      this.busyNakCounts.delete(jobId);
       queueLogger.warn(
         `Print upload for ${jobId} arrived${lateByMs !== undefined ? ` ${Math.round(lateByMs / 1000)}s` : ''} after its job was already closed with no photo; delivering late (${promoted ? 'promoted to completed' : 'already terminal elsewhere'})`,
       );
