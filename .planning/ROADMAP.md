@@ -825,7 +825,9 @@ anonymous walk-in photo history — notifications for unbound sessions stay forb
   `6e63c5e`, `90fc4ea`, fixture alignment `f9dcd44`)
 - 12-02: Server resilience — walk-in photo capture (supersedes D-04 in part),
   agent_nak dispatch backoff without retry charge, grace postponement while the
-  Agent is offline (F3/F4/F5)
+  Agent is offline (F3/F4/F5) — **complete 2026-08-23**
+  (`12-02-SUMMARY.md`; commits `6d2c1a1`, `b8c0b53`, `ef09206`, replay correction
+  `946309a`)
 - 12-03: Agent — start_session retry-until-ready, durable event outbox with
   event_id ack/dedup on the server side (A1/A2); server half is
   backward-compatible and deploys first

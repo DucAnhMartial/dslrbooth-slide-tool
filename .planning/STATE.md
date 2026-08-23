@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: In progress
-stopped_at: Phase 12 Plan 01 complete; ready for 12-02
-last_updated: "2026-08-23T14:38:00.000Z"
+stopped_at: Phase 12 Plan 02 complete; ready for 12-03
+last_updated: "2026-08-23T14:57:00.000Z"
 progress:
   total_phases: 12
   completed_phases: 10
   total_plans: 55
-  completed_plans: 52
+  completed_plans: 53
 current_phase_name: event-resilience
 ---
 
@@ -18,6 +18,19 @@ current_phase_name: event-resilience
 ## Project Reference
 
 See: .planning/PROJECT.md
+
+## Phase 12 Plan 02 — server event resilience (2026-08-23)
+
+**Execution state:** 3/3 tasks committed (`6d2c1a1`, `b8c0b53`, `ef09206`),
+plus finalized-upload replay correction (`946309a`). Full summary at
+`.planning/phases/12-event-resilience/12-02-SUMMARY.md`.
+
+Unbound booth composites now enter photo history as deterministic anonymous walk-ins
+without notifications. Booth-busy NAKs use capped exponential backoff without charging
+guest retries, and grace expiry postpones finalization while the Agent is offline.
+
+`mirror-request npx vitest run`: **95/95 files, 1139/1139 tests**. Typecheck,
+build, and `git diff --check` clean.
 
 ## Phase 12 Plan 01 — server event-resilience hotfixes (2026-08-23)
 
