@@ -830,7 +830,8 @@ anonymous walk-in photo history — notifications for unbound sessions stay forb
   `946309a`)
 - 12-03: Agent — start_session retry-until-ready, durable event outbox with
   event_id ack/dedup on the server side (A1/A2); server half is
-  backward-compatible and deploys first
+  backward-compatible and deploys first — **complete 2026-08-23**
+  (`12-03-SUMMARY.md`; commits `a6307e9`, `e2f9744`, `3b23cc9`)
 
 **Success:**
 1. A stale session_end arriving before any session_start for the bound job opens no

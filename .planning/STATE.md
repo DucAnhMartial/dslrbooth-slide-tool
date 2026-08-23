@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: In progress
-stopped_at: Phase 12 Plan 02 complete; ready for 12-03
-last_updated: "2026-08-23T14:57:00.000Z"
+status: Phase complete
+stopped_at: Phase 12 Plan 03 complete; ready for phase verification
+last_updated: "2026-08-23T15:35:00.000Z"
 progress:
   total_phases: 12
   completed_phases: 10
   total_plans: 55
-  completed_plans: 53
+  completed_plans: 54
 current_phase_name: event-resilience
 ---
 
@@ -18,6 +18,21 @@ current_phase_name: event-resilience
 ## Project Reference
 
 See: .planning/PROJECT.md
+
+## Phase 12 Plan 03 — Agent transport resilience (2026-08-23)
+
+**Execution state:** 3/3 tasks committed (`a6307e9`, `e2f9744`, `3b23cc9`).
+Full summary at `.planning/phases/12-event-resilience/12-03-SUMMARY.md`.
+
+The server now acknowledges and deduplicates identified Agent events while preserving
+the old-Agent path. The Agent waits up to 45 seconds for dslrBooth's start screen,
+aborts for a newer walk-up session, and durably replays append-before-send event frames
+from a JSONL outbox after reconnect.
+
+`mirror-request`: **96/96 files, 1141/1141 tests**. `dslrbooth-agent`: **19/19
+files, 280/280 tests**. Typecheck and build pass in both repositories. Physical booth
+deployment, installer rebuild, network-cut validation, and PM2 smoke remain operator
+steps outside event hours.
 
 ## Phase 12 Plan 02 — server event resilience (2026-08-23)
 
