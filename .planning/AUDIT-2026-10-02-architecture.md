@@ -1282,3 +1282,122 @@ API đang bỏ không, cân nhắc tắt Retake, lấy bytes ảnh về). Việc
 có thể làm với nó bây giờ là một cuộc redesign: nó sẽ phá mô hình một-writer —
 thứ đang làm hệ thống đúng — để mua một năng lực scale mà cái máy ảnh không cho
 phép dùng.
+
+---
+
+## 9. Đối chiếu với audit 2026-08-13: cái gì đã đóng, cái gì bị định nghĩa lại
+
+Phần này bổ sung sau khi đọc `.planning/AUDIT-2026-08-13.md` và bảng
+Traceability của `REQUIREMENTS.md`. Nó không thêm phát hiện kỹ thuật mới, nhưng
+nó đổi cách đọc hai phát hiện đã có — và nó là thứ một audit nên nói mà audit
+này ban đầu đã bỏ sót.
+
+### 9.1. Đã đóng thật
+
+**`ack_error_message` là schema chết** (audit 08-13, mục 3): "có trong DDL,
+**không một câu UPDATE nào** trong toàn src/… OPS-RUNBOOK gợi ý query một cột
+luôn NULL — một cái bẫy cho người debug lần sau."
+
+→ **Đã đóng.** `LocalStore.recordAckError()` tồn tại và được gọi từ
+`onAgentAck()`. Bằng chứng: cột đó hiện có dữ liệu thật và chính nó cho tôi
+bốn chuỗi lỗi ở §1.2 của REFERENCE — gồm `The booth is not on the start screen
+to start a session` ×30 và `Incorrect password` ×2. Nói cách khác: việc sửa đó
+chính là thứ làm cho phần phân tích NAK (M10) của audit hôm nay **khả thi**.
+Đây là một ví dụ sạch về việc một sửa lỗi quan sát trả lãi.
+
+### 9.2. Chưa đóng — và bị định nghĩa lại thành trạng thái bình thường
+
+**R1, audit 08-13, xếp "BLOCKER cho sự kiện thật", ưu tiên số 1:**
+
+> "**`NOTIFY_WEBHOOK_URL` trỏ vào xác web-slide**… Cutover D-06 tắt đúng tiến
+> trình biến này trỏ vào; 5 `delivered` là từ trước cutover, 2 `failed` gần
+> nhất là sau. NOT-01 MET trong code nhưng **đang hỏng trong deployment**."
+
+Và đề xuất xử lý số 1: "đổi `NOTIFY_WEBHOOK_URL` sang đích thật… **hoặc để
+trống có chủ đích nếu chưa có đích**; hiện mỗi lượt chụp đốt 3 lần retry vào
+một cổng chết."
+
+Bảy tuần sau, trạng thái là: nhánh "để trống" được chọn, và **được hợp thức
+hoá trong mã nguồn**. `healthRoute.ts` nay viết:
+
+> "An empty NOTIFY_WEBHOOK_URL is **the configured state** after web-slide's
+> retirement, and reporting a deliberate choice as a fault is how a health page
+> teaches people to ignore it."
+
+**Vấn đề không phải lập luận đó sai.** Lập luận đó đúng về nguyên tắc chung.
+Vấn đề là cái nhu cầu nằm dưới R1 — *khách phải nhận được ảnh* — chưa bao giờ
+được đáp ứng, trong khi tín hiệu báo rằng nó chưa được đáp ứng thì bị **tắt đi
+một cách có chủ đích**. Kết quả đo được ở **H9**: 42 job `completed`, 9 có dòng
+`notification_record`, **3** `delivered`, và **33 job `completed` không có bất
+kỳ dòng notification nào** — vì `sendPhotoLink()` return sớm trước
+`enqueueNotification()` khi URL rỗng, nên không có gì để `/health` đếm là
+`failed`.
+
+Đây là lý do **OBS-03** ("`photoDelivery:'disabled'` phải là một warning") nằm
+trong v1.1 chứ không phải là một ý kiến về style. Và nó là lý do **NOT-05**
+(tách kênh alert) đi kèm: cùng một biến rỗng cũng làm `viewHealthProbe` không
+gửi được alert nào.
+
+### 9.3. Bài học quy trình, nói thẳng
+
+Một blocker được chuyển thành "trạng thái cấu hình đúng" mà không ai kiểm lại
+rằng nhu cầu gốc đã được đáp ứng chưa. Không có bước nào trong quy trình hiện
+tại bắt được việc đó: `12-VERIFICATION.md` kiểm *phase truths*,
+`/health` kiểm *runtime*, nhưng **không có gì kiểm "mục R1 của audit trước đã
+thực sự đóng chưa"**.
+
+Đó là chỗ **OBS-01** (reconciliation sweep) đáng giá hơn vẻ ngoài: nó không chỉ
+là một cảnh báo kỹ thuật, nó là cái duy nhất trong hệ thống sẽ nói "có khách
+`completed` mà không ai chứng minh được họ đã nhận ảnh" — tức nó bắt được đúng
+loại trôi dạt đã xảy ra ở đây.
+
+---
+
+## 10. Truy vết: phát hiện → REQ-ID → phase
+
+Để audit này không thành một tài liệu đọc-rồi-quên. Chi tiết REQ ở
+`.planning/REQUIREMENTS.md` mục `# v1.1 Requirements`.
+
+| Phát hiện | REQ-ID | Phase |
+|---|---|---|
+| **C1** hàng chờ không phạm vi, 136 job tồn đọng | QUE-05, QUE-06, QUE-07, QUE-08, CMS-07 | 16 |
+| **C2** không tự khởi động lại, PM2 bỏ cuộc | OPS-01, OPS-02 | 13 |
+| **C3** không có backup tự động | OPS-04 | 14 |
+| **C4′** upload về muộn bị gán sai khách | PHO-01, PHO-02 (+ MEA-02) | 15 (gate 13) |
+| **H1** `synchronous = NORMAL` | STO-02 | 14 |
+| **H2** ingestion không nguyên tử | STO-03 | 14 |
+| **H3** cửa sổ retry ~3 giây | NOT-03, CMS-08 | 17 |
+| **H4** quyền file world-readable | OPS-03 | 13 |
+| **H5** `event_id` trùng qua restart | AGT-06 (+ AGT-07) | 18 |
+| **H6** `/health` không biết poller | OBS-04 | 18 |
+| **H7** bytes ảnh chỉ ở fotoshare | PHO-03 | 15 |
+| **H8** `image_url` không retry | PHO-04 | 15 |
+| **H9** `completed` không ai đối chiếu | OBS-01, OBS-02, OBS-03 | 17 |
+| **H10** không biết upload ùn / hết subscription | PHO-06 (+ MEA-03) | 15 (gate 13) |
+| **M1** `sessionEnded()` bỏ qua jobId | AGT-09 | 18 |
+| **M2** `nak_count` in-memory | BTH-04 | 16 |
+| **M3** purge chỉ lúc khởi động | STO-06, DOC-02 | 14, 19 |
+| **M4** compact outbox không nguyên tử | STO-04..07 (nhóm store) | 14 |
+| **M5** `ws.send` không callback | AGT-10 | 18 |
+| **M6** sweep tuần tự | NOT-04 | 17 |
+| **M6b** tick mở transaction 4Hz | STO-07 | 14 |
+| **M7** không có FK, xoá lệch cặp | STO-05 | 14 |
+| **M8** operator không xem được hàng chờ | CMS-06 | 16 |
+| **M9** `photoUrl` không validate | PHO-05 | 15 |
+| **M10** NAK vĩnh viễn đốt budget khách | BTH-03, DOC-04 | 16, 19 |
+| **M11** 4 trigger vô dụng đi hết đường ống | AGT-11 | 18 |
+| **M12** trigger server mở `0.0.0.0`, không auth | AGT-12 (+ MEA-06) | 18 (gate 13) |
+| **L2** thiếu tiebreaker `rowid` | QUE-09 | 16 |
+| **L3** `web-slide` còn `npm start` | DOC-05 | 19 |
+| **L6** `mode:'standard'` không hợp lệ | ING-04 | 16 |
+| **REFERENCE §7.2** retake không được tài liệu hoá | OBS-05, DOC-03, VAL-01 | 20, 19 |
+| **REFERENCE §7.4** `/api/cancel` version lệch | DOC-01 (+ MEA-01) | 19 (gate 13) |
+| **REFERENCE §5** 3 endpoint API chưa dùng | BTH-05, BTH-06 (+ MEA-01, MEA-04, MEA-05) | 16 (gate 13) |
+| **Gate v1.0** P12 × 3 | AGT-06, AGT-07, AGT-08 | 18 |
+| **Gate v1.0** 11-VALIDATION, UAT 8/9/10 | VAL-01, VAL-02, VAL-03 | 20 |
+| **§8** kết luận kiến trúc | — ghi vào `PROJECT.md` → Key Decisions, **không phải việc phải làm** | — |
+
+**Không đưa vào v1.1** (có lý do, xem `REQUIREMENTS.md` → `## v1.1 Out of Scope`):
+L1 (keyset cursor — đã có detector, residual 0), L4 (session CMS — đã bound),
+L5 (SSRF theo DNS — bề mặt hẹp, đã ghi thật), và toàn bộ §8.9 Target
+Architecture (chỉ khi vượt ngưỡng booth thứ hai chung hàng chờ).
