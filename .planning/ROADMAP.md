@@ -880,7 +880,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Operator Gate | 0/TBD | Not started | - |
+| 13. Operator Gate | 0/5 | Planned | - |
 | 14. Durability & Integrity | 0/TBD | Not started | - |
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
@@ -944,7 +944,20 @@ Hiện trạng đo được 2026-10-02: `pm2 list` trả bảng rỗng trong khi
   4. `.planning/phases/13-operator-gate/13-MEASUREMENTS.md` ghi, từ máy booth thật: phiên bản dslrBooth (About) kèm bằng chứng auto-update đã tắt (MEA-01); bộ key đầy đủ của một payload `file_upload` thật, nói rõ `param1` có tới Agent không và có trỏ vào `\Prints\` khi `param3='print'` không (MEA-02); ảnh chụp `Settings → Sharing Status → Uploads` ở trạng thái bình thường — "0 pending" trông thế nào (MEA-03).
   5. Cùng file ghi: `/api/lockscreen/show` với PIN rồi `/api/start` trả đúng `The booth is locked`, và booth mở lại được bằng tay tại chỗ (MEA-04); `/api/share/email` gửi đúng ảnh của phiên vừa chụp, kèm số đo có đẩy một upload đang pending đi nhanh hơn không (MEA-05); có hay không máy khác mở `http://<booth-ip>:3001/display` (MEA-06). Mỗi số đo của MEA-01, MEA-02, MEA-04, MEA-06 kết thúc bằng một dòng **quyết định** gọi tên REQ mà nó mở hoặc đóng (bảng "việc có điều kiện" ở đầu mục v1.1).
 
-**Plans:** TBD
+**Plans:** 5 plans
+
+Plans:
+- [ ] 13-01-PLAN.md — tracer: MEA-01 (phiên bản dslrBooth + auto-update) tạo hợp đồng artifact `13-MEASUREMENTS.md`, rồi MEA-03 (baseline Sharing Status, ghi bằng chữ) và MEA-06 (`:3001/display` từ máy khác)
+- [ ] 13-02-PLAN.md — OPS-02 nửa cấu hình (`max_restarts: 50` + `exp_backoff_restart_delay`) và OPS-03 nửa quyền (`600`/`700`, không xoá bản backup nào) + bước `chmod` vào `DEPLOYMENT.md` §12
+- [ ] 13-03-PLAN.md — MEA-02 capture: listener thô làm proxy trong suốt trên `127.0.0.1:3011`, một lượt chụp dump cả 10 loại trigger, và trả URL Triggers về Agent bằng một task riêng có kiểm chứng
+- [ ] 13-04-PLAN.md — MEA-02 verdict ba nhánh (PHO-01 / PHO-01 sau sửa Agent / PHO-02) + xoá log thô, MEA-04 (`/api/lockscreen/show` → `The booth is locked`), MEA-05 (`/api/share/email`)
+- [ ] 13-05-PLAN.md — OPS-01: `pm2 startup systemd` + reboot THẬT với hai guard của D-06 (`queued` và tổng `retries` không đổi), OPS-02 nửa phát hiện (watchdog `/health` mỗi phút, đã chứng minh fire), OPS-03 chứng minh service vẫn ghi được DB
+
+Thứ tự wave: 1 → `13-01`; 2 → `13-02` và `13-03` (song song, hai máy khác nhau);
+3 → `13-04`; 4 → `13-05`. Wave 4 đứng sau toàn bộ khối MEA **có chủ ý**: `13-05`
+là plan duy nhất khởi động Extension Service, nên ràng buộc "không Agent nào được
+nối vào service production trước QUE-06" được bảo đảm bằng chính đồ thị phụ thuộc,
+không bằng một lời nhắc.
 
 ### Phase 14: Durability & Integrity
 
