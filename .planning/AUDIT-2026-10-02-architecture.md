@@ -1401,3 +1401,55 @@ loại trôi dạt đã xảy ra ở đây.
 L1 (keyset cursor — đã có detector, residual 0), L4 (session CMS — đã bound),
 L5 (SSRF theo DNS — bề mặt hẹp, đã ghi thật), và toàn bộ §8.9 Target
 Architecture (chỉ khi vượt ngưỡng booth thứ hai chung hàng chờ).
+
+---
+
+## 11. Bổ sung 2026-10-02 (lúc nạp context Phase 13)
+
+### M13 — Logger của Agent không mask, đang ghi capability URL của ảnh khách vào file giữ 14 ngày — **Medium**
+
+**Hiện trạng.** `dslrbooth-agent/src/triggers/server.ts:66` in **trọn bộ**
+params của mọi trigger ở mức `info`:
+
+```
+logger.info(`Trigger received: ${eventType} ${JSON.stringify(params)}`)
+```
+
+`logLevel` mặc định là `info`, và `dslrbooth-agent/src/logging/logger.ts`
+**không có bộ mask nào** — nó chỉ có `timestamp`, `errors({stack:true})` và một
+`printf`. Đích đến là `${config.logDir}/app-%DATE%.log`, `maxFiles: '14d'`.
+
+**Rủi ro.** `file_upload.param2` là URL trang share của ảnh khách — một
+**capability URL**: ai đọc được nó đều xem được ảnh. Phía server, điều này đã
+được cấm tường minh và có comment giải thích (`queueService.ts`,
+`logAgentEvent()`): *"`param2`/`photoUrl` carry the fotoshare URL, which is a
+capability URL to the guest's photo: anyone who can read the log can view the
+photo, rotated logs keep it for fourteen days, and the masking filter
+recognises emails and phone numbers but has no concept of a URL — nothing
+downstream will catch a leak, so the prohibition has to hold here."*
+
+Cùng một giá trị, cùng một cửa sổ 14 ngày, cùng một lập luận — nhưng **phía
+Agent thì đang ghi**. Tức bảo đảm T-07-20 chỉ đúng một nửa hệ thống, và nửa còn
+lại là máy đặt ở địa điểm sự kiện.
+
+**Mức độ: Medium.** Bề mặt hẹp hơn server (file cục bộ trên máy booth, không
+có route nào phục vụ nó), nhưng đó là máy ít được kiểm soát nhất trong hệ
+thống, và log của nó là thứ operator được yêu cầu gửi đi khi debug.
+
+**Đề xuất.** Thêm một bộ mask vào logger của Agent, hoặc — rẻ hơn và khớp với
+mẫu đã có ở server — đổi dòng `Trigger received:` thành một allow-list theo
+loại event, đúng cách `agentEventDetail()` đã làm: giữ `param3`, giữ composite
+path, **không** in `param2`.
+
+**Trade-off.** Đây là thay đổi phía Agent → cần build lại installer và cài lại
+trên từng máy booth, nên nó phải đi cùng một đợt với AGT-11/AGT-12
+(**Phase 18**), không phải một bản vá riêng. Và phải cẩn thận không làm mất
+chính thứ mà MEA-02 cần đo: việc siết log phải xảy ra **sau** khi Phase 13 đã
+dump trọn payload, nếu không ta vừa đóng mất công cụ đo của mình.
+
+**Hệ quả vận hành ngay, trước khi sửa** (đã ghi vào `13-CONTEXT.md` D-14): log
+thô thu về từ booth để đo MEA-02 **chứa capability URL**, nên không được commit
+vào repo và phải xoá sau khi trích số đo.
+
+→ REQ: chưa có REQ-ID; thêm vào Phase 18 khi plan nó. Truy vết ở §10 cần một
+dòng mới khi điều đó xảy ra.
