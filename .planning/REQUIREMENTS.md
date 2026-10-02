@@ -1,7 +1,8 @@
 # Requirements: Extension Service
 
-**Version:** v1
+**Version:** v1.0 (đã giao, Phase 1-12) + **v1.1** (đang làm, Phase 13-20)
 **Created:** 2025-07-26
+**v1.1 defined:** 2026-10-02
 
 ## Core Value
 
@@ -127,3 +128,149 @@ lên trên.
 runtime findings: `.planning/AUDIT-2026-08-13.md` — headline: 0 NOT-MET, but
 `NOTIFY_WEBHOOK_URL` still points at retired web-slide (delivery failing in
 production) and `ack_error_message` is a never-written column.
+
+---
+
+# v1.1 Requirements — Production Hardening & Audit Closure
+
+**Defined:** 2026-10-02
+**Nguồn:** `.planning/AUDIT-2026-10-02-architecture.md` (C/H/M/L) và
+`.planning/REFERENCE-dslrbooth-lumabooth-2026-10-02.md` (C4′/H10/M10-M12/L6/§7)
+
+Mỗi REQ dưới đây dẫn chiếu đúng một phát hiện có bằng chứng. Không có REQ nào
+tồn tại vì "best practice".
+
+## Measurement on the real booth (gate)
+
+Phase 13 chặn Phase 15 và 16: hai phát hiện nặng nhất (C4′ và BTH-05/06) không
+chốt được phương án mà chưa có số đo.
+
+- [ ] **MEA-01**: Operator ghi lại phiên bản dslrBooth đang chạy trên máy booth và tắt auto-update của nó — REFERENCE §6.1; treo từ DEPLOYMENT §11 mục 4; quyết định `/api/cancel` (v8.2.0 hay v8.3.0) và sàn API v6.40
+- [ ] **MEA-02**: Operator dump trọn bộ key của payload `file_upload` trên một lượt chụp thật, xác nhận `param1` tới được Agent và trỏ vào `\Prints\` khi `param3='print'` — REFERENCE §6.2; là mảnh khoá của PHO-01
+- [ ] **MEA-03**: Operator ghi lại `Settings → Sharing Status → Uploads` ở trạng thái bình thường, để biết "0 pending" trông thế nào trước khi cần đọc nó lúc có sự cố — REFERENCE §6.3
+- [ ] **MEA-04**: Operator xác nhận `/api/lockscreen/show` với PIN đã cấu hình, `/api/start` khi đó trả đúng `The booth is locked`, và booth mở lại được bằng tay tại chỗ — REFERENCE §6.4
+- [ ] **MEA-05**: Operator xác nhận `/api/share/email` gửi đúng ảnh của phiên vừa chụp, và đo xem nó có đẩy một upload đang pending đi nhanh hơn không — REFERENCE §6.5
+- [ ] **MEA-06**: Operator xác nhận có hay không máy nào khác đang mở `http://<booth-ip>:3001/display` — quyết định AGT-12 bind loopback được hay phải tách cổng — REFERENCE §6.6
+
+## Operations
+
+- [ ] **OPS-01**: Extension Service tự khởi động lại sau khi máy chủ reboot (`pm2 startup systemd` + `pm2 save`) — C2; bằng chứng: `pm2 list` rỗng trong khi God Daemon chạy từ Sep 30
+- [ ] **OPS-02**: PM2 không bỏ cuộc im lặng sau 10 lần restart; giới hạn được nâng kèm backoff, và việc phát hiện dựa trên `/health` chứ không dựa trên việc PM2 đã bỏ cuộc — C2
+- [ ] **OPS-03**: `.env`, file SQLite, `data/backups/`, `logs/` không còn world-readable, và bước đặt quyền nằm trong checklist `DEPLOYMENT.md` §12 — H4; bằng chứng: `-rw-rw-r-- .env`, `-rw-r--r--` trên DB và 10 bản backup
+- [ ] **OPS-04**: Database được backup tự động theo chu kỳ ra đĩa hoặc host khác bằng `.backup`/`VACUUM INTO` (không phải `cp`), giữ N bản luân phiên — C3; điểm hồi phục gần nhất hiện là 2026-08-21, cùng đĩa
+
+## Local state store
+
+- [ ] **STO-02**: Mọi giao dịch đã commit chịu được mất điện, không chỉ chịu được process crash (`synchronous = FULL`) — H1; `better-sqlite3` build với `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` nên mặc định là NORMAL
+- [ ] **STO-03**: Nạp một đăng ký là một giao dịch nguyên tử — H2; hiện `upsertRegistration → markProcessed → enqueueJob` là ba câu lệnh rời, crash ở giữa làm mất khách im lặng
+- [ ] **STO-04**: Database có `schema_version`; migration có định danh và thứ tự thay vì 15 nhánh `PRAGMA table_info` + `if`
+- [ ] **STO-05**: Có script retention xoá `registration` và `queue_job` theo cặp, không để job mồ côi làm notification `failed` vĩnh viễn — M7
+- [ ] **STO-06**: `agent_event_replay` được purge định kỳ, không chỉ lúc khởi động — M3
+- [ ] **STO-07**: `tick()` không mở một write transaction vô điều kiện 4 lần/giây khi không có gì để sweep — M6b
+
+## Photo pipeline integrity
+
+- [ ] **PHO-01**: Một `file_upload` được gán cho job theo `compositeStem(param1)` đối chiếu `pending_print.composite_path`, không theo `jobId` do Agent đóng dấu — C4′; hiện upload về muộn bị gán cho khách kế tiếp và **gửi ảnh người này cho người khác**
+- [ ] **PHO-02**: Nếu MEA-02 cho thấy `param1` không tồn tại: Agent xoá `activeJobId` khi `session_end`, và server từ chối một `file_upload` không định danh được thay vì đoán — C4′ đường dự phòng; đổi "gửi sai ảnh" thành "không gửi"
+- [ ] **PHO-03**: Bytes ảnh của khách có bản sao local, được serve qua route riêng dùng lại khuôn `serveUploadedAsset()`, và `image_url` ưu tiên bản local — H7; hiện 23/23 ảnh chỉ tồn tại trên fotoshare.co, mà vendor đã gọi là "legacy" (v8.1.10)
+- [ ] **PHO-04**: Một `event_photo` chưa resolve được `image_url` được thử lại theo chu kỳ, trong cửa sổ `captured_at` giới hạn và có `LIMIT` — H8; hiện gọi đúng một lần, timeout 4s, swallow mọi lỗi, không bao giờ thử lại
+- [ ] **PHO-05**: `photoUrl` được parse và kiểm allow-list host (đọc từ `.env`, **không hardcode** `fotoshare.co`) trước khi bền hoá và gửi cho khách — M9 + REFERENCE §7.4
+- [ ] **PHO-06**: Operator nhận cảnh báo khi N job liên tiếp chốt mà `photo_url` NULL trong khi `processing_start` vẫn tới bình thường — H10; chữ ký của "chụp được, upload không ra" (subscription hết hạn, hàng đợi upload ùn)
+
+## Queue safety and scope
+
+- [ ] **QUE-05**: Job `queued` quá cũ được đóng thành `failed` với `stall_reason='stale_queue_expiry'`, không tiêu ngân sách retry của khách — C1
+- [ ] **QUE-06**: 136 job `queued` tồn đọng được dọn trước lần Agent kết nối kế tiếp — C1; `queued_at` từ 2026-08-27 tới 2026-09-03, sau khi booth đã ngừng hoạt động
+- [ ] **QUE-07**: Ingestion chỉ nạp đăng ký thuộc phạm vi sự kiện đang phát — C1 bước 2; hiện VIEW chọn mọi ticket `valid`+`completed` của toàn bộ `ets_web`, không có điều kiện sự kiện
+- [ ] **QUE-08**: `/health` cảnh báo khi độ sâu hàng chờ vượt ngưỡng — C1/H6
+- [ ] **QUE-09**: `getNextQueuedJob()` có tiebreaker `rowid ASC`, biến hành vi đúng-trên-thực-tế thành cam kết tường minh — L2
+
+## Booth control
+
+- [ ] **BTH-03**: NAK của dslrBooth được phân loại ba nhóm (tạm thời / vĩnh viễn / không rõ); lỗi cấu hình vĩnh viễn requeue **không** tiêu retry của khách và sinh một cảnh báo — M10; đo được: `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1, tất cả đều đang đốt budget khách
+- [ ] **BTH-04**: Ngân sách chống booth-busy (`nak_count`) tồn tại qua restart — M2; hiện in-memory nên restart lặp làm job quay vòng vô hạn
+- [ ] **BTH-05**: Một phiên đã `start` mà không có ai đứng được huỷ bằng `/api/cancel` thay vì chờ `SESSION_TIMEOUT_MS` 300 giây — phụ thuộc MEA-01
+- [ ] **BTH-06**: Booth được khoá bằng `/api/lockscreen/show` khi không có sự kiện hoặc không có khách, để người lạ không bấm start sinh upload mồ côi — phụ thuộc MEA-04; phải quyết định trạng thái mặc định khi Agent mất kết nối (fail-open hay fail-closed)
+
+## CMS operator console
+
+- [ ] **CMS-06**: Operator xem được danh sách hàng chờ kèm `queued_at` và tuổi từng job (chỉ đọc, không phá ranh giới D-01 "CMS không ghi vào queue") — M8; hiện CMS chỉ đọc `getQueueLength()`, một con số, và con số đó đang là 136 mà không có cảnh báo nào
+- [ ] **CMS-07**: Operator huỷ được job trong hàng chờ qua một cửa có xác nhận gõ tay, cùng khuôn `deleteEventPhotos` — C1; hôm nay cách duy nhất là `sqlite3 UPDATE` trên production giữa sự kiện
+- [ ] **CMS-08**: Operator gửi lại được một notification đã `failed` từ CMS — H3; OPS-RUNBOOK §8 hiện chỉ có đường `UPDATE` tay
+
+## Ingestion
+
+- [ ] **ING-04**: `/on-register` không còn mặc định `mode:'standard'`; `mode` được validate theo đúng bốn giá trị dslrBooth cho phép (`print|gif|boomerang|video`) — L6
+
+## Guest notification
+
+- [ ] **NOT-03**: Cửa sổ retry gửi ảnh đủ dài để chịu một outage receiver vài phút, **giữ nguyên** bất biến không-gửi-hai-lần ở predicate SQL — H3; hiện ~3 giây, 6 khách đã mất ảnh với `lastError='fetch failed'`
+- [ ] **NOT-04**: Sweep gửi thông báo có `LIMIT`; một receiver treo không chặn ảnh của khách vừa chụp — M6
+- [ ] **NOT-05**: Alert hệ thống đi qua kênh riêng, không dùng chung `NOTIFY_WEBHOOK_URL` với ảnh khách — audit §6.2; đã là accepted risk ở OPS-RUNBOOK §10
+
+## Observability
+
+- [ ] **OBS-01**: `/health` cảnh báo khi một job `completed` không có `notification_record` hoặc không có `event_photo` sau X phút — H9; đo được: 42 `completed` / 22 có `event_photo` / 9 có notification / **3 delivered**
+- [ ] **OBS-02**: `/health` cảnh báo khi `pending_print` ở `resolved` mà `photo_url IS NULL` — C4/H9; hiện 12/49 dòng, 1 trong số đó `approved_by='printing'`
+- [ ] **OBS-03**: `photoDelivery: 'disabled'` là một `warning`, không phải một trường thông tin — H9; hệ quả của trạng thái đó là **không khách nào nhận được ảnh**, và không bề mặt nào khác nói ra điều đó
+- [ ] **OBS-04**: `/health` biết lần poll DB thành công gần nhất và cảnh báo khi ingestion đã chết — H6; hiện `mysql2` lỗi là poller tắt vĩnh viễn mà `/health` vẫn `ok`
+- [ ] **OBS-05**: Nếu vendor đổi hành vi retake (một job tới `processing_start` lần thứ hai mà `attempt_no` vẫn 1) thì có một `error` và một số đếm vào `/health`, không im lặng — REFERENCE §7.2
+
+## Agent transport
+
+- [ ] **AGT-06**: `event_id` của Agent là duy nhất qua các lần restart — H5 = gap `P12-EVENT-ID-RESTART` (blocker, chưa sửa)
+- [ ] **AGT-07**: Một event chỉ được `event_ack` sau khi đã áp dụng thành công — gap `P12-EVENT-APPLY-ACK`; bản sửa **đã có trong working tree**, cần commit
+- [ ] **AGT-08**: Một `session_start` cục bộ xảy ra cùng millisecond với lúc nhận lệnh vẫn huỷ được vòng retry readiness — gap `P12-LOCAL-START-EQUALITY`
+- [ ] **AGT-09**: Một event replay cũ hơn `booth_state.updated_at` không tác động lên khách đang chụp — M1; kẹp theo **tuổi event**, không theo jobId (vì D-06 đúng khi không tin jobId)
+- [ ] **AGT-10**: `sendCommand()` báo thất bại khi socket không thực sự nhận lệnh — M5
+- [ ] **AGT-11**: Agent chỉ gửi những loại trigger mà server thật sự xử lý; danh sách do **server đẩy xuống** qua `config`, không hardcode trong Agent — M11; `countdown`/`countdown_start`/`file_download`/`sharing_screen` hiện đi hết đường ống bền mà không ai dùng
+- [ ] **AGT-12**: Trigger server của Agent chỉ nghe trên loopback, hoặc tách thành hai cổng nếu MEA-06 cho thấy có máy khác đang dùng `/display` — M12; hiện bind `0.0.0.0` và `/dslrbooth-event` **không xác thực gì**
+
+## Docs and runbook
+
+- [ ] **DOC-01**: Claim phiên bản `/api/cancel` được sửa đúng ở `07-EVIDENCE` và `11-RESEARCH-OPERATOR` (repo ghi v8.3.0, release notes liệt kê v8.2.0), giải quyết bằng số đo của MEA-01
+- [ ] **DOC-02**: Bảng retention `OPS-RUNBOOK` §2 có đủ `agent_event_replay`, `pending_print`, `event_photo` — M3; ba bảng này đang tăng không giới hạn mà không có trong bảng
+- [ ] **DOC-03**: Runbook ghi rõ mô hình attempt **chỉ hoạt động khi nút Retake BẬT**, rằng hành vi đó **không được vendor tài liệu hoá**, và phiên bản dslrBooth được pin — REFERENCE §7.2/§7.3
+- [ ] **DOC-04**: Runbook ghi bốn chuỗi lỗi `/api/start` chính thức cộng bốn chuỗi đo được ở production, và cách đọc từng chuỗi — REFERENCE §1.2
+- [ ] **DOC-05**: `npm start` của `web-slide` không chạy được bằng tay: in cảnh báo và `exit 1` — L3
+
+## Live-booth validation
+
+- [ ] **VAL-01**: Năm kịch bản retake của Phase 11 chạy trên booth thật với auto-print TẮT và một khách thứ hai thật đang chờ; kết quả được ghi lại — treo từ `11-VALIDATION.md`
+- [ ] **VAL-02**: UAT bước 8 — một lượt chụp thật từ đăng ký tới khi khách nhận ảnh — treo từ DEPLOYMENT §11 mục 2
+- [ ] **VAL-03**: UAT bước 9 và 10 — đóng Agent về tray, reboot máy booth, relay tự lên — treo từ DEPLOYMENT §11 mục 3
+
+## v1.1 Out of Scope
+
+| Hạng mục | Lý do |
+|---|---|
+| Redesign kiến trúc nền tảng | audit §8: điểm nghẽn là máy ảnh (~60 khách/giờ) còn phần mềm đo 141-152 đăng ký/giây — thừa ~8.400 lần. Toàn bộ Critical/High sửa được mà không đổi kiến trúc |
+| Multi-booth chung một hàng chờ | Ngưỡng duy nhất phá kiến trúc. Target Architecture đã viết ở audit §8.9; chỉ làm khi có yêu cầu thật |
+| High Availability active-active | Sự kiện vài giờ, luôn có người tại chỗ; RTO ~2 phút với 0 mất mát là đủ. Làm HA phải phá mô hình một-writer |
+| SQLite → Postgres | 180 KB hôm nay, +20 MB/năm |
+| Xoá mã Phase 11 (retake) | Quyết định tắt nút Retake là quyết định thương mại chưa chốt |
+| Đổi nhà cung cấp sharing | v1.1 chỉ giảm phụ thuộc bằng PHO-03, không rời fotoshare.co |
+| Bảng user / truy vết operator nào duyệt | `approved_by='operator'` chưa ghi operator nào — improvement, không phải redesign; chưa cần với một tài khoản |
+| L1 keyset cursor `(registered_at, id)` | Đã có detector (`total != distinct_registered_at`), residual = 0. Chỉ làm khi detector báo |
+| L5 SSRF theo DNS | `isFetchableShareUrl()` chỉ chặn địa chỉ literal và tự nói ra điều đó; bề mặt hẹp, URL từ Agent đã xác thực |
+
+## v1.1 Traceability
+
+| Requirement | Phase | Status |
+|---|---|---|
+| MEA-01..06, OPS-01..03 | 13 | Pending |
+| OPS-04, STO-02..07 | 14 | Pending |
+| PHO-01..06 | 15 | Pending |
+| QUE-05..09, BTH-03..06, ING-04 | 16 | Pending |
+| NOT-03..05, CMS-08, OBS-01..03 | 17 | Pending |
+| AGT-06..12, OBS-04 | 18 | Pending |
+| DOC-01..05 | 19 | Pending |
+| VAL-01..03, OBS-05 | 20 | Pending |
+| CMS-06..07 | 16 | Pending |
+
+**Coverage v1.1:** 58 requirement, mapped 58, unmapped 0 ✓
+
+**Phụ thuộc giữa phase:** 13 → {15, 16, 19}; tất cả → 20.
+
+---
+*v1.1 requirements defined: 2026-10-02 từ audit kiến trúc cùng ngày*
