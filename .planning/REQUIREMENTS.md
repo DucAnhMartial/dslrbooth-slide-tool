@@ -231,7 +231,7 @@ chốt được phương án mà chưa có số đo.
 - [ ] **DOC-01**: Claim phiên bản `/api/cancel` được sửa đúng ở `07-EVIDENCE` và `11-RESEARCH-OPERATOR` (repo ghi v8.3.0, release notes liệt kê v8.2.0), giải quyết bằng số đo của MEA-01
 - [ ] **DOC-02**: Bảng retention `OPS-RUNBOOK` §2 có đủ `agent_event_replay`, `pending_print`, `event_photo` — M3; ba bảng này đang tăng không giới hạn mà không có trong bảng
 - [ ] **DOC-03**: Runbook ghi rõ mô hình attempt **chỉ hoạt động khi nút Retake BẬT**, rằng hành vi đó **không được vendor tài liệu hoá**, và phiên bản dslrBooth được pin — REFERENCE §7.2/§7.3
-- [ ] **DOC-04**: Runbook ghi bốn chuỗi lỗi `/api/start` chính thức cộng bốn chuỗi đo được ở production, và cách đọc từng chuỗi — REFERENCE §1.2
+- [ ] **DOC-04**: Runbook ghi **ba** chuỗi lỗi `/api/start` có trong tài liệu vendor (`not on the start screen`, `not an enabled booth mode`, `The booth is locked`) cộng **bốn** chuỗi đo được ở production (`not on the start screen` ×30 — trùng tài liệu; `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1 — không có trong tài liệu), và cách đọc từng chuỗi — REFERENCE §1.2
 - [ ] **DOC-05**: `npm start` của `web-slide` không chạy được bằng tay: in cảnh báo và `exit 1` — L3
 
 ## Live-booth validation
@@ -270,7 +270,7 @@ chốt được phương án mà chưa có số đo.
 
 **Coverage v1.1:** 58 requirement, mapped 58, unmapped 0 ✓
 
-**Phụ thuộc giữa phase:** 13 → {15, 16, 19}; tất cả → 20.
+**Phụ thuộc giữa phase:** 13 → {15, 16, 19}; tất cả → 20. Chặn mềm: 13 → 18 chỉ cho AGT-12 (loopback hay tách cổng đọc MEA-06); AGT-06..11 và OBS-04 không chờ 13.
 
 ---
 *v1.1 requirements defined: 2026-10-02 từ audit kiến trúc cùng ngày*

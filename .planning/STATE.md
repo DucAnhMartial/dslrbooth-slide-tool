@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 status: planning
-last_updated: "2026-10-02T07:54:04.747Z"
+last_updated: "2026-10-02T08:13:54.000Z"
 last_activity: 2026-10-02
 progress:
-  total_phases: 0
+  total_phases: 8
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -17,7 +17,22 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md
+See: .planning/PROJECT.md (updated 2026-10-02)
+
+**Core value:** Mỗi khách đăng ký đều được phục vụ đúng thứ tự, không bỏ lỡ đăng ký nào, và nhận được ảnh kết quả tự động.
+**Current focus:** Milestone v1.1 — Production Hardening & Audit Closure, Phase 13 (Operator Gate)
+
+## Milestone v1.1 — roadmap created (2026-10-02)
+
+**Execution state:** Roadmap xong; chưa phase nào được discuss hay plan. 8 phase (13-20), 58/58 REQ đã map, đối chiếu khớp từng dòng với `## v1.1 Traceability` trong `.planning/REQUIREMENTS.md`. Chi tiết: `.planning/ROADMAP.md` § `## v1.1 — Production Hardening & Audit Closure`. **Phase kế tiếp: Phase 13 — Operator Gate** (`/gsd-discuss-phase 13`).
+
+Thứ tự an toàn (đầy đủ ở ROADMAP):
+
+- Phase 13 là cổng chặn Phase 15, 16, 19. Phase 14, 17, 18 không chờ 13 và chạy song song được (chỉ AGT-12 trong Phase 18 đọc MEA-06). Phase 20 chờ tất cả.
+- Không Agent nào được nối vào service production trước khi QUE-06 (Phase 16) dọn 136 job `queued` cũ: OPS-01 làm service sống lại mà poller chưa có phạm vi sự kiện, và lần kết nối đầu tiên của Agent là lúc `tick()` dispatch hết vào một buồng trống.
+- Việc rẻ, không chờ ai: bản sửa AGT-07 đang nằm trong working tree chưa commit (`mirror-request/src/agent/agentServer.ts`, `mirror-request/src/state/localStore.ts`, `mirror-request/test/agent-event-replay.test.ts`); `.planning/milestones/v1.0-phases/12-event-resilience/12-04-PLAN.md` đã được xác minh và phủ AGT-06/07/08.
+- Phase 13 và 20 có người ngồi tại booth; Phase 13 còn cần `sudo` trên host (`pm2 startup systemd`).
+- Một REQ không được kích hoạt bởi số đo của Phase 13 (PHO-02, BTH-05, BTH-06, và nhánh còn lại của PHO-01/AGT-12) thì ghi `N/A — MEA-xx` ở Traceability chứ không xoá.
 
 ## Phase 12 Plan 03 — Agent transport resilience (2026-08-23)
 
@@ -398,6 +413,8 @@ Also still outstanding, independent of Phase 5: the **Phase 3 Agent-auth cutover
 
 ## Next Step
 
+> **Superseded 2026-10-02** — đoạn dưới là lịch sử của Phase 5/6 (tháng 8). Bước kế tiếp hiện hành: Phase 13 — Operator Gate (`/gsd-discuss-phase 13`); xem mục "Milestone v1.1 — roadmap created" ở đầu file.
+
 **Plan 06-01 (wave 1, tracer) is executed** (2026-08-11) — 3 commits (`ec29500`, `9b82c03`, `2163376`). Task 1 (`ec29500`) built `src/ops/registrationsViewSql.ts` (the single SQL declaration every later Phase 6 artefact derives from — `REGISTRATIONS_INNER_SELECT`, the D-01 `DATE_FORMAT` timestamp cast, the D-03-correcting `ROW_NUMBER()` dedup, the D-04 never-empty name chain, the D-08 literal `'print'` mode) and `src/ops/verifyRegistrationsView.ts`, a read-only harness run live against `ets_web`: **all 9 checks passed** against the 9 real valid/completed rows — 6-column key set, string `registered_at` in the fixed `%Y-%m-%d %H:%i:%s.%f` shape, dedup (9==9==`DEDUP_CONTROL_SQL`), non-empty names, order-tie dissolution, and the SQLite bind proof (9 registrations written, 9 jobs enqueued, cursor advanced, **zero `TypeError`** — the mysql2→better-sqlite3 boundary that has never executed before in this project's history now binds cleanly). The tracer feedback gate was resolved by **explicit human confirmation, not self-approval** — `workflow.auto_advance` is unset, matching this project's unbroken precedent. **A second order-level tie group was found beyond the one CONTEXT.md documented** (`9R1XX5RH`/`FC8PX5JQ` sharing `2026-07-30 09:54:02.824145`, in addition to `A523ZC1W`/`WHD4Q2C0`) — 2 of 7 `completed` orders tie, not 1; this corrects the planning record's under-count and strengthens D-01's justification rather than introducing a new hazard. `name_source` distribution measured: `customer_username=4, personalinfo_display_name=4, personalinfo_name=1` — 8/9 live rows fall through past first/last name (today's rows are test/seed data; a real landing-page registration is expected to populate them). Task 2 (`9b82c03`) pinned the mysql2→better-sqlite3 Date-bind hazard as a standing regression in `test/db-poller.test.ts` — could not go RED (no production code change; `dbPoller.ts` stays byte-identical per D-02), so non-vacuousness was proven by two temporary in-memory fixture-swap mutations instead, each reverted before commit. Task 3 (`2163376`) added `test/registrations-view-sql.test.ts`, locking the committed `docs/migrations/06-registrations-view.sql` to the module that generates it (drift guard, proven load-bearing by two in-memory mutations) and the six-column contract to `dbPoller.ts`'s real source text. `cd mirror-request && npm test`: **32 files / 268 tests** green (baseline confirmed live at plan start: 31/258, not the stale figure). `npm run typecheck`/`npm run build` both exit 0. `dbPoller.ts` and `localStore.ts` remain byte-identical to baseline `9699374`; `git diff --name-only` lists exactly the 5 planned files; no new dependency. Full detail in `06-01-SUMMARY.md`.
 
 **Plan 06-02 (wave 2) is executed** (2026-08-11) — 2 commits (`69524d2`, `3b509cb`). Task 1 (`69524d2`) built `src/ops/viewHealthProbe.ts`'s `ViewHealthProbe`: a probe-owned `connectionLimit: 1` mysql2 pool (D-02 forbids a `dbPoller.ts` accessor — a named departure from RESEARCH's "reuse the pool" recommendation), `start()` mirroring `dbPoller.ts`'s lifecycle shape and returning synchronously so a broken VIEW can never block `app.listen()` or terminate the process (D-09), and `runOnce()` branching `err.code`: `ER_VIEW_INVALID`/`ER_NO_SUCH_USER` (broken VIEW) log `error` + dispatch one alert through `NOTIFY_WEBHOOK_URL`; connection-class and any unrecognised code warn only, zero alerts (Phase 1 D-05 lineage — a transient outage never pages). One query (`COUNT(*)` vs `COUNT(DISTINCT registered_at)`) both proves the VIEW resolves and makes plan 06-01's `ordering` backstop observable, alerting on inequality. `VIEW_PROBE_INTERVAL_MS` (default 60000ms) added with no production fail-fast and no enable/disable toggle; wired into `index.ts` beside the poller. Task 2 (`3b509cb`) added `src/ops/nameSourceAudit.ts`'s pure `nameSourceWarnings(rows)` and wired `ViewHealthProbe.runNameAudit()` — D-05's warn now lives on the probe's cadence (not at ingest, since the fallback chain is computed in SQL and `dbPoller.ts` may not carry the log line), reading a high-water mark via `LocalStore.setCursor('name_audit', ...)` that falls back to the `'registrations'` ingestion cursor (keeping the 9 pre-cutover rows silent) and then the same `1970-01-01` default `dbPoller.ts:98` uses; each warn names a ticket code and a rung, never the resolved name (the audit SELECT does not fetch it). **Two Rule-1 bugs found and fixed within Task 2's own commit, both in the test file, neither in Task 1's shipped production code:** two Task-1 tests were vacuously passing (`runOnce()` called without `start()`, leaving `this.pool` null and the method a no-op), and two Task-1 success-path tests were polluted once the audit query began sharing the same mocked `queryMock` (a `{total, distinct_registered_at}` row has no `name_source`, so the audit treated it as a fall-through and warned on `undefined`). A mutation check on `nameSourceWarnings()` (inverting its filter) failed 8/25 tests, confirming non-vacuousness; reverted before commit. `cd mirror-request && npm test`: **33 files / 293 tests** green (baseline 32/268), run three times back-to-back identical; `npm run typecheck`/`npm run build` both exit 0. `dbPoller.ts`/`localStore.ts` remain byte-identical to `9699374`; `git diff --name-only 2163376..HEAD` lists exactly the 6 planned files; `src/queue`/`src/agent`/`src/display`/`src/notifications` untouched; no new dependency; no DB write of any kind (this plan is unit-test-only, no live MySQL query). Full detail in `06-02-SUMMARY.md`. Next: `/gsd-execute-phase 6` to continue with 06-03 (rate limiting) or 06-04 (cursor seed), per the plan's wave shape.
@@ -452,6 +469,7 @@ Three things about Phase 3 that differ from every phase so far:
 
 ### Roadmap Evolution
 
+- **Milestone v1.1 roadmap created 2026-10-02: Phase 13-20.** Đánh số tiếp từ v1.0 (Phase 12), không reset. Tám phase do con người duyệt từ audit kiến trúc 2026-10-02 và REFERENCE dslrBooth/LumaBooth: 13 Operator Gate, 14 Durability & Integrity, 15 Photo Pipeline Integrity, 16 Queue Safety & Scope, 17 Delivery Reliability, 18 Agent Transport & Observability, 19 Docs/Runbook & Cleanup, 20 Live-Booth Validation Gate. Không đổi kiến trúc nền tảng (audit §8). Phase 999.1 và 999.2 vẫn là backlog ở cuối ROADMAP.md. Heading milestone trong ROADMAP.md là `## v1.1 — …` để công cụ scope được theo milestone; Phase 1-12 nằm ngoài scope đó.
 - **Phase 6 added 2026-08-11: Ingestion Cutover.** Not a change of plan — a gap discovered by asking a question none of the first five phases had cause to ask: *what actually feeds `/on-register`?* The answer, measured rather than assumed, is nothing. The originally-intended integration (nginx `mirror` of `POST /api/v1/public/register/{event_code}/{slug}`) was analysed and rejected on two grounds that are properties of the directive itself, not of its configuration: `mirror` duplicates the **request**, while the fields the booth needs (`ticket_code`, `qrcode_url`) exist only in the **response**; and the request is emitted before the response decides whether registration even succeeded, so failed and `payment_required` registrations would reach the booth. Replaced by a read-only cross-database VIEW, which satisfies the human's hard constraint — *"tôi lại ko muốn sửa code"* — because a VIEW is DDL on the database, not application code. Milestone table statuses M1-M5 were corrected from `Next`/`Planned` to `Complete` in the same edit; they had been stale since the roadmap was written.
 
 ## Decisions
@@ -562,9 +580,9 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-08-19T14:07:15.853Z
-**Stopped at:** Phase 999.1 context gathered
-**Resume file:** .planning/phases/999.1-slide-caption-config/999.1-CONTEXT.md
+**Last session:** 2026-10-02
+**Stopped at:** v1.1 roadmap created — Phase 13 (Operator Gate) là phase kế tiếp
+**Resume file:** .planning/ROADMAP.md
 
 ## Performance Metrics
 
@@ -584,7 +602,9 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 13 of 20 (Operator Gate) — chưa bắt đầu
 Plan: —
-Status: Defining requirements
-Last activity: 2026-10-02 — Milestone v1.1 started
+Status: Ready to discuss Phase 13
+Last activity: 2026-10-02 — Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
+
+Progress: [░░░░░░░░░░] 0% (0/8 phase)
