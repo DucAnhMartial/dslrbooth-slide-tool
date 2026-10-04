@@ -367,6 +367,19 @@ export interface EnvConfig {
   CMS_LOGIN_RATE_LIMIT_MAX_KEYS: number;
   NOTIFY_WEBHOOK_URL: string;
   LOCAL_STORE_PATH: string;
+  // OPS-04 (phase 14): the automated database backup. All three are read by
+  // scripts/backupDatabase.ts and by nothing in the running service.
+  //
+  // BACKUP_DEST_DIR is where backups are written. It must be a directory
+  // OUTSIDE the repo (a backup carries real guest PII and is one `git add .`
+  // from the history) and OUTSIDE ./data/backups (a Phase 13 gate counts
+  // exactly 23 files there). Ideally it sits on another disk or host.
+  // BACKUP_KEEP_COUNT bounds how many backups rotation keeps.
+  // BACKUP_SOURCE_PATH is the database to back up; it exists so a test or a
+  // later plan can aim the script at a copy instead of the live database.
+  BACKUP_DEST_DIR: string;
+  BACKUP_KEEP_COUNT: number;
+  BACKUP_SOURCE_PATH: string;
   LOG_LEVEL: string;
   WEBHOOK_HMAC_SECRET: string;
   WEBHOOK_TIMESTAMP_SKEW_MS: number;

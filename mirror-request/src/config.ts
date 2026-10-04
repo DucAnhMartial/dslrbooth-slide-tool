@@ -1,7 +1,68 @@
+import os from 'node:os';
+import path from 'node:path';
 import dotenv from 'dotenv';
 import type { EnvConfig } from './types.js';
 
 dotenv.config();
+
+type BackupSettings = Pick<EnvConfig, 'BACKUP_DEST_DIR' | 'BACKUP_KEEP_COUNT' | 'BACKUP_SOURCE_PATH'>;
+
+// OPS-04 (phase 14). Factored out of loadConfig() so that scripts/backupDatabase.ts
+// can read ONLY these keys. loadConfig() also demands AGENT_WS_TOKEN, the CMS
+// hash and a database password; a backup cron that went red because an
+// unrelated secret was unset would be a silent loss of the recovery point,
+// which is the exact failure this key group exists to prevent.
+function readBackupSettings(errors: string[]): BackupSettings {
+  // An empty value counts as unset: .env.example ships these keys blank, and
+  // an operator who copies the file must get the default, not an empty path.
+  const get = (key: string): string | undefined => process.env[key] || undefined;
+
+  let keep = 48;
+  const rawKeep = get('BACKUP_KEEP_COUNT');
+  if (rawKeep !== undefined) {
+    const n = Number.parseInt(rawKeep, 10);
+    if (Number.isNaN(n)) {
+      errors.push(`BACKUP_KEEP_COUNT must be a number, got "${rawKeep}"`);
+    } else if (n < 1) {
+      // 0 would make rotation delete the backup it has just written.
+      errors.push(`BACKUP_KEEP_COUNT must be at least 1, got "${rawKeep}"`);
+    } else {
+      keep = n;
+    }
+  }
+
+  return {
+    // The default is the operator's home directory, not a path under the repo
+    // and not the old backup directory under ./data. Two reasons, both
+    // measured rather than assumed:
+    //   (a) a Phase 13 gate counts exactly 23 files in the old directory and
+    //       threat T-13-13 relies on it, so one new file there would break
+    //       Phase 13 the first time this ran (D-01);
+    //   (b) the real destination is the operator's decision. ROADMAP asks for
+    //       "another disk or host" and this host has one data filesystem, so a
+    //       default can only ever be a stand-in (D-08).
+    BACKUP_DEST_DIR: get('BACKUP_DEST_DIR') ?? path.join(os.homedir(), 'mirror-request-backups'),
+    // 48 copies at a 15-minute cadence is 12 hours of history. At about 184 KB
+    // each that is roughly 8.6 MB on a disk with 8.2 GB free: bounded, not
+    // unlimited. The audit (C3) suggested a 5-15 minute cadence in event hours.
+    BACKUP_KEEP_COUNT: keep,
+    // Defaults to the resolved LOCAL_STORE_PATH. It is a separate key so a
+    // later plan can point the script at a copy of the database without
+    // editing any code.
+    BACKUP_SOURCE_PATH: path.resolve(
+      get('BACKUP_SOURCE_PATH') ?? get('LOCAL_STORE_PATH') ?? './data/extension-service.sqlite',
+    ),
+  };
+}
+
+export function loadBackupConfig(): BackupSettings {
+  const errors: string[] = [];
+  const settings = readBackupSettings(errors);
+  if (errors.length > 0) {
+    throw new Error(`Configuration errors:\n  - ${errors.join('\n  - ')}`);
+  }
+  return settings;
+}
 
 export function loadConfig(): EnvConfig {
   const errors: string[] = [];
@@ -76,6 +137,8 @@ export function loadConfig(): EnvConfig {
   // reasoning applies: there is no sensible site-independent default, and an
   // unset list in production would silently allow every address.
   const cmsIpWhitelist = toCSV('CMS_IP_WHITELIST', []);
+
+  const backup = readBackupSettings(errors);
 
   if (isProduction && !webhookSecret) {
     errors.push('WEBHOOK_HMAC_SECRET must be configured in production (D-09)');
@@ -195,6 +258,10 @@ export function loadConfig(): EnvConfig {
     CMS_LOGIN_RATE_LIMIT_MAX_KEYS: toNum('CMS_LOGIN_RATE_LIMIT_MAX_KEYS', 1_000),
     NOTIFY_WEBHOOK_URL: get('NOTIFY_WEBHOOK_URL') ?? '',
     LOCAL_STORE_PATH: get('LOCAL_STORE_PATH') ?? './data/extension-service.sqlite',
+    // OPS-04 (phase 14). No required() and no production fail-fast, matching
+    // CMS_UPLOAD_DIR: each has a working default, and only the backup script
+    // reads them.
+    ...backup,
     LOG_LEVEL: get('LOG_LEVEL') ?? 'info',
     WEBHOOK_HMAC_SECRET: webhookSecret,
     WEBHOOK_TIMESTAMP_SKEW_MS: toNum('WEBHOOK_TIMESTAMP_SKEW_MS', 300_000),
