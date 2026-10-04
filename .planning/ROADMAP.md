@@ -1121,6 +1121,8 @@ Vì sao OBS-05 nằm ở đây: nếu một bản cập nhật dslrBooth thôi b
 
 ## Backlog
 
+- **L7 — `ViewHealthProbe` thiếu guard `DB_USER` rỗng** (audit § 4 LOW, phát hiện 2026-10-04 trong lúc chạy 14-03). Ba dòng, cùng khuôn với `DBPoller.start():38-41`. Không gắn vào phase nào của v1.1 vì nó không thuộc 58 REQ đã map; làm cùng Phase 18 (OBS) nếu tiện, hoặc một `/gsd-quick`.
+
 ### Phase 999.1: Slide caption config — template, position, fit (BACKLOG)
 
 **Goal:** Three per-event CMS fields that let an operator write the room screen's caption

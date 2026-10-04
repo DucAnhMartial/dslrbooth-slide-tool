@@ -600,6 +600,34 @@ Chỉ-đọc nên không phá ranh giới D-01.
 
 ---
 
+### L7 — `ViewHealthProbe` không tự tắt khi `DB_USER` rỗng, khác với `DBPoller`
+
+**Hiện trạng.** `DBPoller.start()` có guard tường minh — `mirror-request/src/ingestion/dbPoller.ts:38-41`:
+
+```js
+if (!this.dbConfig.user) {
+  logger.warn('DB poller skipped: DB_USER not configured');
+  return;
+}
+```
+
+`ViewHealthProbe.start()` đọc cùng `DB_USER` nhưng **không có guard tương đương** — `mirror-request/src/ops/viewHealthProbe.ts:88-97` đi thẳng tới `mysql.createPool({ ... user: this.dbConfig.user ... })`. `index.ts` khởi động cả hai cạnh nhau trong cùng callback của `app.listen`.
+
+**Bằng chứng.** Phát hiện 2026-10-04 khi dựng instance tách biệt cho phép đo STO-07 (plan 14-03) với `DB_USER` rỗng: poller ghi "skipped" đúng thiết kế, probe vẫn mở kết nối tới `DB_HOST` thật và nhận `ER_ACCESS_DENIED_ERROR`. Đã đọc lại cả hai file để xác nhận bất đối xứng nằm ở mã, không ở cấu hình.
+
+**Rủi ro.** Một instance được dựng có chủ đích *không* nói chuyện với DB nguồn vẫn mở kết nối tới nó. Production đặt `DB_USER` mặc định `extension_service_ro` nên đường này không bật ở đó; nó bật ở mọi instance test, dev, hoặc instance quan sát.
+
+**Mức độ nghiêm trọng.** Low. Không mất dữ liệu, không ghi vào `ets_web` (probe chỉ `SELECT`, hard rule 2 vẫn giữ), không lộ secret. Điều bị phá là một bảo đảm vận hành: "để `DB_USER` rỗng là tắt mọi đường tới DB nguồn" chỉ đúng với một nửa hệ thống.
+
+**Phạm vi ảnh hưởng.** Mọi lần khởi động service với `DB_USER` rỗng.
+
+**Failure scenario.** Một người dựng instance trên bản copy để điều tra sự cố, cố ý để `DB_USER` rỗng để chắc chắn không chạm production, và probe vẫn gửi kết nối thất bại tới DB nguồn mỗi chu kỳ. Nếu DB nguồn khoá tài khoản theo số lần thất bại thì việc điều tra làm hỏng chính thứ đang được điều tra.
+
+**Đề xuất cải thiện.** Thêm vào `ViewHealthProbe.start()` đúng guard mà `DBPoller.start()` đã có, trước `createPool`, cùng mức log `warn`.
+
+**Trade-off.** Gần như không có: ba dòng, cùng khuôn với mã ngay cạnh. Giá phải trả là `/health` báo probe "disabled" thay vì "error" ở các instance đó — mà đó là sự thật đúng hơn.
+
+
 ## 5. CAP và các trade-off phân tán — hiện đặt ở đâu, có đúng không
 
 | Biên | Lựa chọn hiện tại | Đánh giá |
