@@ -88,3 +88,33 @@ Hằng số 4 `fcntl` / write transaction 0 dòng của plan là đúng (đo l�
 Vì vậy `(B − A) / 4 = 122` là **chặn trên**, và nó lỏng gần gấp ba so với ~40: phần lớn `fcntl` của cửa sổ 10 giây là các lần ĐỌC. Khớp số học: 40 nhịp × (4 + 2 × 4 lần đọc) = 480, cộng ~8 từ notification sweep ≈ 488. Mô hình này (40 write transaction, ~164 lần đọc) khớp số đo, nhưng nó là suy luận từ hai hằng số đã hiệu chuẩn, không phải một phép đếm trực tiếp. Phép đếm trực tiếp số write transaction là proxy trong tiến trình của test `queue-tick-write-transaction.test.ts`.
 
 **Quyết định:** số "hôm nay" của tiêu chí 5 đã được ĐO chứ không suy từ `4/giây × 10 giây`: cửa sổ 10 giây ở HEAD tốn **488 `fcntl`** trên một instance thật. Con số này CHƯA tự nó chứng minh "~40 write transaction"; nó chỉ nhất quán với 40 khi đi kèm hai hằng số hiệu chuẩn ở trên. Ý nghĩa của phép đo sau khi sửa phải đọc theo mô hình `Δ = −4·W + 2·G` (W write transaction bị bỏ, G lần đọc cổng thêm vào), không theo "về 0".
+
+### Số đo SAU khi sửa (mã ở `8e592d8`), cùng instance, cùng bản copy, cùng file env
+
+Trước mỗi cửa sổ, trên bản copy qua kết nối `{ readonly: true }`: `awaiting AND expires_at <= now` = 0, ứng viên của `getJobsAwaitingNoPhotoClose()` = 0 (nên cả hai sweep không có việc để GHI trong cửa sổ). Một lần chạy nóng (không tính) để index mới đã được tạo trên bản copy, nên lần khởi động của A'/B' không mang chi phí `CREATE INDEX`.
+
+| | A (+0 s) | B (+10 s) | B − A | (B − A) / 4 (chặn trên) |
+|---|---|---|---|---|
+| Trước khi sửa (`ca46f5b`) | 358 | 846 | 488 | 122 |
+| Sau khi sửa (`8e592d8`) | 320 | 728 | 408 | 102 |
+
+A' và B' cũng chạy 2 lần và giống hệt nhau (320/728 cả hai lần), nên nhiễu giữa các lần chạy là 0.
+
+**Mô hình, và vì sao 408 không phải là 0.** Hiệu `408 − 488 = −80` đúng bằng dự đoán `Δ = −4·W + 2·G` với W = 40 write transaction bị bỏ và G = 40 lần đọc cổng thêm vào (`−160 + 80`). Phần dư 408 `fcntl` KHÔNG phải write transaction: nó là các lần ĐỌC. Mỗi `tick()` vẫn chạy 4 lần đọc (`getJobsAwaitingNoPhotoClose`, `getBoothCurrentJobId`, `getBoothState`, `getNextQueuedJob`) cộng 1 lần đọc cổng mới, mỗi lần 2 `fcntl`; cộng notification sweep mỗi 3 giây. Plan quy phần dư cho notification sweep; đó là nguồn nhỏ (~8), nguồn lớn là các lần đọc của chính `tick()`. `(B' − A') / 4 = 102` vì thế là một chặn trên rất lỏng và KHÔNG được đọc là "102 write transaction". Chỉ số `fcntl` tổng không thể về 0 chừng nào `tick()` còn đọc.
+
+### Phép đếm TRỰC TIẾP write transaction (đối chiếu thứ ba, ngoài plan)
+
+Vì chặn trên ở trên lỏng, tôi tìm một chữ ký đếm thẳng được. Mỗi write transaction trên DB WAL lấy khoá ghi của WAL: `fcntl(…, F_SETLK, {l_type=F_WRLCK, l_start=120, l_len=1}) = 0` (byte 120 của `-shm`); một lần đọc thuần không lấy khoá đó. Hiệu chuẩn bằng script lặp 40 vòng: 40 write transaction cho 41 lần cấp khoá (1 lần dư là mở/đóng kết nối), 40 lần đọc thuần cho 1 lần (cũng chỉ là mở/đóng). Chạy lại instance DƯỚI `strace -f -tt -e trace=fcntl` và đếm lần cấp khoá đó chỉ trong cửa sổ 10,01 giây (sau 5 giây lắng):
+
+| Mã | `fcntl` trong cửa sổ | Lần cấp khoá ghi WAL (= write transaction) |
+|---|---|---|
+| trước (`ca46f5b`, dựng từ `git archive`) | 488 | **40** |
+| sau (`8e592d8`) | 403 | **0** |
+
+488 khớp đúng B − A của lần đo `-c` trước; 403 so với 408 lệch 5 vì hai phép đo cắt cửa sổ ở hai thời điểm khác nhau (một bên theo tổng đời tiến trình, một bên theo mốc thời gian). Đây là phép đếm trực tiếp đầu tiên cho thấy "40 → 0" trên một tiến trình thật, và nó độc lập với mô hình ở trên.
+
+### Số nhịp `tick()` trong cửa sổ (nửa mà `strace` không nói được)
+
+Một `QueueService` thật, `LocalStore` thật trên file tạm, timer thật 250 ms, bảng `pending_print` rỗng, 10001 ms: **39 nhịp `tick()`** (đếm qua `getBoothState`, được gọi vô điều kiện), **39 lần đọc cổng**, **0 lần `expirePendingPrints`**. Test `queue-tick-write-transaction.test.ts` đòi ≥ 35 nhịp và ≥ 35 lần đọc cổng. Phép thử đảo: tạm bỏ dòng cổng khỏi `sweepPendingPrints()`, cùng cửa sổ cho **39** lần `expirePendingPrints` (đỏ), tức bản trước khi sửa mở 39 write transaction trong 10 giây và test phân biệt được hai bản.
+
+**Quyết định:** tiêu chí 5, mệnh đề cuối, **ĐẠT** với ba bằng chứng độc lập: (1) trong tiến trình, 0 lần `expirePendingPrints` trên 39 nhịp sống; (2) trên strace, số lần cấp khoá ghi WAL trong cửa sổ 10 giây giảm từ 40 xuống 0; (3) tổng `fcntl` giảm 488 → 408 đúng như mô hình `−4·W + 2·G` dự đoán. Số "hôm nay" được ĐO, không suy từ `4/giây × 10 giây`: 40 write transaction trong 10 giây. `(B' − A') / 4 = 102` không về 0 và không phải số write transaction; phần dư là các lần đọc của `tick()` (4 lần đọc + 1 lần đọc cổng mỗi nhịp) cộng notification sweep, đã nêu ở trên thay vì làm tròn xuống 0. `PRAGMA synchronous` vẫn `1`: plan này không đổi nó (14-04).
