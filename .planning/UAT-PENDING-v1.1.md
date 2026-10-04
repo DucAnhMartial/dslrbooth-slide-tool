@@ -39,7 +39,7 @@ cho tới hết QUE-06 (Phase 16). Wave 1-3 service đang DOWN nên Agent chạy
 
 | # | Việc | Phase | Trạng thái |
 |---|---|---|---|
-| — | *chưa có* | — | — |
+| B-1 | OPS-04, tiêu chí 3, nửa "đĩa hoặc host khác" — cấp một `BACKUP_DEST_DIR` trên filesystem khác `/` (đĩa thứ hai, NFS/SMB, hoặc thư mục rsync sang host khác), đặt vào `mirror-request/.env`, chạy lại `npm --prefix mirror-request run db:backup` và xác nhận output in `BACKUP_OFF_DEVICE` thay vì `BACKUP_SAME_DEVICE`. Đo 2026-10-04: host chỉ có `/` (`st_dev` 64768) và `/boot`; đích hiện tại `~/mirror-request-backups` cùng `st_dev` với DB. Chi tiết: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § OPS-04 | 14 | chờ |
 
 ## C. Phase bị chặn cứng bởi A
 
