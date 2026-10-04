@@ -118,3 +118,69 @@ Vì chặn trên ở trên lỏng, tôi tìm một chữ ký đếm thẳng đư
 Một `QueueService` thật, `LocalStore` thật trên file tạm, timer thật 250 ms, bảng `pending_print` rỗng, 10001 ms: **39 nhịp `tick()`** (đếm qua `getBoothState`, được gọi vô điều kiện), **39 lần đọc cổng**, **0 lần `expirePendingPrints`**. Test `queue-tick-write-transaction.test.ts` đòi ≥ 35 nhịp và ≥ 35 lần đọc cổng. Phép thử đảo: tạm bỏ dòng cổng khỏi `sweepPendingPrints()`, cùng cửa sổ cho **39** lần `expirePendingPrints` (đỏ), tức bản trước khi sửa mở 39 write transaction trong 10 giây và test phân biệt được hai bản.
 
 **Quyết định:** tiêu chí 5, mệnh đề cuối, **ĐẠT** với ba bằng chứng độc lập: (1) trong tiến trình, 0 lần `expirePendingPrints` trên 39 nhịp sống; (2) trên strace, số lần cấp khoá ghi WAL trong cửa sổ 10 giây giảm từ 40 xuống 0; (3) tổng `fcntl` giảm 488 → 408 đúng như mô hình `−4·W + 2·G` dự đoán. Số "hôm nay" được ĐO, không suy từ `4/giây × 10 giây`: 40 write transaction trong 10 giây. `(B' − A') / 4 = 102` không về 0 và không phải số write transaction; phần dư là các lần đọc của `tick()` (4 lần đọc + 1 lần đọc cổng mỗi nhịp) cộng notification sweep, đã nêu ở trên thay vì làm tròn xuống 0. `PRAGMA synchronous` vẫn `1`: plan này không đổi nó (14-04).
+
+## STO-02 — PRAGMA synchronous = FULL, và chi phí của nó
+
+Ngày đo: 2026-10-04 (UTC 07:32–08:05). Máy: host production Linux, user `tsd`. Service `mirror-service` KHÔNG chạy trong suốt lần đo (`pm2 jlist` trả `[]`, cổng 3002 từ chối kết nối). Mọi DB ghi trong phép đo là file mới trong một thư mục tạm của phiên (cùng `st_dev` 64768 với DB production, vì host chỉ có một filesystem dữ liệu), đã xoá; DB production không bị mở read-write.
+
+### Giá trị pragma, đọc qua CHÍNH kết nối `LocalStore` mở
+
+Qua `LocalStore.pragmaSnapshot()` (đọc `PRAGMA` trên `this.db`, không qua kết nối khác, không qua CLI), trên một file đã được mở một lần rồi mở LẠI để nó đã ở WAL:
+
+| | `synchronous` | `journal_mode` |
+|---|---|---|
+| trước 14-04 (đo 2026-10-04 trên DB production, readonly) | `1` (NORMAL) | `wal` |
+| sau 14-04, `LocalStore` trên file đã ở WAL | **`2`** (FULL) | `wal` |
+| control: kết nối `better-sqlite3` thô, `journal_mode = WAL`, không đặt `synchronous` | `1` (NORMAL) | `wal` |
+
+Dòng control là thứ khiến hai dòng trên có nghĩa: build SQLite của `better-sqlite3` ở máy này vẫn mang `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1`, nên `2` ở dòng giữa là do dòng `pragma('synchronous = FULL')` chứ không phải mặc định. Dòng đó nằm NGAY SAU `pragma('journal_mode = WAL')` (dòng 315 và 316 của `localStore.ts`). Một chi tiết đo được: trên một file MỚI, `LocalStore` cũng đọc `1` khi thiếu dòng pragma (RED của commit `1db4d10` đỏ ở cả hai test `synchronous`), vì `journal_mode = WAL` chạy trước khi pragma được đọc, nên file mới đã ở WAL ngay lúc đó. Test 1 và test 2 vì vậy chứng minh cùng một điều ở hai trạng thái file; test 4 (control) mới là thứ chứng minh phép đo thấy được sự khác biệt.
+
+### Thông lượng đăng ký: FULL so với NORMAL, cùng host, cùng ngày
+
+Hình dạng đo: ba câu lệnh rời của `dbPoller.ts:117-127`, `upsertRegistration` → `markProcessed` → `enqueueJob` = **ba transaction ngầm = ba fsync mỗi đăng ký ở FULL**. Đây là hình dạng của audit nên so được với audit, và cũng là hình dạng BI QUAN NHẤT: 14-06 (STO-03) gộp ba câu lệnh vào MỘT transaction và phải đo lại ở đó.
+
+Điều kiện: N = 2000 đăng ký mỗi lần chạy, bỏ 200 lần đầu (warm-up), tính trên 1800; DB là file mới mở lại ở WAL; `LOG_LEVEL=error`; `env -i` với cwd là một thư mục trống; `mirror-service` TẮT; FULL và NORMAL chạy xen kẽ (FULL, NORMAL, FULL, NORMAL, ...) để tải nền của host trôi đều qua hai nhóm. Nhóm NORMAL là đối chứng đo trên cùng host: cùng `LocalStore`, rồi `pragma('synchronous = NORMAL')` trên kết nối đó; `pragmaSnapshot()` xác nhận `synchronous = 1` cho nhóm này và `2` cho nhóm FULL trong từng lần chạy.
+
+Điều kiện KHÔNG phải "host rỗng": trong lúc đo, các phiên khác trên cùng host vẫn chạy (load average 2,5–4,3 trên 6 lõi; `/proc/pressure/io` avg10 dao động 0,25–20 %), và ngay sau lần chạy thử đầu IO pressure đã lên tới 78 % (một lần biên dịch `rustc` của dự án khác đang chạy trên host ở thời điểm đo bộ test, 07:43). Vì thế mỗi số dưới đây là trung vị của nhiều lần chạy chứ không phải một lần, và khoảng giá trị được ghi cạnh nó.
+
+Lô chính (5 vòng, đăng ký/giây):
+
+| Vòng | FULL | NORMAL | FULL / NORMAL |
+|---|---|---|---|
+| 1 | 43,6 | 69,7 | 0,63 |
+| 2 | 36,1 | 65,8 | 0,55 |
+| 3 | 41,4 | 65,4 | 0,63 |
+| 4 | 49,5 | 65,9 | 0,75 |
+| 5 | 47,1 | 66,8 | 0,71 |
+
+| Nhóm | Đăng ký/giây (trung vị, khoảng) | Độ trễ mỗi đăng ký p50 / p99 / max |
+|---|---|---|
+| FULL (đo hôm nay) | **43,6** (36,1–49,5) | 19,7–23,3 ms / 43,7–98,9 ms / 120–226 ms |
+| NORMAL (đo hôm nay) | **65,9** (65,4–69,7) | 12,9–14,8 ms / 33,4–37,9 ms / 79–275 ms |
+| NORMAL (audit 2026-10-02: 141–152/giây) | 141–152, không đo lại được | không có |
+
+Tỉ số FULL / NORMAL của hôm nay, tính trên trung vị: **0,66** (khoảng theo từng vòng 0,55–0,75). Chênh lệch p50 khoảng 7 ms trên ba commit, tức ~2,3 ms mỗi fsync, khớp với một phép đo riêng `fsync` trên cùng đĩa (p50 3,5 ms, p99 11 ms khi host đang có tải).
+
+Lô thử trước đó (3 vòng, chạy lúc IO pressure còn cao): FULL 41,1 / 17,5 / 33,8 và NORMAL 56,9 / 58,0 / 50,1 đăng ký/giây; độ trễ max 1833 ms ở một vòng FULL. Tôi giữ nó ở đây vì nó cho thấy cận dưới thật: khi đĩa đang bị tranh, FULL rơi xuống 17,5/giây và một đăng ký có thể giữ event loop gần 2 giây (API của `better-sqlite3` là đồng bộ). NORMAL cũng chịu ảnh hưởng (max 749 ms ở một vòng), nên đó là hiệu ứng của đĩa bị tranh nhiều hơn là riêng của FULL, nhưng FULL phơi nó ra thường hơn.
+
+Một điều không được suy ra từ bảng: số NORMAL hôm nay (65,9/giây) thấp hơn số NORMAL của audit (141–152/giây) gần 2,2 lần trên cùng đường mã. Hôm nay đĩa đang có tải nền và tôi không dựng lại điều kiện của audit; vì vậy số FULL tuyệt đối (43,6/giây) KHÔNG so được với 141–152, và tôi không nội suy "141–152 × 0,66" thành một số FULL. Phép so có nghĩa là FULL-hôm-nay với NORMAL-hôm-nay: tỉ số 0,66.
+
+### So với trần thật
+
+Máy ảnh chụp khoảng 60 khách/giờ ≈ `0,0167` đăng ký/giây. FULL-hôm-nay chia cho `0,0167`:
+
+- trung vị: 43,6 / 0,0167 ≈ **2.600 lần** (43,6 × 60);
+- vòng FULL thấp nhất của lô chính: 36,1 → ≈ 2.170 lần;
+- vòng FULL thấp nhất của cả hai lô, lúc đĩa bị tranh nặng: 17,5 → ≈ 1.050 lần.
+
+Câu "thừa ~8.400 lần" của audit § 8 tương ứng với 141 / 0,0167 ≈ 8.460 ở NORMAL. Với số MỚI ĐO ở FULL, đúng là "thừa ~2.600 lần" (và không dưới ~1.000 lần trong điều kiện xấu nhất đã đo), không còn là 8.400. Kết luận kiến trúc của § 8 vẫn đứng vững, nhưng trên con số mới.
+
+### Chi phí lên bộ test (ngoài plan, nhưng đo được và đáng biết)
+
+`synchronous = FULL` làm các test ghi nhiều commit vào file tạm chậm đi rõ rệt khi đĩa bị tranh. Cùng điều kiện tải (load average ~8, rustc đang chạy), một lần chạy `npm test` với dòng pragma bị tắt tạm: 57,6 s tổng, 117 s thời gian test, chỉ hai test mới của plan này đỏ (đúng như mong đợi vì pragma bị tắt). Với FULL, năm lần chạy trong khoảng 07:33–07:47 dưới tải tương tự: 63–185 s tổng, 173–775 s thời gian test (hai lần xanh nhưng có 2 lỗi chưa bắt, ba lần còn lại có test đỏ), và một tập test nhạy thời gian đỏ lẻ tẻ (`cms-upload-boundary`, `queue-tick-write-transaction`, `notification-sweeper-restart` hết hạn 5000 ms). Khi tải hạ xuống (IO pressure thấp): 54–58 s, 100 file / 1169 test xanh hai lần liên tiếp. Ngoài ra FULL làm lộ một lỗi tiềm ẩn có sẵn trong ba file test: `QueueService` không `start()` nhưng sự kiện `printing` vẫn gài một timer thông báo 5–10 giây, và timer đó nổ vào DB đã đóng khi file test chạy đủ lâu (`TypeError: The database connection is not open`, 2–6 lỗi chưa bắt mỗi lần chạy). Đã sửa bằng `stop()` trong `afterEach` ở ba file (commit `90662e1`); không đổi hành vi sản xuất.
+
+### Ranh giới của bằng chứng
+
+Thứ đo được ở đây là `PRAGMA synchronous = 2` qua kết nối của `LocalStore`, và một tỉ số thông lượng FULL/NORMAL trên một microbenchmark. Nó KHÔNG phải một phép thử mất điện end-to-end: SQLite giờ phát lệnh fsync ở mỗi commit, còn điều gì xảy ra bên dưới (hành vi barrier của LVM trên `/dev/mapper/ubuntu--vg-ubuntu--lv`, cache ghi của đĩa ảo, hypervisor) nằm ngoài những gì host này quan sát được và KHÔNG được kiểm trong phase này. Microbenchmark cũng chỉ đo ba câu lệnh ghi trên một host đang có tải nền, không đo service chịu được bao nhiêu khách/giây khi có đủ poller, notification sweep, display feed và một Agent đang nối.
+
+**Quyết định:** STO-02 đóng ở mức SQLite: `LocalStore` mở kết nối với `synchronous = 2` trên file đã ở WAL, có test và có control chứng minh phép đo thấy được sự khác biệt. Chi phí đã đo: thông lượng ba-câu-lệnh-rời giảm còn khoảng 0,66 so với NORMAL cùng ngày (43,6 so với 65,9 đăng ký/giây, trung vị 5 vòng), tức vẫn thừa ~2.600 lần so với ~60 khách/giờ của máy ảnh (không dưới ~1.050 lần ở điều kiện xấu nhất đã đo), nên luận điểm kiến trúc của audit § 8 đứng vững với con số mới thay cho ~8.400. Không tuyên bố an toàn trước mất điện end-to-end; việc kiểm barrier của tầng LVM bên dưới vẫn mở và không thuộc phase này. 14-06 phải đo lại thông lượng ở hình dạng một-transaction.
