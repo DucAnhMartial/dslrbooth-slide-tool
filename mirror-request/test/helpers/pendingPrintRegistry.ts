@@ -41,6 +41,9 @@
  *   - expirePendingPrints — returns only 'awaiting' rows already at or past
  *     expires_at, marks exactly those, and never returns one twice. Expired
  *     rows are marked, never deleted.
+ *   - countExpiredAwaitingPendingPrints — STO-07's read gate: counts exactly the
+ *     rows expirePendingPrints(now) would mark ('awaiting' AND expiresAt <= now)
+ *     and mutates nothing. Same predicate as the real SQL, on purpose.
  */
 
 export type PendingPrintStatus = 'awaiting' | 'resolved' | 'expired';
@@ -69,6 +72,7 @@ export interface PendingPrintRegistry {
     matched: boolean; photoUrl: string | undefined; attemptNo: number | undefined;
   };
   expirePendingPrints(now: number): Array<{ jobId: string; compositePath: string }>;
+  countExpiredAwaitingPendingPrints(now: number): number;
 }
 
 export function createPendingPrintRegistry(seed: PendingPrintRow[] = []): {
@@ -156,6 +160,13 @@ export function createPendingPrintRegistry(seed: PendingPrintRow[] = []): {
         }
       }
       return expired;
+    },
+    countExpiredAwaitingPendingPrints(now) {
+      let n = 0;
+      for (const row of rows.values()) {
+        if (row.status === 'awaiting' && row.expiresAt <= now) n += 1;
+      }
+      return n;
     },
   };
 

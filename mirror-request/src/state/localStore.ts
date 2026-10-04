@@ -531,8 +531,8 @@ export class LocalStore {
    * and reversible, so this respects D-14's never-destroy rule: no DROP, no
    * table recreate, no data touched.
    *
-   * Each of the three exists because a query on the 4 Hz display path or the
-   * 3-second notification sweep would otherwise scan a table that grows for
+   * Each of the four exists because a query on the 4 Hz display path, the
+   * 4 Hz queue tick or the 3-second notification sweep would otherwise scan a table that grows for
    * the whole event and is never trimmed — D-11 forbids automatic expiry on
    * `event_photo`, so it only ever gets longer.
    */
@@ -558,6 +558,16 @@ export class LocalStore {
       -- the rows this predicate must keep stepping over without an index.
       CREATE INDEX IF NOT EXISTS idx_notification_status_due
         ON notification_record (status, dueAt);
+
+      -- countExpiredAwaitingPendingPrints(): WHERE status = 'awaiting' AND
+      -- expires_at <= ?, read on every QueueService.tick() — four times a
+      -- second for the whole life of the process, which makes it the most
+      -- frequently run query in the service. Leading column is the equality
+      -- predicate (status), trailing column is the range predicate
+      -- (expires_at): the same order idx_notification_status_due uses for the
+      -- same query shape. Without it the gate is a table scan 4 times a second.
+      CREATE INDEX IF NOT EXISTS idx_pending_print_status_expires
+        ON pending_print (status, expires_at);
     `);
   }
 
@@ -1609,6 +1619,31 @@ export class LocalStore {
       return { matched: true, photoUrl: undefined, attemptNo: undefined };
     });
     return txn();
+  }
+
+  // STO-07 / audit M6b: the read that gates expirePendingPrints().
+  //
+  // expirePendingPrints() below wraps a SELECT and an UPDATE in one
+  // db.transaction, and QueueService.tick() reaches it every 250 ms for the
+  // whole life of the process. Without this gate that is a write transaction
+  // four times a second even when pending_print has no 'awaiting' row at all.
+  //
+  // This is deliberately a read and not an in-memory flag. A flag is a second
+  // piece of state that has to be right across openOrOverwritePendingPrint,
+  // markPendingPrintFinalized, expirePendingPrints and a restart; a COUNT over
+  // idx_pending_print_status_expires has no state that can be wrong.
+  //
+  // The predicate `status = 'awaiting' AND expires_at <= ?` is the SAME, word
+  // for word, as the one in expirePendingPrints()'s SELECT and UPDATE. If the
+  // two ever drift apart the gate stops being an optimisation and becomes a
+  // silent bug: it would read 0 while the UPDATE still had rows to mark (or
+  // the reverse), and a row would stay 'awaiting' past its window. A count of
+  // 0 here means expirePendingPrints(now) would match nothing.
+  countExpiredAwaitingPendingPrints(now: number): number {
+    const row = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM pending_print WHERE status = 'awaiting' AND expires_at <= ?"
+    ).get(now) as { n: number };
+    return row.n;
   }
 
   // The select and the mark share ONE transaction, and that is not a

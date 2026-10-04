@@ -1092,7 +1092,28 @@ export class QueueService {
    * that returns them, so a row cannot be handed to this method twice.
    */
   private sweepPendingPrints(): void {
-    for (const row of this.store.expirePendingPrints(Date.now())) {
+    // STO-07 / audit M6b. expirePendingPrints() wraps a SELECT and an UPDATE in
+    // one db.transaction, and tick() calls this every 250 ms, so before this
+    // gate the process opened a write transaction four times a second for its
+    // whole life, including when pending_print had no 'awaiting' row at all.
+    // `0` here means expirePendingPrints(now) would match nothing, so it is
+    // not called.
+    //
+    // It is a read rather than an in-memory flag on purpose (M6b's own
+    // trade-off): a flag is a second piece of state that must stay right, a
+    // COUNT over an index has none. The worst a race can do is skip one 250 ms
+    // beat for a row inserted between the read and the return, against a
+    // window of PENDING_PRINT_EXPIRY_MS (minutes), so it does not matter.
+    //
+    // The gate lives HERE and not in tick() because the comment at the top of
+    // tick() makes the position of the sweepPendingPrints() CALL load-bearing:
+    // do not move it (D-11). Guarding inside leaves that call where it was.
+    //
+    // One `now` for both the gate and the sweep, so they cannot disagree about
+    // which rows are due.
+    const now = Date.now();
+    if (this.store.countExpiredAwaitingPendingPrints(now) === 0) return;
+    for (const row of this.store.expirePendingPrints(now)) {
       queueLogger.warn(
         `No print upload seen for ${row.jobId} within the pending-print window; the composite ${row.compositePath} was produced but no upload arrived, so the slideshow will stay empty`,
       );

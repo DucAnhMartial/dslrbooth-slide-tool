@@ -75,6 +75,7 @@ describe('STO-07: tick() opens no write transaction when nothing is due', () => 
     let expireCalls = 0;
     let beatCalls = 0;
     let gateCalls = 0;
+    let elapsedMs = 0;
 
     beforeAll(async () => {
       rig = buildRig();
@@ -84,9 +85,11 @@ describe('STO-07: tick() opens no write transaction when nothing is due', () => 
       const boothSpy = vi.spyOn(rig.store, 'getBoothState');
       const gateSpy = vi.spyOn(rig.store, 'countExpiredAwaitingPendingPrints');
 
+      const startedAt = Date.now();
       rig.qs.start();
       await sleep(OBSERVE_MS);
       rig.qs.stop();
+      elapsedMs = Date.now() - startedAt;
 
       expireCalls = expireSpy.mock.calls.length;
       beatCalls = boothSpy.mock.calls.length;
@@ -98,17 +101,17 @@ describe('STO-07: tick() opens no write transaction when nothing is due', () => 
     });
 
     it('expirePendingPrints is never called, so no write transaction opens (0 of ~40 ticks)', () => {
-      expect(expireCalls).toBe(0);
+      expect(expireCalls, `${expireCalls} expirePendingPrints calls in ${elapsedMs} ms`).toBe(0);
     });
 
     it('the window was alive: tick() ran at least 35 times in the same 10 seconds', () => {
       // Anti-empty-green. The zero above means nothing if this is also zero.
-      expect(beatCalls).toBeGreaterThanOrEqual(MIN_BEATS);
+      expect(beatCalls, `${beatCalls} tick() beats in ${elapsedMs} ms`).toBeGreaterThanOrEqual(MIN_BEATS);
     });
 
     it('the gate was actually read on each beat: at least 35 reads in the same window', () => {
       // Read 40 times, write 0 times.
-      expect(gateCalls).toBeGreaterThanOrEqual(MIN_BEATS);
+      expect(gateCalls, `${gateCalls} gate reads in ${elapsedMs} ms`).toBeGreaterThanOrEqual(MIN_BEATS);
     });
   });
 

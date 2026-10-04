@@ -273,13 +273,20 @@ describe('pending-print registry expiry — the No print upload seen warning tha
     const warnSpy = vi.spyOn(queueLogger, 'warn');
     const infoSpy = vi.spyOn(queueLogger, 'info');
     const expireSpy = vi.spyOn(store, 'expirePendingPrints');
+    const gateSpy = vi.spyOn(store, 'countExpiredAwaitingPendingPrints');
     service.start();
 
     // No session at all, so no slot is ever opened. The interval still runs.
     vi.advanceTimersByTime(EXPIRY_MS);
 
-    expect(expireSpy).toHaveBeenCalled();
-    expect(expireSpy.mock.results.every((r) => Array.isArray(r.value) && r.value.length === 0)).toBe(true);
+    // STO-07: the sweep still RUNS on every beat — it reads the gate — but with
+    // nothing due it never reaches expirePendingPrints(), which is the write
+    // transaction. Before the gate this asserted expireSpy WAS called; that
+    // call is exactly what STO-07 removes, so the assertion is inverted and the
+    // gate read is what proves the sweep was alive.
+    expect(gateSpy).toHaveBeenCalled();
+    expect(gateSpy.mock.results.every((r) => r.value === 0)).toBe(true);
+    expect(expireSpy).not.toHaveBeenCalled();
     expect(rows.size).toBe(0);
     expect(noPrintWarns(warnSpy)).toHaveLength(0);
     expect(infoSpy.mock.calls.map((c) => String(c[0])).some((m) => m.includes('pending-print'))).toBe(false);
