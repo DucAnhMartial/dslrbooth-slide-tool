@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 13
 current_phase_name: chưa bắt đầu
 status: planning
-stopped_at: Phase 13 context gathered
-last_updated: "2026-10-02T08:36:36.783Z"
+stopped_at: Completed 14-01-PLAN.md
+last_updated: "2026-10-04T06:55:52.240Z"
 last_activity: 2026-10-02
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: f4b86037672ea68b12c728d84725bc2e770ccdf8
+state_head: b337d2f2e321d8211f592b5319e60676c92ec03e
 progress:
   total_phases: 8
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 12
+  completed_plans: 1
   percent: 0
 ---
 
@@ -559,6 +559,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase ?]: 11-02: Rule 1 fix — sessionAckedFromEvent()'s retake branch (attemptNo>=1) bypassed the terminal-state guard sessionAcked() already enforces, since the retake branch returns without ever calling sessionAcked(). Fixed with a two-line guard checked before the retake branch.
 - [Phase ?]: 11-02: phase8-cutover-readiness.test.ts's D-01 schema pin rewritten (not weakened) to include Phase 11's own booth_state.attempt_open/attempt_no columns explicitly — a later, documented phase addition does not retroactively falsify Phase 8's own additive claim.
 - [Phase ?]: D11-08 operator door: getBoothStallInfo() visibility gate is attempt_no>=1 (not merely job-bound), and the release button reuses the shared cmsBusy/cmsRelease/cmsHandleAuth in-flight script every other mutating CMS control already carries.
+- [Phase 14]: Crontab của tsd có dòng PATH=/usr/local/bin:/usr/bin:/bin; 13-05 phải thêm entry /health bên dưới, không ghi đè — /usr/bin/node (v25.9.0) khác ABI với better-sqlite3 đã build cho /usr/local/bin/node (v24.15.0); thiếu dòng này db:backup chết ở require, và mọi cron khác dùng node cũng vậy
+- [Phase 14]: OPS-04 chưa được đánh dấu hoàn thành: nửa 'đĩa hoặc host khác' của tiêu chí 3 còn chờ (UAT-PENDING-v1.1.md B-1) — st_dev đích = st_dev nguồn = 64768; host chỉ có / và /boot
 
 ## Known Issues
 
@@ -585,9 +587,9 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-02T08:36:36.633Z
-**Stopped at:** Phase 13 context gathered
-**Resume file:** .planning/phases/13-operator-gate/13-CONTEXT.md
+**Last session:** 2026-10-04T06:55:36.219Z
+**Stopped at:** Completed 14-01-PLAN.md
+**Resume file:** None
 
 ## Performance Metrics
 
@@ -604,6 +606,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 11 P02 | ~50min | 3 tasks | 14 files |
 | Phase 11 P03 | 40min | 3 tasks | 16 files |
 | Phase 11 P06 (gap closure, 2 repos) | ~45min | 3 tasks | 4 files |
+| Phase 14 P01 | 15 min | 3 tasks | 8 files |
 
 ## Current Position
 
