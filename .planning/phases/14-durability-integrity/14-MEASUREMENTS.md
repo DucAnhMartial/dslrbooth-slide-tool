@@ -60,3 +60,31 @@ RESTORE_DRILL_OK extension-service.2026-10-04T06-52-45-792Z.sqlite
 Điểm hồi phục gần nhất của toàn bộ state nghiệp vụ **không còn là 2026-08-21** (bản chép tay cùng đĩa, chưa ai thử khôi phục). Nay là `2026-10-04T06:52:45Z`, và mỗi chu kỳ tự khôi phục bản mới nhất vào một thư mục tạm, so sáu số dòng với manifest của chính nó rồi xoá thư mục đó (`RESTORE_DRILL_OK`). Đây là nửa đo được của tiêu chí 3.
 
 **Quyết định:** Cơ chế OPS-04 đã xanh: bản backup nhất quán gồm cả WAL, mode `600` trong thư mục `700`, đích ngoài repo, giữ 48 bản, khôi phục thử mỗi chu kỳ, cron `*/15` đã cài. Nửa **"ra đĩa hoặc host khác" của tiêu chí 3 CHƯA ĐẠT**: `st_dev` của đích và của nguồn trùng nhau (64768) vì host chỉ có một filesystem dữ liệu, nên mất đĩa `/` là mất cả DB lẫn mọi bản backup. Việc đó cần operator cấp một đích trên filesystem hoặc host khác rồi chạy lại `db:backup` tới khi in `BACKUP_OFF_DEVICE`; nó được theo dõi ở `.planning/UAT-PENDING-v1.1.md` § B, dòng `B-1`. Không đóng OPS-04 hoàn toàn khi `B-1` còn `chờ`.
+
+## STO-07 — write transaction vô điều kiện của tick()
+
+Ngày đo: 2026-10-04 (UTC 07:05–07:15). Máy: host production Linux, user `tsd`. Service `mirror-service` KHÔNG chạy trong suốt lần đo (`pm2 jlist` trả `[]`, cổng 3002 từ chối kết nối). Các số dưới đây lấy từ một instance TÁCH BIỆT (D-05), không từ service production.
+
+### Cách đo
+
+- Bản copy: `/tmp/claude-1000/-opt-mirror-request-dslrobooth/93fd46f5-6363-41fd-9710-7927a1a7481c/scratchpad/sto07-pkg9RI/db/extension-service.2026-10-04T07-05-27-475Z.sqlite`, tạo bằng `npm run db:backup` (`VACUUM INTO`), không `cp`. Đọc ra `registration = 225`, `queue_job = 220`, `queued = 136`, `pending_print = 49` với `awaiting = 0` và 0 dòng `awaiting` quá hạn; 0 ứng viên của `getJobsAwaitingNoPhotoClose()`; `notification_record` chỉ có `delivered = 5`, `failed = 6` (không dòng nào tới hạn để gửi). Bản copy bị xoá ở cuối plan.
+- Instance chạy `src/index.ts` thật, cổng `3099`, `HOST=127.0.0.1`, `NODE_ENV=staging`, `AGENT_WS_TOKEN` dùng một lần, `DB_USER` rỗng (`DB poller skipped: DB_USER not configured`), `NOTIFY_WEBHOOK_URL` rỗng. Chạy với cwd là một thư mục trống (không có `.env`) nên không đọc secret thật nào; thêm `DB_HOST=127.0.0.1 DB_PORT=1` vì view probe KHÔNG tự tắt khi `DB_USER` rỗng (lần thử đầu nó đã mở một kết nối MySQL tới host thật và bị `ER_ACCESS_DENIED_ERROR`; từ đó nó chỉ nhận `ECONNREFUSED` cục bộ).
+- Khởi động DƯỚI `strace -f -c -e trace=fcntl` (`ptrace_scope = 1`). Mỗi lần chạy: chờ `/health` trả lời, +5 giây cho startup lắng (`queue.recover()`), rồi +0 giây (A) hoặc +10 giây (B), rồi `kill -TERM` đúng pid node. Một lần chạy khởi động nóng (không tính) để DB copy đã ở WAL. A và B mỗi cái chạy 2 lần để ước nhiễu.
+- `PRAGMA synchronous` đọc qua `LocalStore` thật trên bản copy: **`1`** (NORMAL), `journal_mode = wal`. Đúng như wave 2 đòi: 14-04 chưa chạy.
+
+### Số đo TRƯỚC khi sửa (mã ở HEAD `ca46f5b`)
+
+| Lần | A (+0 s) | B (+10 s) | B − A | (B − A) / 4 |
+|---|---|---|---|---|
+| 1 | 358 | 846 | 488 | 122 |
+| 2 | 358 | 846 | 488 | 122 |
+
+Hai lần giống hệt nhau, nên nhiễu giữa các lần chạy là 0 trên số `fcntl`.
+
+### Hiệu chuẩn: `(B − A) / 4` là chặn trên LỎNG, không phải số write transaction
+
+Hằng số 4 `fcntl` / write transaction 0 dòng của plan là đúng (đo lại: 49 `fcntl` ở N=0, 1649 ở N=400, tức 4,00 mỗi vòng `SELECT`+`UPDATE`-khớp-0-dòng trong `db.transaction`). Nhưng plan không đo ra rằng **một `SELECT` thuần cũng tốn `fcntl`**: cùng script chỉ với `SELECT COUNT(*)`, 49 ở N=0 và 849 ở N=400, tức **2,00 mỗi lần đọc** (khoá đọc của WAL trên `-shm`). Mỗi `tick()` ở HEAD chạy 4 lần đọc nữa ngoài write transaction (`getJobsAwaitingNoPhotoClose`, `getBoothCurrentJobId`, `getBoothState`, `getNextQueuedJob`), cộng notification sweep mỗi 3 giây đọc `getDueNotifications`.
+
+Vì vậy `(B − A) / 4 = 122` là **chặn trên**, và nó lỏng gần gấp ba so với ~40: phần lớn `fcntl` của cửa sổ 10 giây là các lần ĐỌC. Khớp số học: 40 nhịp × (4 + 2 × 4 lần đọc) = 480, cộng ~8 từ notification sweep ≈ 488. Mô hình này (40 write transaction, ~164 lần đọc) khớp số đo, nhưng nó là suy luận từ hai hằng số đã hiệu chuẩn, không phải một phép đếm trực tiếp. Phép đếm trực tiếp số write transaction là proxy trong tiến trình của test `queue-tick-write-transaction.test.ts`.
+
+**Quyết định:** số "hôm nay" của tiêu chí 5 đã được ĐO chứ không suy từ `4/giây × 10 giây`: cửa sổ 10 giây ở HEAD tốn **488 `fcntl`** trên một instance thật. Con số này CHƯA tự nó chứng minh "~40 write transaction"; nó chỉ nhất quán với 40 khi đi kèm hai hằng số hiệu chuẩn ở trên. Ý nghĩa của phép đo sau khi sửa phải đọc theo mô hình `Δ = −4·W + 2·G` (W write transaction bị bỏ, G lần đọc cổng thêm vào), không theo "về 0".
