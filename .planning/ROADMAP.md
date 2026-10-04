@@ -881,7 +881,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Operator Gate | 0/5 | Planned | - |
-| 14. Durability & Integrity | 0/TBD | Not started | - |
+| 14. Durability & Integrity | 0/7 | Planned | - |
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 0/TBD | Not started | - |
@@ -978,7 +978,16 @@ Ghi chú cho plan: (1) OPS-04 phải tạo backup bằng `.backup`/`VACUUM INTO`
   4. `schema_version` tồn tại; `SELECT MAX(version) FROM schema_version` trên một bản copy của DB production trả đúng số migration cuối, và chạy migrate lần hai không đổi byte dữ liệu nào; 15 nhánh `PRAGMA table_info` + `if` trở thành danh sách migration có định danh và thứ tự (STO-04).
   5. Script retention chạy trên bản copy production cho 0 `queue_job` mồ côi và không sinh `notification_record` `failed` vì `registration not found` (STO-05); `agent_event_replay` được purge định kỳ — hàng cũ hơn cửa sổ biến mất khi process chạy liên tục không restart, không chỉ lúc khởi động (STO-06); và khi không có dòng `pending_print` ở `awaiting`, `tick()` không mở write transaction nào trong 10 giây quan sát, so với 4 giao dịch/giây ≈ 40 hôm nay (STO-07).
 
-**Plans:** TBD
+**Plans:** 7 plans
+
+Plans:
+- [ ] 14-01-PLAN.md — OPS-04: backup tự động bằng `VACUUM INTO` trên kết nối readonly, ra đích ngoài repo ở mode 600/700, rotation N bản, kèm khôi phục thử có so số dòng
+- [ ] 14-02-PLAN.md — STO-06: purge `agent_event_replay` theo chu kỳ trong khi process chạy, cửa sổ 48h vẫn rộng hơn `MAX_AGE_MS` 24h của outbox Agent
+- [ ] 14-03-PLAN.md — STO-07: cổng `SELECT COUNT` trước `expirePendingPrints()`, đo trước/sau trên một instance tách biệt chạy bản copy
+- [ ] 14-04-PLAN.md — STO-02: `synchronous = FULL` đọc lại qua chính kết nối `LocalStore`, kèm đo lại thông lượng (D-07)
+- [ ] 14-05-PLAN.md — STO-04: `schema_version` + danh sách migration có định danh, chứng minh "migrate lần hai không đổi byte" bằng hash
+- [ ] 14-06-PLAN.md — STO-03: `LocalStore.ingestRegistration()` một transaction cho cả hai đường nạp, chứng minh bằng lỗi chèn vào giữa
+- [ ] 14-07-PLAN.md — STO-05: script retention xoá `registration` + `queue_job` theo cặp, `event_photo` được giữ
 
 ### Phase 15: Photo Pipeline Integrity
 
