@@ -284,7 +284,36 @@ export class LocalStore {
     const resolved = path.resolve(dbPath ?? CONFIG.LOCAL_STORE_PATH);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     this.db = new Database(resolved);
+    // Nobody ever wrote `synchronous = NORMAL`, and that is why it survived 12
+    // phases: better-sqlite3's bundled SQLite is compiled with
+    // SQLITE_DEFAULT_WAL_SYNCHRONOUS=1 (node_modules/better-sqlite3/deps/
+    // defines.gypi:16), so EVERY WAL database opened through this library runs at
+    // NORMAL. A build flag cannot be grepped for. Measured 2026-10-04 on the
+    // production file: PRAGMA synchronous -> 1.
+    //
+    // The order is load-bearing. That flag only lowers synchronous once the
+    // database is in WAL mode: a new file that is not yet WAL reads 2, the same
+    // file reopened in WAL reads 1. So synchronous must come AFTER the journal_mode
+    // line below, never before it. test/local-store-durability.test.ts reopens a
+    // file already in WAL for exactly this reason.
+    //
+    // What FULL buys, and what it does not: NORMAL in WAL survives a process
+    // crash or `pm2 restart` but can lose the last commits on power loss; FULL
+    // fsyncs the WAL at every commit, so it survives power loss as far as SQLite
+    // can trust fsync. It cannot see below that. A disk or hypervisor that
+    // caches writes without honouring barriers still loses a committed
+    // transaction, and this host is LVM (/dev/mapper/ubuntu--vg-ubuntu--lv),
+    // whose barrier behaviour is not verified from inside the VM. The
+    // pending_print header says "durable ... because a restart mid-session is a
+    // documented event"; that was true of restarts and was never claimed for
+    // power loss. The synchronous line below makes the SQLite half true.
+    //
+    // Cost: one fsync per commit. The only high-frequency writer was tick() ->
+    // sweepPendingPrints() at 4 Hz, which 14-03 put behind a read gate
+    // (countExpiredAwaitingPendingPrints), so FULL no longer multiplies an
+    // unconditional write transaction (D-03).
     this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = FULL');
     this.bootstrap();
     this.migrate();
     // After migrate(), never before — see createIndexes()'s header.
