@@ -85,7 +85,7 @@ Extension Service là thành phần "bộ não" trung tâm của hệ thống ph
 
 <!-- Ranh giới tường minh, kèm lý do để không bị thêm lại. -->
 
-- **Redesign kiến trúc nền tảng** — audit §8 chứng minh kiến trúc một-writer còn phù hợp: điểm nghẽn là máy ảnh (~60 khách/giờ), phần mềm đo được 141-152 đăng ký/giây, thừa ~8.400 lần. Toàn bộ Critical và High đều sửa được mà không đổi kiến trúc.
+- **Redesign kiến trúc nền tảng** — audit §8 chứng minh kiến trúc một-writer còn phù hợp: điểm nghẽn là máy ảnh (~60 khách/giờ), phần mềm đo được 43,6 đăng ký/giây ở `synchronous=FULL` (hiệu chỉnh 2026-10-04; audit gốc ghi 141-152 ở NORMAL, không tái hiện được), thừa ~2.600 lần. Toàn bộ Critical và High đều sửa được mà không đổi kiến trúc.
 - **Multi-booth dùng chung một hàng chờ** — ngưỡng duy nhất phá kiến trúc hiện tại. Target Architecture đã viết sẵn ở audit §8.9; chỉ thực hiện khi có yêu cầu thật.
 - **High Availability active-active** — một sự kiện kéo dài vài giờ và luôn có người vận hành tại chỗ; RTO ~2 phút với 0 mất mát là đủ. Làm HA phải externalize state + timer + link Agent cùng lúc, tức phá mô hình một-writer đang làm hệ thống này đúng.
 - **SQLite → Postgres** — 180 KB hôm nay, +20 MB/năm. Chỉ cần khi vượt ngưỡng multi-booth/HA.
@@ -98,7 +98,7 @@ Extension Service là thành phần "bộ não" trung tâm của hệ thống ph
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Giữ kiến trúc một process / một SQLite / một booth | Điểm nghẽn là máy ảnh, không phải kiến trúc — thừa ~8.400 lần năng lực. Mọi Critical/High sửa được mà không đổi kiến trúc (audit §8) | ✓ Good |
+| Giữ kiến trúc một process / một SQLite / một booth | Điểm nghẽn là máy ảnh, không phải kiến trúc — thừa ~2.600 lần năng lực (hiệu chỉnh 2026-10-04 bằng số đo của 14-04; xấu nhất đã đo ~1.050 lần). Mọi Critical/High sửa được mà không đổi kiến trúc (audit §8) | ✓ Good |
 | Ngưỡng redesign = booth thứ hai **chung một hàng chờ** | `agentConn` là field đơn và kết nối mới *đẩy* kết nối cũ; `booth_state CHECK(id=1)`; timer là scalar trong RAM. Hai booth hai sự kiện độc lập thì chạy hai stack — miễn phí hôm nay | — Pending |
 | Mọi SQL nằm trong một class `LocalStore` | Thuộc tính làm việc đổi DB sau này khả thi: một file phải viết lại, không phải một codebase phải truy | ✓ Good |
 | Idempotency sống trong predicate SQL, không trong `if` | Một lần refactor có thể xoá một `if`; không xoá được một `WHERE` mà query vẫn chạy | ✓ Good |

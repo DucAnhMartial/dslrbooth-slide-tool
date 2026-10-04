@@ -244,7 +244,7 @@ chốt được phương án mà chưa có số đo.
 
 | Hạng mục | Lý do |
 |---|---|
-| Redesign kiến trúc nền tảng | audit §8: điểm nghẽn là máy ảnh (~60 khách/giờ) còn phần mềm đo 141-152 đăng ký/giây — thừa ~8.400 lần. Toàn bộ Critical/High sửa được mà không đổi kiến trúc |
+| Redesign kiến trúc nền tảng | audit §8: điểm nghẽn là máy ảnh (~60 khách/giờ) còn phần mềm đo 43,6 đăng ký/giây ở FULL — thừa ~2.600 lần (hiệu chỉnh 2026-10-04, 14-04). Toàn bộ Critical/High sửa được mà không đổi kiến trúc |
 | Multi-booth chung một hàng chờ | Ngưỡng duy nhất phá kiến trúc. Target Architecture đã viết ở audit §8.9; chỉ làm khi có yêu cầu thật |
 | High Availability active-active | Sự kiện vài giờ, luôn có người tại chỗ; RTO ~2 phút với 0 mất mát là đủ. Làm HA phải phá mô hình một-writer |
 | SQLite → Postgres | 180 KB hôm nay, +20 MB/năm |

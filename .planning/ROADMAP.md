@@ -865,7 +865,7 @@ anonymous walk-in photo history — notifications for unbound sessions stay forb
 **Nguồn:** `.planning/AUDIT-2026-10-02-architecture.md` (C1-C3, H1-H9, M1-M12, L2/L3/L6) và `.planning/REFERENCE-dslrbooth-lumabooth-2026-10-02.md` (C4′, H10, §5-§7)
 **Status:** Planned — roadmap tạo 2026-10-02; Phase 13 là phase kế tiếp
 
-Mọi phase dưới đây đóng một phát hiện **đã được đo**: không thêm tính năng mới, không đổi kiến trúc nền tảng. Audit §8 chứng minh cả 3 Critical và 10 High đều là `Fix implementation` — điểm nghẽn thật là cái máy ảnh (~60 khách/giờ), còn phần mềm đo được 141-152 đăng ký/giây, thừa ~8.400 lần. Đánh số tiếp từ v1.0 (kết thúc ở Phase 12) nên v1.1 là Phase 13-20; `999.1` và `999.2` vẫn là backlog ở cuối file. Mỗi tiêu chí thành công nêu đúng con số audit đã đo, để sau phase có thể đo lại chính con số đó.
+Mọi phase dưới đây đóng một phát hiện **đã được đo**: không thêm tính năng mới, không đổi kiến trúc nền tảng. Audit §8 chứng minh cả 3 Critical và 10 High đều là `Fix implementation` — điểm nghẽn thật là cái máy ảnh (~60 khách/giờ), còn phần mềm đo được **43,6 đăng ký/giây** ở `synchronous=FULL`, thừa **~2.600 lần** (hiệu chỉnh 2026-10-04 bằng số đo của 14-04; audit gốc ghi 141-152 ở NORMAL và con số đó không tái hiện được — NORMAL đo lại hôm nay chỉ 65,9/giây). Đánh số tiếp từ v1.0 (kết thúc ở Phase 12) nên v1.1 là Phase 13-20; `999.1` và `999.2` vẫn là backlog ở cuối file. Mỗi tiêu chí thành công nêu đúng con số audit đã đo, để sau phase có thể đo lại chính con số đó.
 
 **Phases (v1.1):**
 

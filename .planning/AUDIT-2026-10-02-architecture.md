@@ -1043,7 +1043,7 @@ Phần này không mặc định giữ, cũng không mặc định đổi. Kết
 **Architecture hiện tại CÒN PHÙ HỢP, và tôi không đề xuất redesign.**
 
 Lý do quyết định, một câu: **điểm nghẽn của hệ thống là cái máy ảnh, không phải
-kiến trúc** — và khoảng cách giữa hai con số đó là khoảng **8.400 lần**.
+kiến trúc** — và khoảng cách giữa hai con số đó là khoảng **2.600 lần** (hiệu chỉnh 2026-10-04; con số 8.400 trong bản gốc dựa trên một phép đo không tái hiện được — xem khối hiệu chỉnh ở §8 dưới).
 
 Nhưng kết luận đó đi kèm hai điều kiện, và cả hai đều quan trọng:
 
@@ -1082,6 +1082,23 @@ màn hình. Tức **~507.600 đăng ký/giờ**.
 > **507.600 / 60 ≈ 8.400.** Phần mềm có thừa khoảng 8.400 lần năng lực so với
 > cái cổ chai vật lý nó đang phục vụ. Không có lượng scale phần mềm nào tăng
 > được số khách/giờ khi chỉ có một cái máy ảnh.
+
+
+> **Hiệu chỉnh 2026-10-04 (Phase 14, plan 14-04 / STO-02).** Con số `141-152
+> đăng ký/giây` ở trên **không tái hiện được**. Đo lại trên cùng đường mã, cùng
+> host, 5 vòng xen kẽ, N=2000, bỏ 200 warm-up: `synchronous=NORMAL` chỉ cho
+> **65,9 đăng ký/giây** (trung vị; khoảng 65,4-69,7), và `synchronous=FULL` —
+> trạng thái mới sau STO-02 — cho **43,6** (khoảng 36,1-49,5). Tỉ số
+> FULL/NORMAL là **0,66**; mỗi fsync thêm khoảng 2,3 ms.
+>
+> Vì số cũ không lặp lại, **không** được nội suy `141-152 × 0,66`. Phép so có
+> nghĩa là FULL-hôm-nay với trần vật lý: `43,6 / 0,0167 ≈` **2.600 lần**, và ở
+> điều kiện xấu nhất đã đo (đĩa bị tranh nặng, FULL còn 17,5/giây) là
+> **≈ 1.050 lần**.
+>
+> **Kết luận của §8 không đổi** — 1.050 lần vẫn là thừa áp đảo so với ~60
+> khách/giờ, và điểm nghẽn vẫn là máy ảnh. Nhưng con số `8.400` là sai và
+> không được dùng lại. Chi tiết và điều kiện đo: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § STO-02.
 
 Dung lượng: ~800 byte/đăng ký → 25.000 đăng ký/năm ≈ **20 MB/năm**. SQLite xử lý
 mức đó trong một thập kỷ. Dung lượng **không phải** một ngưỡng.
@@ -1153,7 +1170,7 @@ Cùng loại với B nhưng đắt hơn: thêm chiều tenant vào toàn bộ da
 externalize state + timer. Hôm nay: một deployment cho một khách hàng.
 
 #### Ngưỡng KHÔNG phải ngưỡng
-Số khách/sự kiện (8.400× headroom) · số màn hình (CPU **phẳng** theo số màn
+Số khách/sự kiện (~2.600× headroom, hiệu chỉnh 2026-10-04) · số màn hình (CPU **phẳng** theo số màn
 hình, đã đo — snapshot dựng và `JSON.stringify` **một lần** mỗi nhịp) · dung
 lượng dữ liệu (20 MB/năm) · số người vận hành (session Map chứa 100).
 
@@ -1292,7 +1309,7 @@ booth hai sự kiện độc lập thì dùng ngưỡng A: hai stack, miễn ph�
 
 | Ngưỡng | Hôm nay | Khi vượt thì phải làm gì |
 |---|---|---|
-| Khách/giờ | ~60 (vật lý), phần mềm thừa 8.400× | Không bao giờ là ngưỡng với 1 booth |
+| Khách/giờ | ~60 (vật lý), phần mềm thừa ~2.600× (hiệu chỉnh 2026-10-04) | Không bao giờ là ngưỡng với 1 booth |
 | Màn hình phòng | 30 đã test, CPU phẳng | Chưa thấy ngưỡng |
 | Dung lượng | 180 KB, +20 MB/năm | SQLite chịu được một thập kỷ |
 | **Booth, sự kiện độc lập** | 1 | **Chạy thêm stack. Miễn phí, hôm nay** |

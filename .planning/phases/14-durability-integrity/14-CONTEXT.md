@@ -47,7 +47,7 @@ dừng ở checkpoint (`.planning/UAT-PENDING-v1.1.md` § A). Phase 14 không ph
   cho `mirror-service`.
 
 - **D-06 — Mọi phép thử phá huỷ chạy trên bản copy, không bao giờ trên DB production.**
-  Và chú ý: DB production có WAL treo **4.0 MB** trên file DB 152 KB. Mở nó read-write
+  Và chú ý: **cập nhật 2026-10-04** — WAL 4.0 MB treo trên DB 152 KB nay đã được checkpoint (`.sqlite` 196608 byte, `-wal` 0) bởi một lệnh kiểm của orchestrator mở `LocalStore` read-write. Không mất dữ liệu (`integrity_check=ok`, sáu bảng khớp backup OPS-04 lúc 08-00-03). Lời khuyên không đổi — vẫn không dùng `cp` — nhưng bằng chứng `159/153/69` bên dưới là **lịch sử**, không còn tái hiện được trên DB hiện tại. Mở nó read-write
   là checkpoint cái WAL đó vào DB — một mutation thật. Một bản copy bằng `cp` thuần sẽ
   **mất** WAL (đã đo: `queued` đọc ra 69 thay vì 136), nên copy phải dùng
   `.backup`/`VACUUM INTO` hoặc chép cả ba file `.sqlite`, `-wal`, `-shm`.

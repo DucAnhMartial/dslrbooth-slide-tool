@@ -1,0 +1,53 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v1.1 — Production Hardening & Audit Closure",
+  "phases": [
+    {
+      "number": "13",
+      "name": "Operator Gate",
+      "status": "pending"
+    },
+    {
+      "number": "14",
+      "name": "Durability & Integrity",
+      "status": "pending"
+    },
+    {
+      "number": "15",
+      "name": "Photo Pipeline Integrity",
+      "status": "pending"
+    },
+    {
+      "number": "16",
+      "name": "Queue Safety & Scope",
+      "status": "pending"
+    },
+    {
+      "number": "17",
+      "name": "Delivery Reliability",
+      "status": "pending"
+    },
+    {
+      "number": "18",
+      "name": "Agent Transport & Observability",
+      "status": "pending"
+    },
+    {
+      "number": "19",
+      "name": "Docs, Runbook & Cleanup",
+      "status": "pending"
+    },
+    {
+      "number": "20",
+      "name": "Live-Booth Validation Gate",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd:progress --next",
+    "label": "Advance to the next step (plan phase 13)",
+    "reason": "Phase 13 of 8 — needs a plan"
+  },
+  "updated_at": "2026-10-02T08:13:54.519Z"
+}
