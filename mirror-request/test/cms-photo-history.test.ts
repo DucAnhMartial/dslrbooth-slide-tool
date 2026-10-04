@@ -52,6 +52,7 @@ const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];
+const openServices: QueueService[] = [];
 
 function makeTmpDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cms-photos-'));
@@ -135,9 +136,14 @@ function captureThroughUpload(
   });
 
   const service = new QueueService(store);
+  openServices.push(service);
   service.bindSendCommand(() => {});
   service.bindNotificationService({ sendPhotoLink: async () => {} });
-  // Never started: no dispatch tick, no sweep, no timer outlives the case.
+  // Never started: no dispatch tick, no sweep. The `printing` event below can
+  // still arm a 5-10 s announcement timer, so afterEach stop()s every service
+  // before it closes the store. That held by luck while commits were NORMAL-fast
+  // (the file finished before the timer fired); with synchronous = FULL the file
+  // takes long enough for the timer to fire into a closed database (STO-02).
   service.onAgentEvent('file_upload', opts.jobId, {
     param2: opts.photoUrl ?? PHOTO_URL,
     param3: 'print',
@@ -175,6 +181,7 @@ function makeEvent(store: LocalStore, name: string, activate = false): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  while (openServices.length) openServices.pop()?.stop();
   while (openStores.length) {
     try {
       openStores.pop()?.close();

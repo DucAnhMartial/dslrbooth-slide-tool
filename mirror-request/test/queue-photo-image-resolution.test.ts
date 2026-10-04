@@ -34,6 +34,7 @@ const COMPOSITE = 'C:\\dslrBooth\\Prints\\x_2x.jpg';
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];
+const openServices: QueueService[] = [];
 
 function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-queue-imgres-'));
@@ -64,6 +65,7 @@ function harness() {
   store.setActiveEvent(eventId);
 
   const qs = new QueueService(store);
+  openServices.push(qs);
   return { store, qs, eventId, dbPath };
 }
 
@@ -90,7 +92,11 @@ function rawImageUrl(dbPath: string, jobId = 'JOB1'): string | null {
   return row?.image_url ?? null;
 }
 
+// stop() every QueueService before its store closes: a `printing` event can arm
+// a 5-10 s announcement timer, which fires into a closed database if the file is
+// slow enough (synchronous = FULL, STO-02).
 afterEach(() => {
+  while (openServices.length) openServices.pop()?.stop();
   while (openStores.length) {
     try {
       openStores.pop()?.close();

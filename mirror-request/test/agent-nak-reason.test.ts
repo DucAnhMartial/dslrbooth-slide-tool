@@ -25,6 +25,7 @@ import { GUEST_STATUSES } from '../src/status/guestStatus';
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];
+const openServices: QueueService[] = [];
 
 function makeStore(): LocalStore {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-nak-'));
@@ -49,9 +50,13 @@ function queueJob(store: LocalStore, jobId: string): void {
 
 function makeService(store: LocalStore): QueueService {
   const service = new QueueService(store);
+  openServices.push(service);
   service.bindSendCommand(() => {});
   service.bindNotificationService({ sendPhotoLink: async () => {} });
-  // Never started: no dispatch tick, no sweep, no timer outlives the case.
+  // Never started: no dispatch tick, no sweep. afterEach stop()s every service
+  // before its store closes: a queue event can still arm a 5-10 s
+  // announcement timer, which fires into a closed database if the file is slow
+  // enough (synchronous = FULL, STO-02).
   return service;
 }
 
@@ -65,6 +70,7 @@ function readJob(store: LocalStore, jobId: string): Record<string, unknown> {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  while (openServices.length) openServices.pop()?.stop();
   while (openStores.length) {
     try {
       openStores.pop()?.close();
