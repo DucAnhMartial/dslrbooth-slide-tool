@@ -2087,6 +2087,20 @@ export class LocalStore {
     return parsed;
   }
 
+  /**
+   * The two durability pragmas as THIS connection reports them. Both belong to
+   * the connection, not to the file — `synchronous` in particular is not
+   * stored in the database — so the only honest way to know what a LocalStore
+   * is running with is to ask the connection it opened. A second connection,
+   * or a CLI, answers about itself.
+   */
+  pragmaSnapshot(): { journalMode: string; synchronous: number } {
+    return {
+      journalMode: this.db.pragma('journal_mode', { simple: true }) as string,
+      synchronous: this.db.pragma('synchronous', { simple: true }) as number,
+    };
+  }
+
   close(): void {
     this.db.close();
   }
