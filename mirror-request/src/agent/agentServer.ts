@@ -7,6 +7,25 @@ import type { LocalStore } from '../state/localStore';
 
 const HEARTBEAT_INTERVAL = 15_000;
 
+/**
+ * How often the replay table is purged while the process is running. The
+ * architecture audit (M3) suggested "every hour"; this is a trade-off, not a
+ * measurement. It cannot be calibrated from data because `agent_event_replay`
+ * did not yet exist in the production DB when this was written (measured
+ * 2026-10-04), so there was no real growth rate to size it against.
+ */
+const REPLAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * How old an `agent_event_replay` marker must be before it is purged. The
+ * constraint is the reason, not the value: the Agent's outbox
+ * (`dslrbooth-agent/src/outbox.ts` MAX_AGE_MS) keeps and RESENDS unacked events
+ * up to 24 hours old. If the server dropped a marker sooner than that, an old
+ * event would be applied a second time. So this window must always stay larger
+ * than 24 hours; lowering it is a safety bug, not a performance choice (D-10).
+ */
+const REPLAY_RETENTION_MS = 48 * 60 * 60 * 1000;
+
 type AgentAckHandler = (jobId: string, ok: boolean, errorMessage?: string) => void;
 type AgentEventHandler = (eventType: string, jobId?: string, payload?: Record<string, unknown>) => void;
 /**
@@ -24,19 +43,30 @@ export class AgentServer {
   private wss: WebSocketServer | null = null;
   private agentConn: { ws: WebSocket; id: string; lastHeartbeat: number; online: boolean } | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private replayPurgeTimer: NodeJS.Timeout | null = null;
   private config = getConfig();
   private connSeq = 0;
   private heartbeatIntervalMs: number;
   private heartbeatTimeoutMs: number;
+  private replayPurgeIntervalMs: number;
+  private replayRetentionMs: number;
 
   private ackHandler: AgentAckHandler = () => {};
   private eventHandler: AgentEventHandler = () => {};
   private disconnectHandler: () => void = () => {};
   private configRequestHandler: AgentConfigRequestHandler = () => undefined;
 
-  constructor(opts: { heartbeatIntervalMs?: number; heartbeatTimeoutMs?: number; store?: LocalStore } = {}) {
+  constructor(opts: {
+    heartbeatIntervalMs?: number;
+    heartbeatTimeoutMs?: number;
+    replayPurgeIntervalMs?: number;
+    replayRetentionMs?: number;
+    store?: LocalStore;
+  } = {}) {
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL;
     this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs ?? this.config.HEARTBEAT_TIMEOUT_MS;
+    this.replayPurgeIntervalMs = opts.replayPurgeIntervalMs ?? REPLAY_PURGE_INTERVAL_MS;
+    this.replayRetentionMs = opts.replayRetentionMs ?? REPLAY_RETENTION_MS;
     this.store = opts.store;
     this.store?.purgeAgentEventReplay();
   }
@@ -193,11 +223,13 @@ export class AgentServer {
     });
 
     this.startHeartbeatWatchdog();
+    this.startReplayPurgeTimer();
     logger.info('AgentServer started at /agent');
   }
 
   stop(): void {
     this.stopHeartbeatWatchdog();
+    this.stopReplayPurgeTimer();
     this.agentConn = null;
     this.wss?.close();
     this.wss = null;
@@ -245,5 +277,35 @@ export class AgentServer {
   private stopHeartbeatWatchdog(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+  }
+
+  /**
+   * Periodic purge of `agent_event_replay` (STO-06 / audit M3). The constructor
+   * still purges once at boot; this keeps a long-running process from only ever
+   * growing the table. Same lifecycle as the heartbeat watchdog: started in
+   * start(), stopped in stop(), never two timers at once.
+   */
+  private startReplayPurgeTimer(): void {
+    this.stopReplayPurgeTimer();
+    this.replayPurgeTimer = setInterval(() => {
+      try {
+        const removed = this.store?.purgeAgentEventReplay(Date.now() - this.replayRetentionMs) ?? 0;
+        // Count and window only: an event_id maps back to one guest's session.
+        if (removed > 0) {
+          logger.info(`agent_event_replay purged ${removed} row(s) older than ${this.replayRetentionMs}ms`);
+        }
+      } catch (err) {
+        // A SQLite error inside an uncaught timer would take the process down;
+        // a bloated replay table is a far smaller problem than a dead service.
+        logger.warn(`agent_event_replay purge failed: ${(err as Error).message}`);
+      }
+    }, this.replayPurgeIntervalMs);
+    // A forgotten timer must never keep the process (or vitest) alive.
+    this.replayPurgeTimer.unref();
+  }
+
+  private stopReplayPurgeTimer(): void {
+    if (this.replayPurgeTimer) clearInterval(this.replayPurgeTimer);
+    this.replayPurgeTimer = null;
   }
 }
