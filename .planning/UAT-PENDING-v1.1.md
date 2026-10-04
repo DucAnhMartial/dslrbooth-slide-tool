@@ -50,5 +50,15 @@ cho tới hết QUE-06 (Phase 16). Wave 1-3 service đang DOWN nên Agent chạy
 | 19 Docs, Runbook & Cleanup | A-1 (DOC-01 ← MEA-01) |
 | 20 Live-Booth Validation Gate | tất cả 13-19 |
 
+## D. Trạng thái host do v1.1 tạo ra — đừng phá khi chạy phase sau
+
+| Thứ | Ai tạo | Vì sao load-bearing |
+|---|---|---|
+| Dòng `PATH=/usr/local/bin:/usr/bin:/bin` ở **đầu** crontab | Phase 14, OPS-04 | `/usr/bin/node` là **v25.9.0**, `better-sqlite3` build cho **v24.15.0** (`NODE_MODULE_VERSION 141` vs `137`). Không có dòng này thì backup chết mỗi 15 phút mà không ai biết. Gán env của cron áp cho các job SAU nó, nên một dòng `PATH=` thứ hai đặt phía trên entry `*/15` cũng gây hậu quả y vậy |
+| Entry crontab `*/15 * * * *` → `npm --prefix mirror-request run db:backup` | Phase 14, OPS-04 | Backup tự động. 13-05 thêm dòng watchdog phải **THÊM** chứ không ghi đè: `crontab -l \| { cat; echo '<dòng mới>'; } \| crontab -` |
+| `/home/tsd/mirror-request-backups/` mode `700`, file `600` | Phase 14, OPS-04 | Chứa bản sao đầy đủ PII khách (225 đăng ký kèm tên/email/điện thoại, 23 `event_photo` kèm URL chia sẻ), tối đa 48 bản, cron làm mới mỗi 15 phút. Cùng `st_dev` với DB gốc — xem `B-1` |
+
+13-05 đã được thêm một `<precondition>` và hai gate bảo toàn cho hai dòng crontab trên.
+
 ---
 *Tạo 2026-10-04 khi Phase 13 dừng ở checkpoint booth.*
