@@ -45,6 +45,7 @@
  * mirror-request/logs/.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { loadBackupConfig } from '../src/config';
@@ -77,6 +78,9 @@ export interface BackupResult {
   rows: RowCounts;
   sourceDev: number;
   destDev: number;
+  /** Backups rotation deleted in this run, and how many remain. */
+  rotated: number;
+  remaining: number;
 }
 
 /** A failed step. `step` is the first token of the line the script prints. */
@@ -262,7 +266,89 @@ export function runBackup(opts: BackupOptions, log: (line: string) => void = con
   // Step 11.
   log(`BACKUP_OK ${finalPath} ${bytes}`);
 
-  return { backupPath: finalPath, name, bytes, rows, sourceDev, destDev };
+  // Step 12 — rotation.
+  const { removed, remaining } = rotate(dest, opts.keepCount);
+  log(`BACKUP_ROTATED ${removed} ${remaining}`);
+
+  // Step 13 — restore drill, on EVERY run. The audit's finding (C3) was never
+  // "there is no file", it was "nobody has tried to restore it". A drill that
+  // only runs in CI does not run at 3 a.m. on the day of an event, so it runs
+  // once per backup cycle: copy the newest backup somewhere else, open the
+  // copy, compare its row counts with the manifest written for that very
+  // backup.
+  restoreDrill(finalPath, manifestPath);
+  log(`RESTORE_DRILL_OK ${name}`);
+
+  return { backupPath: finalPath, name, bytes, rows, sourceDev, destDev, rotated: removed, remaining };
+}
+
+const BACKUP_NAME = /^extension-service\..*\.sqlite$/;
+
+/**
+ * Keeps the newest `keepCount` backups. Only names matching BACKUP_NAME are
+ * listed, so a `.partial` (an interrupted run) and a `.manifest.json` are never
+ * counted and a `.partial` is never deleted. Names carry an ISO timestamp, so
+ * sorting by name is sorting by time.
+ */
+function rotate(dest: string, keepCount: number): { removed: number; remaining: number } {
+  try {
+    const entries = fs.readdirSync(dest);
+    const backups = entries.filter((n) => BACKUP_NAME.test(n)).sort();
+    const excess = backups.slice(0, Math.max(0, backups.length - keepCount));
+    for (const name of excess) {
+      fs.rmSync(path.join(dest, name));
+      fs.rmSync(path.join(dest, name.replace(/\.sqlite$/, '.manifest.json')), { force: true });
+    }
+
+    // A manifest with no backup is what a crash between "manifest written" and
+    // "renamed into place" leaves behind. It is only swept when neither the
+    // backup nor its .partial exists, so a concurrent run's manifest is safe.
+    for (const name of entries.filter((n) => n.endsWith('.manifest.json'))) {
+      const base = name.replace(/\.manifest\.json$/, '.sqlite');
+      if (!entries.includes(base) && !entries.includes(`${base}.partial`)) {
+        fs.rmSync(path.join(dest, name), { force: true });
+      }
+    }
+    return { removed: excess.length, remaining: backups.length - excess.length };
+  } catch (err) {
+    throw new BackupError('ROTATION', `rotation failed: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Copies `backupPath` into a fresh private temp directory, reopens the copy
+ * read-only and compares its row counts with `manifestPath`. The directory is
+ * removed in `finally`, even when the comparison fails: it holds a full copy of
+ * real guest data and must not be left behind in /tmp.
+ */
+function restoreDrill(backupPath: string, manifestPath: string): void {
+  let dir: string | undefined;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { rows: RowCounts };
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-drill-'));
+    fs.chmodSync(dir, 0o700);
+    const restored = path.join(dir, 'restored.sqlite');
+    fs.copyFileSync(backupPath, restored);
+
+    const db = new Database(restored, { readonly: true, fileMustExist: true });
+    let restoredRows: RowCounts;
+    try {
+      restoredRows = countRows(db);
+    } finally {
+      db.close();
+    }
+    const mismatched = BACKUP_TABLES.filter((t) => restoredRows[t] !== manifest.rows[t]).map(
+      (t) => `${t}: manifest=${manifest.rows[t]} restored=${restoredRows[t]}`,
+    );
+    if (mismatched.length > 0) {
+      throw new BackupError('RESTORE_DRILL', mismatched.join('; '));
+    }
+  } catch (err) {
+    if (err instanceof BackupError) throw err;
+    throw new BackupError('RESTORE_DRILL', `restore drill failed: ${(err as Error).message}`);
+  } finally {
+    if (dir !== undefined) fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function main(): void {
