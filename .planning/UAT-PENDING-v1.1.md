@@ -1,0 +1,54 @@
+# v1.1 — Sổ việc chờ UAT và chờ truy cập booth
+
+Sổ này gom mọi thứ **không thể xác minh từ host Linux**, để UAT làm một lượt
+thay vì rải rác. Mỗi dòng ghi: ai chặn, cần gì, và REQ nào phụ thuộc.
+
+Cập nhật ở mỗi lần đóng phase. Không xoá dòng nào — một việc đã UAT thì đổi
+trạng thái thành `✓ đã xác minh` kèm ngày và bằng chứng.
+
+## A. Chờ truy cập máy booth
+
+Phase 13 dừng ở đây. Chi tiết đầy đủ: `.planning/phases/13-operator-gate/13-01-PLAN.md`.
+
+| # | Việc | Cần gì trên booth | REQ chặn theo |
+|---|---|---|---|
+| A-1 | MEA-01 — phiên bản dslrBooth (nguyên văn, dạng `8.x.y`) + nhãn và trạng thái ô auto-update | dslrBooth cài, mở được | DOC-01, BTH-05 |
+| A-2 | MEA-03 — `Settings → Sharing Status → Uploads` lúc booth rảnh, ghi bằng chữ, không ảnh | dslrBooth + fotoshare đã cấu hình | PHO-06, DOC-03 |
+| A-3 | MEA-06 — có máy nào khác đang mở `http://<booth-ip>:3001/display` + `netstat -ano \| findstr :3001` | Agent **đang chạy**, cổng 3001; và một máy khác cùng LAN | AGT-12 |
+| A-4 | MEA-02 — một lượt chụp thật, dump cả 10 loại trigger qua tap `:3011` | dslrBooth + **máy ảnh** + Agent đang chạy; cửa sổ đo ≤ 2 giờ | PHO-01, PHO-02 |
+| A-5 | MEA-04 — `/api/lockscreen/show` + chuỗi lỗi của `/api/start` | `curl` chạy **tại booth** tới `:1500` | BTH-06 |
+| A-6 | MEA-05 — `/api/share/email` ngay sau một phiên | như trên | không REQ v1.1 nào tiêu thụ |
+| A-7 | OPS-01 — reboot thật host production, Agent TẮT | `sudo` trên host; Agent tắt mọi booth | OPS-01 |
+| A-8 | Cài lại Agent sau khi build installer mới | từng máy booth | AGT-06, AGT-08, AGT-11, AGT-12 |
+
+**Ràng buộc Agent bật/tắt — khác nhau theo plan, đừng áp một luật chung:**
+
+- 13-01 Task 3 (MEA-06) và 13-03 (MEA-02): Agent phải **ĐANG CHẠY**
+- 13-05 (OPS-01): Agent phải **TẮT**, kèm cả hai ô tự khởi động
+
+Ràng buộc thật là: **Agent không được nối vào một Extension Service đang chạy**
+cho tới hết QUE-06 (Phase 16). Wave 1-3 service đang DOWN nên Agent chạy vô hại.
+
+**Baseline phải còn nguyên tới khi QUE-06 dọn hàng chờ:**
+`queued=136  queued_retries=0  total_retries=98` (đo 2026-10-02).
+`queued_retries` tăng khỏi 0 là **điều kiện dừng**, không phải cảnh báo.
+
+## B. Chờ UAT trên host (không cần booth)
+
+Điền khi các phase 14, 17, 18-server đóng.
+
+| # | Việc | Phase | Trạng thái |
+|---|---|---|---|
+| — | *chưa có* | — | — |
+
+## C. Phase bị chặn cứng bởi A
+
+| Phase | Chặn bởi |
+|---|---|
+| 15 Photo Pipeline Integrity | A-4 (PHO-01 ← MEA-02) |
+| 16 Queue Safety & Scope | A-1, A-5 (BTH-05 ← MEA-01, BTH-06 ← MEA-04) |
+| 19 Docs, Runbook & Cleanup | A-1 (DOC-01 ← MEA-01) |
+| 20 Live-Booth Validation Gate | tất cả 13-19 |
+
+---
+*Tạo 2026-10-04 khi Phase 13 dừng ở checkpoint booth.*
