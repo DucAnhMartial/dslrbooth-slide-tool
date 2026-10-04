@@ -166,7 +166,7 @@ chốt được phương án mà chưa có số đo.
 - [ ] **STO-04**: Database có `schema_version`; migration có định danh và thứ tự thay vì 15 nhánh `PRAGMA table_info` + `if`
 - [ ] **STO-05**: Có script retention xoá `registration` và `queue_job` theo cặp, không để job mồ côi làm notification `failed` vĩnh viễn — M7
 - [x] **STO-06**: `agent_event_replay` được purge định kỳ, không chỉ lúc khởi động — M3
-- [ ] **STO-07**: `tick()` không mở một write transaction vô điều kiện 4 lần/giây khi không có gì để sweep — M6b
+- [x] **STO-07**: `tick()` không mở một write transaction vô điều kiện 4 lần/giây khi không có gì để sweep — M6b
 
 ## Photo pipeline integrity
 

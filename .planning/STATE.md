@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 13
 current_phase_name: chưa bắt đầu
 status: planning
-stopped_at: Completed 14-02-PLAN.md
-last_updated: "2026-10-04T07:02:44.417Z"
+stopped_at: Completed 14-03-PLAN.md
+last_updated: "2026-10-04T07:27:10.730Z"
 last_activity: 2026-10-02
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 55af4ffe3249160c4fa3ce3f146e56fd58fce671
+state_head: df27e53939ea590ac3bbe1f536ee4dd98bb0ae37
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 12
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -562,6 +562,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 14]: Crontab của tsd có dòng PATH=/usr/local/bin:/usr/bin:/bin; 13-05 phải thêm entry /health bên dưới, không ghi đè — /usr/bin/node (v25.9.0) khác ABI với better-sqlite3 đã build cho /usr/local/bin/node (v24.15.0); thiếu dòng này db:backup chết ở require, và mọi cron khác dùng node cũng vậy
 - [Phase 14]: OPS-04 chưa được đánh dấu hoàn thành: nửa 'đĩa hoặc host khác' của tiêu chí 3 còn chờ (UAT-PENDING-v1.1.md B-1) — st_dev đích = st_dev nguồn = 64768; host chỉ có / và /boot
 - [Phase 14]: 14-02: chu kỳ purge agent_event_replay 1 giờ là đánh đổi (bảng chưa có trong DB production nên không hiệu chỉnh được); cửa sổ giữ 48h > MAX_AGE_MS 24h của outbox (D-10); call site purge trong constructor giữ nguyên
+- [Phase 14]: 14-03: cổng STO-07 là SELECT COUNT có index đặt trong sweepPendingPrints(), không phải cờ in-memory và không trong tick() (D-11)
+- [Phase 14]: 14-03: fcntl tổng không phải số write transaction (đọc thuần cũng 2 fcntl); đếm trực tiếp khoá ghi WAL F_WRLCK byte 120: 40 -> 0 trong 10 giây
 
 ## Known Issues
 
@@ -588,8 +590,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-04T07:02:44.229Z
-**Stopped at:** Completed 14-02-PLAN.md
+**Last session:** 2026-10-04T07:27:10.465Z
+**Stopped at:** Completed 14-03-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -609,6 +611,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 11 P06 (gap closure, 2 repos) | ~45min | 3 tasks | 4 files |
 | Phase 14 P01 | 15 min | 3 tasks | 8 files |
 | Phase 14 P02 | 10 min | 2 tasks | 2 files |
+| Phase 14 P03 | 70min | 3 tasks | 6 files |
 
 ## Current Position
 
