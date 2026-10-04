@@ -1081,6 +1081,12 @@ export class LocalStore {
     return result.changes === 1;
   }
 
+  hasSeenAgentEvent(eventId: string): boolean {
+    return this.db.prepare(
+      'SELECT 1 FROM agent_event_replay WHERE event_id = ?'
+    ).get(eventId) !== undefined;
+  }
+
   purgeAgentEventReplay(before = Date.now() - 48 * 60 * 60 * 1000): number {
     return this.db.prepare('DELETE FROM agent_event_replay WHERE received_at < ?').run(before).changes;
   }

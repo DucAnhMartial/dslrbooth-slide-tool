@@ -47,6 +47,17 @@ describe('Agent event replay protection', () => {
     });
   }
 
+  function sendAndExpectNoMessage(message: object): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 50);
+      client.once('message', (raw) => {
+        clearTimeout(timer);
+        reject(new Error(`unexpected message: ${raw.toString()}`));
+      });
+      client.send(JSON.stringify(message));
+    });
+  }
+
   it('acks every identified delivery but handles an event id only once', async () => {
     const handler = vi.fn();
     agentServer.registerEventHandler(handler);
@@ -66,5 +77,31 @@ describe('Agent event replay protection', () => {
     client.send(JSON.stringify({ type: 'event', event: 'session_end', jobId: 'job-1' }));
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
     expect(messages).toEqual([]);
+  });
+
+  it('leaves an identified event replayable when application fails', async () => {
+    const handler = vi.fn()
+      .mockImplementationOnce(() => { throw new Error('database unavailable'); })
+      .mockImplementationOnce(() => undefined);
+    agentServer.registerEventHandler(handler);
+    const event = { type: 'event', event_id: 'evt-retry', event: 'file_upload', jobId: 'job-1' };
+
+    await sendAndExpectNoMessage(event);
+    expect(store.hasSeenAgentEvent('evt-retry')).toBe(false);
+
+    await expect(sendAndCollect(event)).resolves.toEqual({ type: 'event_ack', event_id: 'evt-retry' });
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(store.hasSeenAgentEvent('evt-retry')).toBe(true);
+  });
+
+  it('does not ack when replay marker persistence fails after application', async () => {
+    const handler = vi.fn();
+    agentServer.registerEventHandler(handler);
+    vi.spyOn(store, 'markAgentEventSeen').mockImplementation(() => { throw new Error('disk full'); });
+
+    await sendAndExpectNoMessage({
+      type: 'event', event_id: 'evt-marker-failure', event: 'session_start', jobId: 'job-1',
+    });
+    expect(handler).toHaveBeenCalledOnce();
   });
 });

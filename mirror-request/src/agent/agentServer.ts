@@ -139,18 +139,27 @@ export class AgentServer {
           );
         } else if (type === 'event') {
           const eventId = typeof msg.event_id === 'string' ? msg.event_id : undefined;
-          if (eventId) {
+          if (eventId && this.store?.hasSeenAgentEvent(eventId)) {
             ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
-            if (this.store && !this.store.markAgentEventSeen(eventId)) {
-              logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
-              return;
-            }
+            logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
+            return;
           }
-          this.eventHandler(
-            String(msg.event ?? ''),
-            typeof msg.jobId === 'string' ? msg.jobId : undefined,
-            msg.payload as Record<string, unknown> | undefined
-          );
+          try {
+            this.eventHandler(
+              String(msg.event ?? ''),
+              typeof msg.jobId === 'string' ? msg.jobId : undefined,
+              msg.payload as Record<string, unknown> | undefined
+            );
+            if (eventId) {
+              if (this.store && !this.store.markAgentEventSeen(eventId)) {
+                logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
+              }
+              ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            logger.error(`Agent WS: event application failed (${eventId ?? 'legacy'}): ${message}`);
+          }
         } else if (type === 'config_request') {
           // D-17's pull, and its one-way property. `msg` is not read below —
           // not its `data`, not any field riding beside it — so a booth that
