@@ -884,7 +884,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 14. Durability & Integrity | 7/7 | Complete (OPS-04 một phần) | 2026-10-05 |
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
-| 17. Delivery Reliability | 4/5 | Planned |  |
+| 17. Delivery Reliability | 5/5 | Planned |  |
 | 18. Agent Transport & Observability | 0/TBD | Not started | - |
 | 19. Docs, Runbook & Cleanup | 0/TBD | Not started | - |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
@@ -1055,14 +1055,14 @@ Ghi chú cho plan: (1) NOT-03 chỉ nới thời gian (audit đề nghị 6 retr
   4. Trên bản copy production hôm 2026-10-02, `/health` báo job `completed` thiếu `notification_record` hoặc thiếu `event_photo` quá X phút (số đo gốc 42 / 22 / 9 / 3), và `pending_print` ở `resolved` với `photo_url IS NULL` (12/49 dòng, 1 trong đó `approved_by='printing'`); sau đó không còn dòng `pending_print` `resolved` + `photo_url IS NULL` nào mà `/health` chưa báo, và một job vừa `completed` mili-giây trước không gây báo động giả (OBS-01, OBS-02).
   5. Một `notification_record` `failed` (ví dụ sáu dòng `fetch failed` ở trên) được operator đưa về `retrying` từ CMS qua một cửa có xác nhận và được gửi đúng một lần, không cần `sqlite3 UPDATE` — hôm nay đó là cách duy nhất (OPS-RUNBOOK §8) (CMS-08).
 
-**Plans:** 4/5 plans executed
+**Plans:** 5/5 plans executed
 
 Plans:
 - [x] 17-01-PLAN.md — tracer: OBS-03 (`/health` nói ra rằng không khách nào nhận được ảnh, kèm comment nêu tên lập luận bị đảo) + NOT-03 (cửa sổ retry 6 × 5000 ms ≈ 315 giây, chứng minh bằng receiver chết-rồi-sống và hai sweep chồng nhau trên `LocalStore` thật), và hợp đồng knob của phase cho wave 2-3
 - [x] 17-02-PLAN.md — mọi câu SQL MỚI của phase trong một diff: `LIMIT ?` + `ORDER BY attempts ASC, dueAt ASC` cho `getDueNotifications()` (NOT-04), `requeueFailedNotification()` chỉ nhận `failed` (nửa store của CMS-08), bốn phép đọc đối chiếu có cửa sổ bắt buộc + một index (nửa store của OBS-01/02)
 - [x] 17-03-PLAN.md — NOT-05: `ALERT_WEBHOOK_URL` không fallback, và tính chất "URL ảnh khách không bao giờ đi qua kênh alert" thành BỐN phép kiểm trên hai chiều (hai cổng tĩnh + hai test hành vi)
 - [x] 17-04-PLAN.md — OBS-01/OBS-02 trong `/health`: cửa sổ có cả hai cận, tính một lần, fail-closed khi `lookback <= grace`; đo qua `/health` trên bản copy production hai lần (33/20/12/0 ở cửa sổ 2026-08, 0/0/0/0 ở cửa sổ mặc định — đó LÀ bằng chứng của D-06); cộng cảnh báo `ALERT_WEBHOOK_URL` rỗng (nửa vận hành của NOT-05)
-- [ ] 17-05-PLAN.md — CMS-08: ba route + hai trang theo nguyên khuôn cửa xoá-một-ảnh của CMS, mount sau `requireSession()`, route KHÔNG gửi gì; chứng minh end-to-end trên bản copy với một trong sáu dòng `failed` thật, cổng chết (`127.0.0.1:1`) trước rồi receiver capture loopback sau
+- [x] 17-05-PLAN.md — CMS-08: ba route + hai trang theo nguyên khuôn cửa xoá-một-ảnh của CMS, mount sau `requireSession()`, route KHÔNG gửi gì; chứng minh end-to-end trên bản copy với một trong sáu dòng `failed` thật, cổng chết (`127.0.0.1:1`) trước rồi receiver capture loopback sau
 
 Thứ tự wave: 1 → `17-01`; 2 → `17-02` và `17-03` (song song, không chung một file
 nào); 3 → `17-04`; 4 → `17-05`. `17-05` đứng cuối **có chủ ý**: nó là plan duy nhất

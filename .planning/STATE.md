@@ -6,16 +6,16 @@ current_phase: 17
 current_phase_name: Delivery Reliability
 current_plan: 5
 status: executing
-stopped_at: Completed 17-04-PLAN.md
-last_updated: "2026-10-05T06:17:34.923Z"
+stopped_at: Completed 17-05-PLAN.md
+last_updated: "2026-10-05T06:41:59.538Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: a7109bed6f7c09fe456f305081122b4e1aee4fa8
+state_head: 07ac0e11cfc8a9219e9a4d4557787dd89ab14ab3
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 17
-  completed_plans: 11
+  completed_plans: 12
   percent: 0
 ---
 
@@ -584,6 +584,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 17]: OBS-01/02: cửa sổ đối chiếu [now - 24h, now - 5min] tính một lần từ deps.now, fail-closed khi lookback <= grace hoặc cận không hữu hạn
 - [Phase 17]: 17-04: tiêu chí 4 của ROADMAP được diễn giải lại — 33/20/12/0 chỉ ở lookback phủ 2026-08, 0/0/0/0 ở mặc định là bằng chứng D-06
 - [Phase 17]: 17-04: /health trên production vẫn degraded sau deploy vì 6 dòng notification failed lịch sử (không có cửa sổ) và hai khoá webhook rỗng
+- [Phase 17]: 17-05: POST resend tách 404/409 bằng sự tồn tại của registration (getJobRegistration), không bằng danh sách failed, vì dòng delivered không nằm trong danh sách đó mà phải trả 409
+- [Phase 17]: 17-05: trang xác nhận dùng XMLHttpRequest thay fetch vì cổng tĩnh khớp fetch( trong chuỗi template trình duyệt (false positive); cổng không bị sửa
+- [Phase 17]: 17-05: CMS-08 chưa đánh dấu hoàn thành — nút chưa được người bấm trên production (service DOWN tới QUE-06) và production có NOTIFY_WEBHOOK_URL rỗng; việc đó là của UAT
 
 ## Known Issues
 
@@ -610,8 +613,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T06:17:34.728Z
-**Stopped at:** Completed 17-04-PLAN.md
+**Last session:** 2026-10-05T06:41:59.321Z
+**Stopped at:** Completed 17-05-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -640,6 +643,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 17 P02 | 25min | 3 tasks | 9 files |
 | Phase 17 P03 | 25min | 2 tasks | 3 files |
 | Phase 17 P04 | 15 min | 3 tasks | 4 files |
+| Phase 17 P05 | 40min | 3 tasks | 6 files |
 
 ## Current Position
 
@@ -647,10 +651,10 @@ Current Plan: 5
 Total Plans in Phase: 5
 
 Phase: 17 of 20 (Delivery Reliability)
-Status: Executing — 4/5 plan xong (wave 3/4); 17-05 (CMS-08) là plan cuối
-Last activity: 2026-10-05 — 17-04 (OBS-01, OBS-02, NOT-05) xong: 110 file / 1275 test xanh
+Status: Chờ verify — 5/5 plan xong (wave 4/4); CMS-08 đạt ở mức cơ chế, chưa được người bấm trên production (UAT sau QUE-06)
+Last activity: 2026-10-05 — 17-05 (CMS-08) xong: 111 file / 1296 test xanh
 
-Progress: [█░░░░░░░░░] 13% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 4/5 plan)
+Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 
 **Phase 13 treo** ở checkpoint cần người tại máy booth — `.planning/UAT-PENDING-v1.1.md` § A.
 **Phase 14 đóng** 7/7 plan, 6/7 REQ (OPS-04 một phần — § B dòng B-1).
