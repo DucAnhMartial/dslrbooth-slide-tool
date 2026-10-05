@@ -114,7 +114,42 @@ Chỉ ghi số đếm; bản copy mang đầy đủ PII của 225 khách và đ�
 
 17-04 BASE: a42381170017584b69eb208f9d0b7de37588995e
 
-Chưa đo — Task 3 sẽ điền phần còn lại của mục này.
+Ngày đo: 2026-10-05. Đo **qua `/health`**, tức qua `buildHealthReport()` trong tiến trình, trên một bản copy; 17-02 đã đo bốn phép đọc ở tầng store, mục này đo lại chúng ở tầng mà tiêu chí 4 nói tới. Trước khi tạo bản copy, hai quan sát độc lập cùng nói production đang tắt: `pm2 jlist` không có `mirror-service` và `:3002` bị refuse.
+
+Bản copy tạo bằng **chính script của 14-01**, không `cp`:
+
+`BACKUP_SOURCE_PATH=/opt/mirror_request_dslrobooth/mirror-request/data/extension-service.sqlite BACKUP_DEST_DIR=<workdir>/db BACKUP_KEEP_COUNT=1 npm --prefix mirror-request run db:backup`
+
+(`<workdir>` là `mktemp -d /tmp/p17-health-XXXXXX`, ngoài repo và ngoài `data/backups/`; log `BACKUP_OK ... 196608`, `RESTORE_DRILL_OK`; `BACKUP_SAME_DEVICE` là cảnh báo cố hữu của OPS-04.) Bản copy đọc ra: `queue_job` 220 (`completed` 42, `queued` 136), `notification_record` 11 (6 `failed`), `registration` 225, `event_photo` 23, `pending_print` 49. Hàng chờ trên bản copy: `queued=136 queued_retries=0 total_retries=98`, đúng baseline. `completed_at` của job `completed` từ 1786031126865 đến 1787311077626.
+
+### Hai hàng, cùng mã, cùng dữ liệu, cùng đồng hồ thật
+
+`now = 1791180803077` (đồng hồ thật, một giá trị cho cả hai hàng). Hai hàng khác nhau ở **đúng một giá trị cấu hình**, `HEALTH_RECONCILE_LOOKBACK_MS`; `HEALTH_RECONCILE_GRACE_MS` là 300000 ở cả hai. Cả hai hàng đặt `NOTIFY_WEBHOOK_URL` và `ALERT_WEBHOOK_URL` thành một URL loopback, để hai cảnh báo của OBS-03 và NOT-05 không lẫn vào phép đếm.
+
+| Hàng | `HEALTH_RECONCILE_LOOKBACK_MS` | `completed` thiếu `notification_record` | `completed` thiếu `event_photo` | `pending_print` `resolved` + `photo_url IS NULL` | `completed` không có `completed_at` | Cảnh báo đối chiếu | `status` |
+|---|---|---|---|---|---|---|---|
+| A | **5236076212** (tính bằng `now - 1786031126865 + 86_400_000`, ≈ 60,6 ngày; không hardcode vì nó đổi theo ngày chạy) | **33** | **20** | **12** | **0** | 3 | `degraded` |
+| B | **86400000** (mặc định) | **0** | **0** | **0** | **0** | 0 | `degraded` (xem dưới) |
+
+**Vì sao phải hai hàng.** Tiêu chí 4 của ROADMAP đòi `/health` *báo* 33 / 20 / 12 trên bản copy production, mà dữ liệu đó trải từ 2026-08-06 đến 2026-08-21. D-06, và chính ghi chú 2 của ROADMAP cho phase này, đòi lookback có giới hạn để 33 job lịch sử không ghim `/health` ở `degraded` vĩnh viễn. Ở cửa sổ **mặc định** (24 giờ lùi), với dữ liệu tháng Tám và đồng hồ tháng Mười, hai yêu cầu không thể cùng đúng: số báo được là 0. Hàng A đạt tiêu chí 4 bằng một **cấu hình mà người vận hành đặt được thật** (một lookback đủ rộng), không bằng một đồng hồ giả. Hàng B **là** bằng chứng của D-06: cùng mã, cùng dữ liệu, `0 / 0 / 0 / 0`. Sự khác nhau giữa hai hàng chính là phép chứng minh rằng cửa sổ có giới hạn, không phải một câu nói rằng nó có.
+
+**Đây là một diễn giải lại tiêu chí 4, không phải một pass thẳng.** Tiêu chí 4 như viết ("`/health` báo ... với con số đo được trên bản copy production") chỉ đạt ở cấu hình của hàng A. Ở cấu hình mặc định, thứ đạt được là D-06. Hai điều này được phép cùng tồn tại chỉ vì chúng khác nhau ở một khoá cấu hình; ai đọc "đạt" mà bỏ cụm "ở lookback phủ 2026-08" là đang đọc sai.
+
+**Hàng B vẫn `degraded`, và không phải vì đối chiếu.** Chính cảnh báo còn lại là `6 photo notification(s) have permanently failed after exhausting their retries`: sáu dòng `failed` của 2026-08 (mục "Trạng thái production trước phase"). Chúng là lịch sử nhưng `notifications.failed > 0` không có cửa sổ, nên chúng **ghim `/health` ở `degraded` cho tới khi được gửi lại hoặc xoá**. Đây là điều cần người dùng biết: D-06 đã giữ 33 dòng đối chiếu ra khỏi trang, nhưng trang vẫn không xanh sau deploy, vì sáu dòng này (cùng hai khoá webhook rỗng). CMS-08 (17-05, gửi lại) là đường đưa sáu dòng đó về `delivered`; mục này không đổi cảnh báo `failed` (ngoài phạm vi 17-04).
+
+### Phần lịch sử `pending_print`
+
+12 trên 49 dòng `pending_print` là `resolved` với `photo_url IS NULL` (chữ ký C4' của audit: upload về muộn gán sai khách), một trong 12 dòng có `approved_by='printing'`. Cả 12 nằm ngoài cửa sổ mặc định và chỉ hiện ở hàng A. Một dòng *mới* rơi vào trạng thái này sẽ hiện trong 24 giờ kể từ `resolved_at`: đủ cho một sự kiện, và PHO-* của Phase 15 là nơi đóng nguyên nhân.
+
+**Một khoảng trống đã nêu, vẫn mở.** Trong ba số 33 / 20 / 12, chỉ **33** (42 `completed` trừ 9 có `notification_record`, audit H9) và **12** (tử số của 12/49, audit C4') có nguồn trong audit để đối chiếu. **20** (thiếu `event_photo`) không có số nào của audit để so; tôi không suy ra một nguồn cho nó.
+
+### Chi phí và cảnh báo trước
+
+- **Chi phí mỗi lần gọi `/health` của bốn phép đọc thêm: chưa đo.** Service production đang DOWN và phải ở yên cho tới QUE-06, nên không có request thật nào để đo, và watchdog `/health` mỗi phút của OPS-02 chưa chạy trên mã này. Điều có được là một chặn trên lập luận, không phải một phép đo: ba phép có cửa sổ dùng `idx_queue_job_status_completed_at` hoặc quét `pending_print` 49 dòng (17-02 đo `EXPLAIN QUERY PLAN`), phép thứ tư là `COUNT` trên predicate theo `status`. Không ghi "không đáng kể".
+- **Sau deploy `/health` sẽ đọc `degraded` và watchdog mỗi phút của OPS-02 sẽ báo liên tục**, vì `ALERT_WEBHOOK_URL` rỗng (cảnh báo mới của plan này, nửa vận hành của NOT-05), `NOTIFY_WEBHOOK_URL` rỗng (OBS-03, 17-01), và sáu dòng `failed` lịch sử. Đó là kết quả **đúng** của phase, không phải một hồi quy: ba điều đó đều đang đúng trên production và hôm nay không bề mặt nào nói ra.
+- Chỉ ghi số đếm; bản copy mang PII của 225 khách và đã xoá khi xong. DB gốc: `.sqlite` 196608 byte, `-wal` 0 byte, `data/backups/` 23 file; `pm2 jlist` là `[]`.
+
+**Quyết định:** Tiêu chí 4 đạt tới đâu: **`/health` báo 33 / 20 / 12 / 0 và `degraded` ở cấu hình lookback phủ 2026-08 (hàng A, 5236076212 ms), và 0 / 0 / 0 / 0 ở cấu hình mặc định (hàng B)** — một diễn giải lại có chủ ý, vì ở cửa sổ mặc định tiêu chí và D-06 mâu thuẫn. Phần "một job vừa `completed` mili-giây trước không gây báo động giả" và "không dòng nào trong cửa sổ bị bỏ" đạt bằng test trên store thật (`test/health-reconciliation.test.ts`), không bằng phép đo này. Chi phí mỗi request chưa đo. `/health` trên production vẫn `degraded` sau deploy dù đối chiếu im lặng, vì sáu dòng `failed` lịch sử và hai khoá webhook rỗng.
 
 ## CMS-08 — gửi lại trên bản copy (17-05)
 
