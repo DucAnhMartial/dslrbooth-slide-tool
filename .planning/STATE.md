@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 14
 current_phase_name: Durability & Integrity
 status: executing
-stopped_at: Completed 14-05-PLAN.md
-last_updated: "2026-10-05T02:01:38.821Z"
+stopped_at: Completed 14-06-PLAN.md
+last_updated: "2026-10-05T02:28:31.253Z"
 last_activity: 2026-10-02
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 15ae9a6023a5babd4d8b3c58654723948ea45ede
+state_head: 02a7660b04c9793b2fd7199cd3dac65ed3ec77ec
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 12
-  completed_plans: 5
+  completed_plans: 6
   percent: 0
 ---
 
@@ -568,6 +568,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 14]: 14-04: không thêm núm cấu hình hạ synchronous cho test; sửa timer rò rỉ của QueueService trong ba file test bằng stop() trong afterEach — Một núm hạ độ bền trong mã sản xuất là sai chỗ; FULL chỉ làm lộ lỗi tiềm ẩn có sẵn của test
 - [Phase 14]: STO-04: dãy schema_version = 20 (một version mỗi ALTER TABLE ADD COLUMN thật); 15 của ROADMAP và 7 của D-12 không phải số nhánh migration
 - [Phase 14]: STO-04: mỗi migration một transaction .immediate() cùng dòng INSERT version; mọi guard PRAGMA table_info giữ nguyên; bootstrap() không versioned (D-09)
+- [Phase 14]: 14-06: ingestRegistration giữ raw_payload TRONG transaction, debugRawPayload và log vị trí NGOÀI; transaction mặc định vì câu đầu là INSERT
+- [Phase 14]: 14-06: đo thông lượng cùng phiên, FULL một-transaction 59,1/giây so với 49,7 ba câu lệnh rời (tỉ số 1,19, không gần 3); thừa ~3.500 lần so với ~60 khách/giờ, thay ~8.400 của audit
 
 ## Known Issues
 
@@ -594,8 +596,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T02:01:38.579Z
-**Stopped at:** Completed 14-05-PLAN.md
+**Last session:** 2026-10-05T02:28:31.045Z
+**Stopped at:** Completed 14-06-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -618,6 +620,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P03 | 70min | 3 tasks | 6 files |
 | Phase 14 P04 | 35 min | 2 tasks | 6 files |
 | Phase 14 P05 | 25min | 3 tasks | 5 files |
+| Phase 14 P06 | 30 min | 3 tasks | 5 files |
 
 ## Current Position
 
