@@ -251,3 +251,69 @@ Ngày đo: 2026-10-05 (UTC 01:58–02:05). `mirror-service` KHÔNG chạy (`pm2 
 **Vì sao phép thử này hợp lệ.** `VACUUM INTO` byte-deterministic cho cùng nội dung logic. Đo lại hôm nay trên chính bản copy sau adoption: ba lần `VACUUM INTO` (liên tiếp, liên tiếp, rồi sau 1,2 giây) cho cùng `040a2590124c98b7` ở cả ba; và A = B là cặp hash hai phía của một lần mở lại không đổi nội dung logic. (Plan trích hai hằng số đo 2026-10-04 trên một DB khác, `ffeb907a337decb6` và `61ede8002bbda5fd`; chúng cùng chứng minh tính chất đó nhưng không phải số của bản copy này, nên hằng số dùng làm cơ sở ở đây là bộ ba `040a2590124c98b7` đo hôm nay.) Vì vậy hai hash bằng nhau là chứng minh ở mức byte rằng `migrate()` lần hai không ghi gì, kể cả không ghi lại `applied_at`.
 
 **Quyết định:** tiêu chí 4 của Phase 14 **ĐẠT** theo câu chữ: `SELECT MAX(version) FROM schema_version` trên một bản copy DB production trả **20** (= `COUNT(*)` = số migration đã đếm), và chạy `migrate()` lần hai không đổi byte dữ liệu nào (canonA = canonB = `040a2590124c98b7…`, `applied_at` giữ nguyên, 225/220/136 không đổi). Số bảng của production là 13 chứ không phải 12 (xem trên); lần adoption chỉ thêm `schema_version`. DB production CHƯA nhận `schema_version` cho tới khi mã này được triển khai và service mở nó.
+
+## STO-03 — ingestRegistration(): một transaction, và thông lượng của hình dạng đó
+
+Ngày đo: 2026-10-05 (UTC 02:14–02:26). Máy: host production Linux, user `tsd`. `mirror-service` KHÔNG chạy (`pm2 jlist` trả `[]`). Mọi DB ghi trong phép đo là file mới trong thư mục tạm của phiên, đã xoá; script đo nằm ở scratch, không commit. DB production không bị mở read-write: `.sqlite` 196608 byte, mtime `2026-10-04 08:08:54` không đổi, `-wal` 0 byte, `data/backups/` 23 file, baseline `queued=136 registration=225 total_retries=98` đọc lại trên một bản copy readonly sau phép đo.
+
+### Bằng chứng đóng H2: một lỗi chèn vào giữa đường, không phải một lời khẳng định
+
+Lỗi được chèn vào đường thật bằng `vi.spyOn(store, 'enqueueJobRow')` ném ngay sau `markProcessed()`, rồi các hàng được đọc lại trên một `LocalStore` thật. Hai phép đo, mỗi phép có một control đi kèm:
+
+| Mức | Trước (call site cũ, ba/bốn câu lệnh rời) | Sau (`ingestRegistration`) |
+|---|---|---|
+| store: lỗi sau `markProcessed` | `processed_id` ĐÃ commit khi `queue_job` chưa có (đo bằng phép thử đảo: bỏ `db.transaction` thì test 1 đỏ với `isProcessed = true`) | `isProcessed` false, `getRegistration` undefined, `getJob` undefined |
+| poller: lỗi, rồi một vòng poll nữa | test 7 đỏ trên call site cũ: registration và `processed_id` còn lại sau vòng lỗi, nên vòng sau bỏ qua khách ở cửa `isProcessed` | vòng lỗi để store trống và con trỏ chưa tiến; vòng sau cho đúng MỘT `queue_job`, `isProcessed` true, con trỏ bằng `registered_at` của hàng đó |
+| `/on-register`: lỗi, rồi POST lại | test 10 đỏ trên call site cũ: `isProcessed` true sau lỗi, nên POST lại bị cửa `isProcessed` chặn | `isProcessed` false sau lỗi (HTTP 500), POST lại trả `{ accepted: true }` và có đúng một job |
+
+Bán kính thiệt hại đã đóng: `dbPoller.ts` đọc `LIMIT 50` mỗi batch (`this.batchSize`), nên trước thay đổi này một crash giữa hai câu lệnh có thể làm mất tới 50 khách mà không có dòng log nào; sau thay đổi, bán kính là 0 ở mức SQLite (không còn trạng thái nửa vời để một crash để lại). Con trỏ vẫn đặt `setCursor` SAU vòng lặp và không tiến qua một batch lỗi, nên dòng lỗi được đọc lại ở vòng sau (đã kiểm ở test 7).
+
+### Thông lượng: hình dạng một transaction so với ba câu lệnh rời, cùng phiên
+
+Điều kiện giữ ĐÚNG như § STO-02: N = 2000 đăng ký mỗi lần chạy, bỏ 200 lần đầu, tính trên 1800; file mới mở lại ở WAL; `LOG_LEVEL=error`; `env -i`, cwd là thư mục trống; `mirror-service` tắt; 5 vòng xen kẽ; `pragmaSnapshot()` xác nhận `synchronous` bằng 2 (FULL) hoặc 1 (NORMAL) trong từng lần chạy; mỗi lần chạy kiểm lại đủ 2000 dòng ở cả `registration`, `processed_id`, `queue_job`. Khác với 14-04, lần này đo CẢ hai hình dạng trong cùng phiên, vì số của 14-04 nằm ở một phiên khác với tải nền khác và không so thẳng được. Điều kiện KHÔNG phải "host rỗng": load average 2,30 và `/proc/pressure/io` avg10 1,05 lúc bắt đầu, các phiên khác vẫn chạy. Một lần chạy thử 1 vòng trước đó (không đưa vào bảng) cho cùng hướng: 49,3 so với 55,7 ở FULL.
+
+Hình dạng "thật" là hình dạng service chạy: mỗi đăng ký kèm phần log vị trí của `enqueueJob()` (hai query đọc `getQueuePosition`/`getQueueLength`). Ba câu lệnh rời gọi `upsertRegistration` → `markProcessed` → `enqueueJob`; một transaction gọi `store.ingestRegistration({...})`.
+
+Đăng ký/giây, 5 vòng:
+
+| Vòng | FULL, rời | FULL, `ingestRegistration` | NORMAL, rời | NORMAL, `ingestRegistration` |
+|---|---|---|---|---|
+| 1 | 44,8 | 59,1 | 72,1 | 76,0 |
+| 2 | 50,4 | 58,6 | 67,6 | 75,8 |
+| 3 | 49,7 | 58,7 | 70,9 | 81,2 |
+| 4 | 50,6 | 60,0 | 69,6 | 77,1 |
+| 5 | 49,7 | 60,0 | 70,8 | 69,2 |
+| **trung vị (khoảng)** | **49,7** (44,8–50,6) | **59,1** (58,6–60,0) | **70,8** (67,6–72,1) | **76,0** (69,2–81,2) |
+
+Độ trễ mỗi đăng ký ở FULL, p50 / p99 / max theo khoảng 5 vòng: rời 18,4–18,9 ms / 48,4–68,1 ms / 128–380 ms; một transaction 14,8–17,0 ms / 39,4–46,5 ms / 90–160 ms.
+
+**Tỉ số `ingestRegistration` / rời ở FULL, cùng phiên: 1,19** (trung vị; từng vòng 1,32 / 1,16 / 1,18 / 1,19 / 1,21). Ở NORMAL: 1,11 (từng vòng 1,05 / 1,12 / 1,15 / 1,11 / 0,98 — một vòng dưới 1, nên ở NORMAL hiệu ứng nằm trong nhiễu). Atomic ingestion làm thông lượng TỐT HƠN, không tệ hơn, ở FULL.
+
+So với số của 14-04 (FULL + ba câu lệnh rời: **43,6**, khoảng 36,1–49,5; phiên khác, tải khác): FULL + một transaction hôm nay là 59,1, tức 1,36 lần. Con số 1,36 trộn hiệu ứng của hình dạng với chênh lệch giữa hai phiên (hôm nay chính hình dạng cũ đo được 49,7 chứ không phải 43,6), nên tôi KHÔNG dùng nó làm tỉ số; tỉ số cùng phiên 1,19 mới là con số có nghĩa.
+
+### Vì sao tỉ số KHÔNG gần 3, và nó nói gì về fsync
+
+Kỳ vọng nguyên lý: ba câu lệnh rời ở FULL là BA transaction ngầm nên ba fsync mỗi đăng ký; một `db.transaction` là MỘT. Nếu fsync chi phối thì tỉ số phải gần 3. Đo được **1,19, không gần 3**, và tôi không làm tròn nó. Lý do đo được: ở hình dạng thật, chi phí mỗi đăng ký bị phần log vị trí chi phối, không phải fsync. Ở NORMAL (không fsync mỗi commit) hình dạng thật vẫn mất p50 12–14 ms, còn cùng ba lần ghi mà không có phần log chỉ mất p50 0,3–0,5 ms (bảng dưới): khoảng 12 ms của ~13 ms là hai query đọc của `getQueuePosition`/`getQueueLength`, chạy trên một hàng chờ mà phép đo làm lớn dần tới 2000 dòng `queued`. Production có 136 dòng `queued`, nên với hình dạng thật số tuyệt đối ở production có thể cao hơn; điều này suy ra từ cơ chế, tôi KHÔNG đo ở kích thước hàng chờ của production.
+
+Để thấy riêng hiệu ứng fsync, tôi đo thêm một cặp bổ sung (cùng phiên, cùng điều kiện, KHÔNG phải hình dạng service chạy): cùng ba lần ghi nhưng bỏ phần log/đọc. Cặp "rời" gọi `enqueueJobRow` thay `enqueueJob`; cặp "một transaction" bọc đúng thân của `ingestRegistration` trong script đo (script tự dựng lại thân đó, không gọi phương thức).
+
+| Hình dạng bổ sung (chỉ ghi) | FULL, đăng ký/giây (trung vị, khoảng) | NORMAL (trung vị, khoảng) | p50 FULL |
+|---|---|---|---|
+| ba câu lệnh rời | 232,9 (189,9–242,3) | 1631,8 (1321,8–1732,0) | 3,6–4,3 ms |
+| một transaction | 458,9 (428,9–535,8) | 1697,1 (1589,0–1865,1) | 1,4–2,1 ms |
+| tỉ số một transaction / rời | **2,19** (từng vòng 2,42 / 2,19 / 2,24 / 1,88 / 1,89) | 1,14 (nhiễu) | |
+
+Chỉ khi bỏ phần log thì tỉ số mới lên tới 2,19: gần 3 hơn nhiều nhưng vẫn dưới 3, vì phần thực thi câu lệnh (~0,4 ms ở NORMAL) không đổi. Suy ra từ p50, không đo riêng: p50 rời ≈ 0,4 + 3f và p50 một-transaction ≈ 0,4 + f cho f ≈ 1,2–1,5 ms mỗi fsync ở host này lúc đo, thấp hơn ~2,3 ms mỗi fsync mà 14-04 suy ra khi host tải nặng hơn. Hai phát hiện cùng đứng: gộp ba commit thành một ĐÚNG là chia ba số fsync (tỉ số 2,19 trên đường chỉ-ghi), nhưng ở quy mô và hình dạng service thực sự chạy, fsync không phải thành phần chi phối, nên lợi ích còn 1,19. Điều này khớp câu "chi phí fsync gần như không đo được ở quy mô này" của audit § H1 trade-off, với một giới hạn: nó đúng cho hình dạng thật vì phần log vị trí lấn át, không phải vì fsync rẻ.
+
+Tỉ số FULL / NORMAL trong cùng phiên (để so với 0,66 của 14-04): hình dạng rời 0,70 (từng vòng 0,62–0,75), hình dạng một transaction 0,78 (0,72–0,87); trên đường chỉ-ghi: rời 0,15, một transaction 0,26. Tức gộp transaction thu hẹp cái giá của FULL, nhưng không xoá nó.
+
+### So với trần thật
+
+Máy ảnh chụp khoảng 60 khách/giờ ≈ `0,0167` đăng ký/giây. Hình dạng service thực sự chạy (một transaction, FULL):
+
+- trung vị: 59,1 / 0,0167 ≈ **3.500 lần** (59,1 × 60 = 3.546); khoảng 58,6–60,0 cho 3.516–3.600 lần;
+- cùng phiên, hình dạng rời cũ: 49,7 × 60 ≈ 2.980 lần (số 14-04: 43,6 × 60 ≈ 2.600 lần).
+
+Đây là một microbenchmark trên host đang có tải nền: nó KHÔNG chứa lần đo dưới điều kiện đĩa bị tranh nặng như lô thử của 14-04 (FULL xuống 17,5/giây, ~1.050 lần), nên cận dưới "không dưới ~1.000 lần" của 14-04 chưa được đo lại cho hình dạng mới. Nó cũng không phải phép thử service chịu được bao nhiêu khách/giây khi có poller, notification sweep, display feed và Agent đang nối.
+
+**Quyết định:** STO-03 đóng ở mức SQLite theo đúng câu chữ của tiêu chí 2: một lỗi chèn ngay sau `markProcessed` (test 1, test 7, test 10 chạy trên đường thật, mỗi test có control, và một phép thử đảo chứng minh test bắt được thiếu transaction) không để lại `processed_id` nào thiếu `queue_job`, và vòng poll kế tiếp nạp khách đó đúng một lần với con trỏ tiến đúng; poller và `/on-register` dùng chung một `LocalStore.ingestRegistration()`; bán kính thiệt hại đi từ tới 50 khách mỗi batch về 0. Con số "thừa ~8.400 lần" của audit § 8 ĐÃ ĐỔI: 14-04 sửa nó thành ~2.600 lần cho hình dạng ba-câu-lệnh-rời ở FULL, và hình dạng service thực sự chạy giờ đo được ~3.500 lần (59,1 đăng ký/giây, khoảng 58,6–60,0). Kết luận kiến trúc (thông lượng thừa xa so với ~60 khách/giờ) vẫn đứng vững trên con số mới. Atomic ingestion cải thiện thông lượng 1,19 lần ở FULL cùng phiên chứ không làm nó tệ đi; tỉ số không gần 3 và lý do đã nêu ở trên. Không tuyên bố an toàn trước mất điện end-to-end: phép thử này không đo hành vi barrier của tầng LVM bên dưới, và việc đó vẫn mở như đã ghi ở § STO-02.
