@@ -1412,6 +1412,121 @@ export class LocalStore {
     return this.db.prepare('DELETE FROM agent_event_replay WHERE received_at < ?').run(before).changes;
   }
 
+  /**
+   * Read-only half of the STO-05 retention pair: how many registrations a
+   * given cutoff would take, and how many queue_job rows already have no
+   * registration. Deletes nothing.
+   *
+   * The cutoff column is registration.received_at (INTEGER, the moment THIS
+   * service accepted the row), not registered_at. registered_at is the
+   * source's own timestamp as TEXT and can disagree with this host's clock and
+   * timezone, so comparing it with an epoch-ms cutoff would be a string
+   * comparison dressed up as a date comparison. A row whose received_at is
+   * NULL is never counted: the migration backfills it, and a retention script
+   * must not delete a row it cannot date.
+   *
+   * orphanJobs is the number STO-05's criterion needs to be 0. Measured on the
+   * production database on 2026-10-04 it is already 0, so a 0 here is only
+   * evidence when it follows a loose delete that made it non-zero.
+   */
+  countRetentionCandidates(cutoffMs: number): { registrations: number; orphanJobs: number } {
+    const registrations = (
+      this.db.prepare('SELECT COUNT(*) AS n FROM registration WHERE received_at < ?').get(cutoffMs) as { n: number }
+    ).n;
+    const orphanJobs = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM queue_job
+           WHERE NOT EXISTS (SELECT 1 FROM registration r WHERE r.id = queue_job.registration_id)`
+        )
+        .get() as { n: number }
+    ).n;
+    return { registrations, orphanJobs };
+  }
+
+  /**
+   * STO-05 (audit M7): delete registrations older than `cutoffMs` TOGETHER
+   * with everything keyed on the same guest, in batches of `limit`, each batch
+   * in ONE transaction.
+   *
+   * Why a script and not a schema constraint: the schema declares no foreign
+   * keys, so deleting a registration alone leaves an orphaned queue_job, and
+   * the notification sweeper then writes lastError = 'registration not found'
+   * (notificationService.ts), a terminal 'failed' state. SQLite cannot add a
+   * foreign key with ALTER TABLE; it requires recreating the table, which D-09
+   * forbids outright. The right fix is therefore this method plus
+   * documentation (audit M7 trade-off), not a constraint.
+   *
+   * Tables deleted per batch, children first: pending_print, notification_record,
+   * queue_job, processed_id, registration. They are the set one ingestion
+   * writes (ingestRegistration()) plus the two tables keyed on the job id.
+   * queue_job is matched by BOTH id and registration_id: enqueueJobRow() sets
+   * the two equal today, but matching one column alone would rest on an
+   * assumption nobody wrote down. The child tables are then keyed on the union
+   * of the registration ids and the job ids that were found.
+   *
+   * event_photo is deliberately NOT deleted. It is the event's photo history,
+   * which audit C3 says cannot be reloaded from ets_web or recovered from
+   * anywhere else. event_photo.guest_name is denormalized exactly so a photo
+   * row still reads after its registration is gone, so it is not an orphan and
+   * needs no cleanup.
+   *
+   * webhook_replay and agent_event_replay are deliberately NOT touched either:
+   * they are keyed on webhook_id / event_id, not on a guest, and they are
+   * time-based purges with their own window (agent_event_replay is STO-06).
+   *
+   * Crash and concurrency: the id SELECT is inside the same transaction as
+   * the deletes, taken with .immediate() so the write lock is held from the
+   * read on. A row re-ingested between select and delete (INSERT OR REPLACE
+   * resets received_at) can therefore not be deleted under a stale decision.
+   * An interrupted run leaves earlier batches committed and consistent and the
+   * running batch rolled back. A throw propagates; nothing is swallowed.
+   *
+   * Returns the rows deleted per table, not a single total, so the caller can
+   * see which table lost more than expected.
+   */
+  deleteRegistrationsOlderThan(
+    cutoffMs: number,
+    limit: number
+  ): { batches: number; deleted: Record<'pending_print' | 'notification_record' | 'queue_job' | 'processed_id' | 'registration', number> } {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10000) {
+      throw new RangeError(`retention batch limit must be an integer in 1..10000, got ${limit}`);
+    }
+    const deleted = { pending_print: 0, notification_record: 0, queue_job: 0, processed_id: 0, registration: 0 };
+    const marks = (n: number): string => Array.from({ length: n }, () => '?').join(',');
+
+    const batch = this.db.transaction((): number => {
+      const ids = (
+        this.db
+          .prepare('SELECT id FROM registration WHERE received_at < ? ORDER BY received_at ASC, id ASC LIMIT ?')
+          .all(cutoffMs, limit) as Array<{ id: string }>
+      ).map((r) => r.id);
+      if (ids.length === 0) return 0;
+
+      const jobIds = (
+        this.db
+          .prepare(`SELECT id FROM queue_job WHERE id IN (${marks(ids.length)}) OR registration_id IN (${marks(ids.length)})`)
+          .all(...ids, ...ids) as Array<{ id: string }>
+      ).map((r) => r.id);
+      const keys = Array.from(new Set([...ids, ...jobIds]));
+
+      deleted.pending_print += this.db.prepare(`DELETE FROM pending_print WHERE jobId IN (${marks(keys.length)})`).run(...keys).changes;
+      deleted.notification_record += this.db.prepare(`DELETE FROM notification_record WHERE jobId IN (${marks(keys.length)})`).run(...keys).changes;
+      deleted.queue_job += this.db
+        .prepare(`DELETE FROM queue_job WHERE id IN (${marks(ids.length)}) OR registration_id IN (${marks(ids.length)})`)
+        .run(...ids, ...ids).changes;
+      deleted.processed_id += this.db.prepare(`DELETE FROM processed_id WHERE reg_id IN (${marks(ids.length)})`).run(...ids).changes;
+      deleted.registration += this.db.prepare(`DELETE FROM registration WHERE id IN (${marks(ids.length)})`).run(...ids).changes;
+      return ids.length;
+    });
+
+    let batches = 0;
+    // A batch that selects rows always deletes them (same transaction), so the
+    // loop ends when the select comes back empty.
+    while (batch.immediate() > 0) batches += 1;
+    return { batches, deleted };
+  }
+
   // cursor
   getCursor(pollKey: string): string | undefined {
     const row = this.db.prepare('SELECT last_value FROM db_poll_cursor WHERE poll_key = ?').get(pollKey) as { last_value: string } | undefined;
