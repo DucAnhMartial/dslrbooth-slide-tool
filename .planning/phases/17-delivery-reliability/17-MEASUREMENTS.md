@@ -155,4 +155,63 @@ Bản copy tạo bằng **chính script của 14-01**, không `cp`:
 
 17-05 BASE: 2e539c377570a6bb07a244845351f48e2e8819ca
 
-Chưa đo — 17-05 sẽ điền mục này.
+Ngày đo: 2026-10-05. Đo **in-process** trên bản copy, qua một `createCmsRouter` thật (đăng nhập thật bằng `POST /cms/login`) cộng `LocalStore` thật và `NotificationService` thật. Service production DOWN suốt phép đo (`pm2 jlist` là `[]`, cổng 3002 không ai nghe — hai quan sát độc lập trước khi bắt đầu).
+
+Bản copy tạo bằng chính script của 14-01, ba lần (mỗi lần chạy một bản mới để dòng luôn là `failed` nguyên trạng), không `cp`:
+
+`BACKUP_SOURCE_PATH=/opt/mirror_request_dslrobooth/mirror-request/data/extension-service.sqlite BACKUP_DEST_DIR=<workdir>/db<N> BACKUP_KEEP_COUNT=1 npm --prefix mirror-request run db:backup`
+
+(`<workdir>` là `mktemp -d /tmp/p17-cms08-XXXXXX`, ngoài repo và ngoài `data/backups/`; mỗi lần `BACKUP_OK ... 196608` và `RESTORE_DRILL_OK`; `BACKUP_SAME_DEVICE` là cảnh báo cố hữu của OPS-04.) Bản copy đọc ra `notification_record` 11 dòng: 5 `delivered`, 6 `failed` với `attempts = 3`, `lastError = 'fetch failed'`, cả 6 có `photoUrl`. Dòng được chọn: **`71NPPP54`** (một trong sáu jobId đã có trong ROADMAP).
+
+### Ba lớp chặn egress — viết trước mọi lần chạy
+
+| Lớp | Cơ chế | Nó là bằng chứng hay lời khai? |
+|---|---|---|
+| 1 | `installLoopbackOnlyFetch()` (17-01) bọc `globalThis.fetch`, NÉM LỖI cho mọi hostname ngoài `127.0.0.1`/`localhost`/`[::1]`, đếm `allowedCount`/`blockedCount` | Quan sát: con số do chính tiến trình đã chạy sinh ra |
+| 2 | Script **từ chối khởi động**: đọc lại `NOTIFY_WEBHOOK_URL` mà `NotificationService` sẽ nhận, `new URL()` nó, `process.exit(1)` nếu hostname không thuộc tập loopback — **trước** khi mở DB hay dựng service | Quan sát: xem bảng từ chối bên dưới |
+| 3 | `photoUrl` của dòng trên bản copy ghi lại thành `http://127.0.0.1:<cổng>/resend-probe.jpg`, để `resolveDisplayableImageUrl()` thoát ở dòng 70 (`DIRECT_IMAGE_PATH`) **trước khi có request nào được tạo** | Quan sát: `blockedCount` là 0 |
+
+**Vì sao lớp 3 là bắt buộc.** `attemptDelivery()` gọi `resolveDisplayableImageUrl()` ở dòng 147, **trước** webhook `fetch` ở dòng 165, và `resolveImageUrl.ts` dòng 76 là một `doFetch(url, { redirect: 'follow' })` thật tới chính `photoUrl`. Cả sáu dòng thật là `fotoshare.co/i/<7 ký tự>` không có phần mở rộng ảnh, nên một webhook trỏ cổng chết **không** chặn đường này: một sweep sẽ gửi một GET thật tới `fotoshare.co` mang bearer capability của một khách. Lớp 1 không thấy các hop redirect bên trong undici (giới hạn đã ghi trong header của helper) — đó là lý do lớp 3 không thừa: không có request đầu tiên thì không có chuỗi redirect để bỏ sót.
+
+**Thay thế được khai báo, không phải gieo dữ liệu giả.** Chỉ `photoUrl` bị đổi, và chỉ trên bản copy: host gốc là **`fotoshare.co`** (đường dẫn có dạng `/i/<7 ký tự>` — token không được ghi vào file này), URL thay vào có host `127.0.0.1`, kết thúc `resend-probe.jpg`. Danh tính của dòng (jobId thật, `status='failed'`, `attempts=3`, `lastError='fetch failed'`, `registration` thật với tên thật) giữ nguyên.
+
+**Phép từ chối khởi động (lớp 2) — chạy thật, bốn URL, trước khi chạm bất cứ thứ gì** (đường dẫn DB truyền vào là một file không tồn tại để chứng minh nó thoát trước khi mở DB):
+
+| URL webhook đặt cho script | Kết quả |
+|---|---|
+| `https://example.invalid/hook` | `REFUSED_TO_START: webhook hostname "example.invalid" is not loopback`, exit 1 |
+| `http://127.0.0.1.evil.invalid/x` (tiền tố `127.0.0.1` nhưng là host khác) | `REFUSED_TO_START ... "127.0.0.1.evil.invalid" is not loopback`, exit 1 |
+| `http://[::2]:1/x` (IPv6 loopback giả) | `REFUSED_TO_START ... "[::2]" is not loopback`, exit 1 |
+| rỗng (khoá webhook không có giá trị) | `REFUSED_TO_START: NOTIFY_WEBHOOK_URL is not a parseable URL`, exit 1 |
+
+**Đối chứng của lớp 1 — `blockedCount` có khả năng khác 0 trong chính pipeline này.** Trên một bản copy thứ ba, `photoUrl` được đổi thành một URL không-loopback, không phần mở rộng ảnh, với host `blocked-probe.invalid` (TLD `.invalid` không bao giờ phân giải; không phải `fotoshare.co`, không có token thật). Kết quả: `Image resolve for 71NPPP54: fetch failed (loopbackOnlyFetch: refused a request to non-loopback host "blocked-probe.invalid")`, `EGRESS allowedCount=1 blockedCount=1 blockedHosts=["blocked-probe.invalid"]`. Tức là nếu lớp 3 không có, đường dòng 147 **sẽ** chạm helper và bị chặn; vì vậy `blockedCount = 0` ở hai lần chạy dưới đây nghĩa là "không request nào được thử", không phải "helper mù".
+
+### Hai lần chạy
+
+Lệnh (từ một thư mục trống, `env -i` để `getConfig()` không đọc `.env`, khoá webhook đặt tường minh; `dotenv` không ghi đè biến đã có):
+
+- Lần một: `NOTIFY_WEBHOOK_URL=http://127.0.0.1:1`
+- Lần hai: `NOTIFY_WEBHOOK_URL=http://127.0.0.1:35627` (cổng ephemeral, receiver capture do chính script dựng)
+
+Mỗi lần: đăng nhập → `GET /cms/notifications` (200, có dòng) → `GET /cms/notifications/resend?job=71NPPP54` (200; nêu tên khách; nói `attempts` sẽ đặt lại về 0; tuổi ảnh **52 ngày**; không có URL nào trên trang; GET không ghi gì) → `POST /cms/api/notifications/resend` (200, `{"requeued":true}`) → `NotificationService.sweep()`.
+
+| | `attempts` trước | sau `POST` | sau sweep | `status` cuối | `lastError` | request tới receiver | `allowedCount` | `blockedCount` |
+|---|---|---|---|---|---|---|---|---|
+| Lần một (cổng chết `127.0.0.1:1`) | 3 | 0 (`retrying`) | **1** | `retrying` (đã đi tới receiver, thất bại, có backoff) | `fetch failed` | 0 (không ai nghe để đếm; `allowedCount = 1` là một lần thử tới `127.0.0.1:1`) | 1 | **0** |
+| Lần hai (receiver capture loopback) | 3 | 0 (`retrying`) | **1** | `delivered` | (xoá) | **đúng 1**, tập khoá `guestName,jobId,mode,photoUrl,timestamp` (đúng năm khoá) | 1 | **0** |
+
+Lần hai chạy sweep chồng nhau bằng **hai instance** `NotificationService` chia nhau MỘT store (`Promise.all` bốn sweep, rồi một sweep nữa), vì với một instance cờ `sweeping` biến sweep thứ hai thành no-op và phép thử xanh rỗng. Receiver vẫn nhận **đúng 1** request. Giới hạn của phép này, nói thẳng: hai sweep đầu của `Promise.all` chạy phần đồng bộ (đọc due, `claimNotification`) nối tiếp nhau trước khi `await` đầu tiên, nên sweep thứ hai thấy hàng đã bị claim; cái giữ bất biến là predicate SQL của `claimNotification()` (đã có test riêng từ 17-01), không phải phép đo này. Năm dòng `failed` còn lại của bản copy vẫn `failed` với `attempts = 3` sau cả hai lần (`failed_after = 5`): sweeper không chạm chúng.
+
+Body của lần hai chứa tên thật và URL ảnh của một khách thật nên **không được in và không được ghi ra file**: receiver chỉ đếm request và so tập khoá. Script đo, ba bản copy và `logs/` của nó nằm trong `<workdir>` / scratchpad; `rm -rf /tmp/p17-cms08-*` đã chạy, script xoá, không commit.
+
+### Production sau phép đo
+
+`pm2 jlist` là `[]`; cổng 3002 không ai nghe; `.sqlite` 196608 byte, `-wal` 0 byte; `data/backups/` 23 file; hàng chờ `queued=136 queued_retries=0 total_retries=98`; `notification_record` 11 dòng với 6 `failed` (`attempts=3`, `lastError='fetch failed'`) và 5 `delivered`; không còn `/tmp/p17-cms08-*`.
+
+### Những gì phép đo này KHÔNG chứng minh
+
+- **Nút chưa bao giờ được một con người bấm trên CMS production.** Service production DOWN và phải DOWN tới QUE-06 (Phase 16), nên không ai bấm được nó ở phase này. Bằng chứng là `supertest` trên `createCmsRouter` thật (`test/cms-notification-resend.test.ts`, 21 test) cộng phép đo in-process này trên bản copy. Việc một operator thật mở `/cms/notifications` trên màn hình thật, đọc tên khách và bấm là việc của UAT.
+- **`resolveDisplayableImageUrl()` không được chạy trên host thật.** Vì lớp 3, đường dòng 147 thoát ở `DIRECT_IMAGE_PATH`; phép đo chứng minh chuỗi CMS → `requeueFailedNotification()` → sweeper → webhook, không chứng minh việc phân giải trang chia sẻ `fotoshare.co`.
+- **Production hôm nay có `NOTIFY_WEBHOOK_URL` rỗng** (người dùng xác nhận 2026-10-05, CONTEXT.md). `NotificationService.start()` vẫn chạy sweeper khi khoá đó rỗng, và `attemptDelivery()` gọi `fetch(this.webhookUrl)` (dòng 170). Đọc từ mã, **không đo**: nếu một operator bấm "Gửi lại ảnh" khi khoá còn rỗng thì dòng được re-arm về `attempts = 0`, sweeper thử `fetch` tới một URL rỗng, thất bại, và sau `NOTIFY_MAX_RETRIES + 1` lần dòng lại về `failed` mà không ảnh nào đi tới ai. Trang xác nhận không biết khoá có được đặt hay không. Cửa này chỉ hữu ích sau khi `NOTIFY_WEBHOOK_URL` được cấu hình (OBS-03 sẽ nói ra sự im lặng đó trên `/health`).
+
+**Quyết định:** Tiêu chí 5 đạt tới đâu: **đạt ở mức đo được không cần người — một `notification_record` `failed` THẬT (`71NPPP54`, `attempts=3`, `fetch failed`, 52 ngày tuổi) được đưa về `retrying`/`attempts=0` từ CMS qua một cửa có xác nhận, được gửi đúng 1 lần tới một receiver loopback (`delivered`, `attempts=1`, năm khoá), và đi hết đường nhưng không tới đâu khi receiver là cổng chết (`attempts` 0 → 1, `fetch failed`); `blockedCount = 0` ở cả hai lần, `blockedCount = 1` ở đối chứng.** Không đạt: nút chưa từng được một con người bấm trên production (UAT, sau QUE-06), và chưa có phép đo nào trên phân giải `fotoshare.co` thật. Không dòng nào trong sáu dòng production được động tới.
