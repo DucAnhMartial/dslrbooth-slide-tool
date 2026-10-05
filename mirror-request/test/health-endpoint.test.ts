@@ -22,6 +22,9 @@ import { buildHealthReport, createHealthRouter, type HealthDeps } from '../src/o
 
 const CMS_IP = '192.168.12.40';
 const OUTSIDE_IP = '119.17.222.65';
+// Loopback on purpose (Phase 17 D-01): nothing in this suite may name a host
+// that could receive a real photo link.
+const LOOPBACK_WEBHOOK = 'http://127.0.0.1:3001/webhook/json';
 
 function makeDeps(over: Partial<HealthDeps> = {}): HealthDeps {
   return {
@@ -35,7 +38,10 @@ function makeDeps(over: Partial<HealthDeps> = {}): HealthDeps {
     config: {
       CMS_IP_WHITELIST: [CMS_IP],
       WEBHOOK_HMAC_SECRET: 'a'.repeat(64),
-      NOTIFY_WEBHOOK_URL: '',
+      // A loopback URL, not '': since OBS-03 an empty NOTIFY_WEBHOOK_URL is a
+      // warning, so a default of '' would make "nothing is wrong" untrue by
+      // construction. Tests that want the empty case say so explicitly.
+      NOTIFY_WEBHOOK_URL: LOOPBACK_WEBHOOK,
     },
     nodeEnv: 'production',
     uptimeSeconds: () => 1234.9,
@@ -113,34 +119,78 @@ describe('the health report', () => {
     expect(report.warnings.join(' ')).toContain('WEBHOOK_HMAC_SECRET');
   });
 
-  it('does not treat a deliberately disabled photo delivery as a fault', () => {
-    // NOTIFY_WEBHOOK_URL is empty by decision after web-slide's retirement.
-    // Reporting a choice as a fault is how a health page trains people to
-    // ignore it, so this shows up as state and never as a warning.
-    const report = buildHealthReport(makeDeps({ config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } }));
+  it('warns that no photo is delivered to anyone when NOTIFY_WEBHOOK_URL is empty', () => {
+    // OBS-03 reverses the test that used to live here, which asserted the
+    // opposite ("an empty NOTIFY_WEBHOOK_URL is a choice, not a fault, so it
+    // never warns"). That reasoning is right in general and wrong for this one
+    // key: sendPhotoLink() returns BEFORE enqueueNotification() when the URL is
+    // empty, so no notification_record row is ever created, the `failed` count
+    // stays 0 forever, and no other surface says that no guest is receiving a
+    // photo. Phase 17 D-05; audit H9. The old test was deleted, not skipped.
+    const report = buildHealthReport(
+      makeDeps({ config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } }),
+    );
+    const mentioning = report.warnings.filter((w) => /NOTIFY_WEBHOOK_URL/.test(w));
+    expect(mentioning).toHaveLength(1);
+    expect(mentioning[0]).toMatch(/no photo/i);
+    expect(report.status).toBe('degraded');
+    // The older field is kept: a script already reading it must not break.
     expect(report.photoDelivery).toBe('disabled');
-    expect(report.warnings).toEqual([]);
+  });
+
+  it('drops the OBS-03 warning and reads "configured" once NOTIFY_WEBHOOK_URL is set', () => {
+    // The other branch. Production is empty today, which is exactly why this
+    // one must not be left untested: it is the state the operator is meant to
+    // reach.
+    const report = buildHealthReport(makeDeps());
+    expect(report.warnings.filter((w) => /NOTIFY_WEBHOOK_URL/.test(w))).toEqual([]);
+    expect(report.photoDelivery).toBe('configured');
     expect(report.status).toBe('ok');
+  });
+
+  it('warns about the empty webhook even when notifications.failed is 0 (the H9 hole)', () => {
+    // 0 failed does NOT mean every guest got a photo. With an empty URL no row
+    // is ever created, so 0 is the only number the store can report.
+    const report = buildHealthReport(
+      makeDeps({
+        store: {
+          getBoothState: () => 'IDLE',
+          countQueueJobsByStatus: () => ({ completed: 11 }),
+          countNotificationsByStatus: () => ({ failed: 0 }),
+          getOldestInFlightJob: () => undefined,
+        },
+        config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' },
+      }),
+    );
+    expect(report.notifications.failed ?? 0).toBe(0);
+    expect(report.warnings.filter((w) => /NOTIFY_WEBHOOK_URL/.test(w))).toHaveLength(1);
+    expect(report.status).toBe('degraded');
   });
 
   it('carries no guest-identifying field of any kind', () => {
     // The whole reason the route can be widened to loopback without a session
     // check. Counts and enums only — assert on the serialised body, so a
     // nested field cannot slip past a key-by-key check.
-    const body = JSON.stringify(
-      buildHealthReport(
-        makeDeps({
-          store: {
-            getBoothState: () => 'BUSY',
-            countQueueJobsByStatus: () => ({ queued: 2, completed: 11 }),
-            countNotificationsByStatus: () => ({ delivered: 5, failed: 6 }),
-            getOldestInFlightJob: () => undefined,
-          },
-        }),
-      ),
-    );
-    for (const forbidden of ['name', 'email', 'phone', 'jobId', 'photoUrl', 'guest']) {
-      expect(body.toLowerCase()).not.toContain(forbidden.toLowerCase());
+    //
+    // Run for BOTH webhook states: the OBS-03 warning only exists when the URL
+    // is empty, so checking only the configured state would never read it.
+    for (const url of [LOOPBACK_WEBHOOK, '']) {
+      const body = JSON.stringify(
+        buildHealthReport(
+          makeDeps({
+            store: {
+              getBoothState: () => 'BUSY',
+              countQueueJobsByStatus: () => ({ queued: 2, completed: 11 }),
+              countNotificationsByStatus: () => ({ delivered: 5, failed: 6 }),
+              getOldestInFlightJob: () => undefined,
+            },
+            config: { CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'a'.repeat(64), NOTIFY_WEBHOOK_URL: url },
+          }),
+        ),
+      );
+      for (const forbidden of ['name', 'email', 'phone', 'jobId', 'photoUrl', 'guest', '@', 'fotoshare']) {
+        expect(body.toLowerCase()).not.toContain(forbidden.toLowerCase());
+      }
     }
   });
 });
@@ -240,6 +290,18 @@ describe('who may read /health', () => {
     const deps = makeDeps({ config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } });
     expect((await request(appFor(deps, OUTSIDE_IP)).get('/health')).status).toBe(403);
     expect((await request(appFor(deps, '127.0.0.1')).get('/health')).status).toBe(200);
+  });
+
+  it('serves the OBS-03 warning through the real express route, still with HTTP 200', async () => {
+    // Not just the pure function: the new branch has to survive the whole
+    // route, including the IP gate and JSON serialisation.
+    const deps = makeDeps({ config: { CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } });
+    const res = await request(appFor(deps, '127.0.0.1')).get('/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('degraded');
+    const mentioning = (res.body.warnings as string[]).filter((w) => /NOTIFY_WEBHOOK_URL/.test(w));
+    expect(mentioning).toHaveLength(1);
+    expect(res.body.photoDelivery).toBe('disabled');
   });
 
   it('answers 200 while degraded, so a naive uptime check does not read it as an outage', async () => {
