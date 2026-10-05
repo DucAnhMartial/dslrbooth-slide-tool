@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 14
 current_phase_name: Durability & Integrity
 status: executing
-stopped_at: Completed 14-07-PLAN.md
-last_updated: "2026-10-05T02:45:30.580Z"
+stopped_at: Completed 17-01-PLAN.md
+last_updated: "2026-10-05T05:28:39.054Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 6cd56f00bee2ac174f449f3b4ac3bd12588e5ccc
+state_head: a2b182028718326564abc48a9b5f44b72f683dff
 progress:
   total_phases: 8
   completed_phases: 0
-  total_plans: 12
-  completed_plans: 7
+  total_plans: 17
+  completed_plans: 8
   percent: 0
 ---
 
@@ -572,6 +572,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 14]: 14-06: đo thông lượng cùng phiên, FULL một-transaction 59,1/giây so với 49,7 ba câu lệnh rời (tỉ số 1,19, không gần 3); thừa ~3.500 lần so với ~60 khách/giờ, thay ~8.400 của audit
 - [Phase 14]: 14-07: che do kho cua retention mo ket noi readonly, khong qua LocalStore (constructor mo read-write va migrate); phep dem tach ra retentionQueries.ts
 - [Phase 14]: 14-07: RETENTION_DAYS khong co mac dinh; cua so retention la quyet dinh nghiep vu cho operator (UAT-PENDING B-2), khong cai cron
+- [Phase 17]: 17-01: cổng egress của phase bọc globalThis.fetch (không phải opts.fetchImpl), khớp allow-list bằng Set.has trên tập đóng; header nêu hai giới hạn (redirect hop trong undici, module gọi thẳng http/https)
+- [Phase 17]: 17-01: OBS-03 đảo lập luận 'báo lựa chọn cố ý như lỗi' bằng comment tường minh 'OBS-03 reverses' gắn D-05; cảnh báo là chuỗi hằng
+- [Phase 17]: 17-01: test claim chéo hai dòng phải kéo dueAt của dòng delivered về quá khứ, vì mệnh đề dueAt <= ? một mình đã chặn claim và che mệnh đề status
 
 ## Known Issues
 
@@ -598,8 +601,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T02:45:30.403Z
-**Stopped at:** Completed 14-07-PLAN.md
+**Last session:** 2026-10-05T05:28:38.866Z
+**Stopped at:** Completed 17-01-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -624,6 +627,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P05 | 25min | 3 tasks | 5 files |
 | Phase 14 P06 | 30 min | 3 tasks | 5 files |
 | Phase 14 P07 | 45min | 3 tasks | 8 files |
+| Phase 17 P01 | 8 min | 3 tasks | 8 files |
 
 ## Current Position
 

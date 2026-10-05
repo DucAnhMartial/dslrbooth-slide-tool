@@ -223,4 +223,4 @@ Không có bề mặt mới ngoài `<threat_model>` của plan. Cảnh báo OBS-
 - FOUND: `mirror-request/test/helpers/loopbackOnlyFetch.ts`
 - FOUND: `mirror-request/test/notification-retry-window.test.ts`
 - FOUND: `.planning/phases/17-delivery-reliability/17-MEASUREMENTS.md`
-- FOUND commits: `317fb60`, `366e9d6`, `0ba7d02`, `ec9caec` (`git log --oneline --all --grep="17-01"` trả 4)
+- FOUND commits: `317fb60`, `366e9d6`, `0ba7d02`, `ec9caec` (`git rev-list --count 6ca8713..ec9caec` trả 4, đúng bốn commit mã của plan)
