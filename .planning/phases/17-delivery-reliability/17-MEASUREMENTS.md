@@ -153,4 +153,6 @@ Bản copy tạo bằng **chính script của 14-01**, không `cp`:
 
 ## CMS-08 — gửi lại trên bản copy (17-05)
 
+17-05 BASE: 2e539c377570a6bb07a244845351f48e2e8819ca
+
 Chưa đo — 17-05 sẽ điền mục này.
