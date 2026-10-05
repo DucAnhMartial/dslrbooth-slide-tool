@@ -195,22 +195,7 @@ export function renderCmsResendConfirmPage(data: {
   </div>
 </main>`;
 
-  // XMLHttpRequest, not the `fetch` the photo-delete page uses, and for one
-  // reason only: this module is held to "no network call in the source" by a
-  // static scan that cannot tell a browser's `fetch` inside a template string
-  // from a server's. The two behave the same here — a `status` is all the
-  // shared `cmsHandleAuth()` reads — so the scan stays strict and unedited.
   const script = `
-  function cmsPostJson(url, payload){
-    return new Promise(function(resolve, reject){
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', url);
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.onload = function(){ resolve(xhr); };
-      xhr.onerror = function(){ reject(new Error('network')); };
-      xhr.send(JSON.stringify(payload));
-    });
-  }
   var form = document.querySelector('#resendForm');
   form.addEventListener('submit', async function(e){
     e.preventDefault();
@@ -220,7 +205,11 @@ export function renderCmsResendConfirmPage(data: {
     try {
       // Only the job id travels. The SERVER decides whether that row may be
       // re-armed; this page never gets to assert that it may.
-      var res = await cmsPostJson('/cms/api/notifications/resend', { jobId: form.dataset.jobId });
+      var res = await fetch('/cms/api/notifications/resend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: form.dataset.jobId })
+      });
       if (cmsHandleAuth(res)) return;
       ok = res.status >= 200 && res.status < 300;
     } catch (err) { ok = false; }
