@@ -76,8 +76,17 @@ phải đi qua đúng đường mã mà sweeper dùng, không phải một đư�
   lastError, updatedAt, photoUrl, dueAt`.
 - Index đã có: `idx_notification_status_due` — comment tại chỗ ghi rõ dòng terminal
   tích tụ cả sự kiện và predicate phải bước qua chúng.
-- `NOTIFY_WEBHOOK_URL` trong `.env.example` có **hai** dòng (dòng 8 và 28) — kiểm
-  xem production thực tế đang rỗng hay không trước khi kết luận về OBS-03.
+- **`NOTIFY_WEBHOOK_URL` của production đang RỖNG** — người dùng xác nhận 2026-10-05.
+  Tôi không đọc được `.env` (hook chặn secret và tôi không lách), nên đây là câu trả
+  lời của người dùng, không phải số tôi đo. Hệ quả: `sendPhotoLink()` return trước
+  `enqueueNotification()` nên **không dòng notification nào được tạo**, và `/health`
+  chỉ đếm `notifications.failed > 0` nên con số đó mãi là 0. Tức **ngay lúc này**
+  production ở trạng thái không khách nào nhận được ảnh và không bề mặt nào nói ra.
+  Vì vậy 6 dòng `failed` là **lịch sử** (từ thời còn receiver, 2026-08), không phải
+  trạng thái đang diễn ra — và OBS-03 là requirement giá trị nhất của phase này, vì
+  nó là thứ duy nhất sẽ nói ra sự im lặng hiện tại.
+  (`.env.example` có hai dòng khai biến này, dòng 8 và 28 — đừng lấy nó làm bằng chứng
+  về production.)
 - Baseline hàng chờ: `queued=136 queued_retries=0 total_retries=98`. Phase 17 không
   được làm số này đổi.
 - DB production: 13 bảng, `.sqlite` 196608 byte, `-wal` 0, `synchronous = 2` qua
