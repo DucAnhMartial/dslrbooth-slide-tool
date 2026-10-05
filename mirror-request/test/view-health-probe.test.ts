@@ -485,7 +485,7 @@ describe('NOT-05 (a) — the alert reaches its own receiver with the photo chann
       await expect(probe.runOnce()).resolves.toBeUndefined();
       probe.stop();
       const dispatchWarns = warn.mock.calls.filter(
-        (args) => typeof args[0] === 'string' && args[0].includes('alert dispatch failed')
+        (args: unknown[]) => typeof args[0] === 'string' && args[0].includes('alert dispatch failed')
       );
       // One from the first (detached) cycle, one from the explicit runOnce().
       expect(dispatchWarns).toHaveLength(2);
