@@ -112,7 +112,9 @@ Chỉ ghi số đếm; bản copy mang đầy đủ PII của 225 khách và đ�
 
 ## OBS-01/OBS-02 — đối chiếu trên bản copy (17-04)
 
-Chưa đo — 17-04 sẽ điền mục này.
+17-04 BASE: a42381170017584b69eb208f9d0b7de37588995e
+
+Chưa đo — Task 3 sẽ điền phần còn lại của mục này.
 
 ## CMS-08 — gửi lại trên bản copy (17-05)
 

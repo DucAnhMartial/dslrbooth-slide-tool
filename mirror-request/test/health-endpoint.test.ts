@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { buildHealthReport, createHealthRouter, type HealthDeps } from '../src/ops/healthRoute';
@@ -25,24 +25,51 @@ const OUTSIDE_IP = '119.17.222.65';
 // Loopback on purpose (Phase 17 D-01): nothing in this suite may name a host
 // that could receive a real photo link.
 const LOOPBACK_WEBHOOK = 'http://127.0.0.1:3001/webhook/json';
+const LOOPBACK_ALERT = 'http://127.0.0.1:3003/alert';
+
+// Phase 17-04: HealthDeps.store gained four reconciliation reads and
+// HealthDeps.config three keys. Every fixture goes through these two builders
+// so a test that only cares about one field still hands buildHealthReport() a
+// complete dependency object (a missing method is a TypeError at runtime — the
+// suite does not typecheck test/).
+const WINDOW_GRACE_MS = 300_000;
+const WINDOW_LOOKBACK_MS = 86_400_000;
+
+function storeWith(over: Partial<HealthDeps['store']> = {}): HealthDeps['store'] {
+  return {
+    getBoothState: () => 'IDLE',
+    countQueueJobsByStatus: () => ({ completed: 11 }),
+    countNotificationsByStatus: () => ({ delivered: 5 }),
+    getOldestInFlightJob: () => undefined,
+    countCompletedWithoutNotification: () => 0,
+    countCompletedWithoutEventPhoto: () => 0,
+    countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
+    countCompletedWithUnknownCompletionTime: () => 0,
+    ...over,
+  };
+}
+
+function cfg(over: Partial<HealthDeps['config']> = {}): HealthDeps['config'] {
+  return {
+    CMS_IP_WHITELIST: [CMS_IP],
+    WEBHOOK_HMAC_SECRET: 'a'.repeat(64),
+    // A loopback URL, not '': since OBS-03 an empty NOTIFY_WEBHOOK_URL is a
+    // warning, so a default of '' would make "nothing is wrong" untrue by
+    // construction. Tests that want the empty case say so explicitly. The same
+    // goes for ALERT_WEBHOOK_URL since 17-04 (NOT-05, operational half).
+    NOTIFY_WEBHOOK_URL: LOOPBACK_WEBHOOK,
+    ALERT_WEBHOOK_URL: LOOPBACK_ALERT,
+    HEALTH_RECONCILE_GRACE_MS: WINDOW_GRACE_MS,
+    HEALTH_RECONCILE_LOOKBACK_MS: WINDOW_LOOKBACK_MS,
+    ...over,
+  };
+}
 
 function makeDeps(over: Partial<HealthDeps> = {}): HealthDeps {
   return {
-    store: {
-      getBoothState: () => 'IDLE',
-      countQueueJobsByStatus: () => ({ completed: 11 }),
-      countNotificationsByStatus: () => ({ delivered: 5 }),
-      getOldestInFlightJob: () => undefined,
-    },
+    store: storeWith(),
     agent: { isAgentOnline: () => true },
-    config: {
-      CMS_IP_WHITELIST: [CMS_IP],
-      WEBHOOK_HMAC_SECRET: 'a'.repeat(64),
-      // A loopback URL, not '': since OBS-03 an empty NOTIFY_WEBHOOK_URL is a
-      // warning, so a default of '' would make "nothing is wrong" untrue by
-      // construction. Tests that want the empty case say so explicitly.
-      NOTIFY_WEBHOOK_URL: LOOPBACK_WEBHOOK,
-    },
+    config: cfg(),
     nodeEnv: 'production',
     uptimeSeconds: () => 1234.9,
     ...over,
@@ -84,12 +111,12 @@ describe('the health report', () => {
   it('reports permanently failed notifications at any count above zero', () => {
     const report = buildHealthReport(
       makeDeps({
-        store: {
+        store: storeWith({
           getBoothState: () => 'IDLE',
           countQueueJobsByStatus: () => ({}),
           countNotificationsByStatus: () => ({ delivered: 5, failed: 6 }),
           getOldestInFlightJob: () => undefined,
-        },
+        }),
       }),
     );
     expect(report.status).toBe('degraded');
@@ -97,12 +124,12 @@ describe('the health report', () => {
     // No threshold: one is reported exactly as six is.
     const one = buildHealthReport(
       makeDeps({
-        store: {
+        store: storeWith({
           getBoothState: () => 'IDLE',
           countQueueJobsByStatus: () => ({}),
           countNotificationsByStatus: () => ({ failed: 1 }),
           getOldestInFlightJob: () => undefined,
-        },
+        }),
       }),
     );
     expect(one.warnings.join(' ')).toContain('1 photo notification(s)');
@@ -113,7 +140,7 @@ describe('the health report', () => {
     // at startup, but a service can be in any mode with or without one, and
     // an operator reading this needs to know which is true.
     const report = buildHealthReport(
-      makeDeps({ nodeEnv: 'production', config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: '', NOTIFY_WEBHOOK_URL: '' } }),
+      makeDeps({ nodeEnv: 'production', config: cfg({ CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: '', NOTIFY_WEBHOOK_URL: '' }) }),
     );
     expect(report.webhookAuth).toBe('disabled');
     expect(report.warnings.join(' ')).toContain('WEBHOOK_HMAC_SECRET');
@@ -128,7 +155,7 @@ describe('the health report', () => {
     // stays 0 forever, and no other surface says that no guest is receiving a
     // photo. Phase 17 D-05; audit H9. The old test was deleted, not skipped.
     const report = buildHealthReport(
-      makeDeps({ config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } }),
+      makeDeps({ config: cfg({ CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' }) }),
     );
     const mentioning = report.warnings.filter((w) => /NOTIFY_WEBHOOK_URL/.test(w));
     expect(mentioning).toHaveLength(1);
@@ -153,13 +180,13 @@ describe('the health report', () => {
     // is ever created, so 0 is the only number the store can report.
     const report = buildHealthReport(
       makeDeps({
-        store: {
+        store: storeWith({
           getBoothState: () => 'IDLE',
           countQueueJobsByStatus: () => ({ completed: 11 }),
           countNotificationsByStatus: () => ({ failed: 0 }),
           getOldestInFlightJob: () => undefined,
-        },
-        config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' },
+        }),
+        config: cfg({ CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' }),
       }),
     );
     expect(report.notifications.failed ?? 0).toBe(0);
@@ -178,13 +205,13 @@ describe('the health report', () => {
       const body = JSON.stringify(
         buildHealthReport(
           makeDeps({
-            store: {
+            store: storeWith({
               getBoothState: () => 'BUSY',
               countQueueJobsByStatus: () => ({ queued: 2, completed: 11 }),
               countNotificationsByStatus: () => ({ delivered: 5, failed: 6 }),
               getOldestInFlightJob: () => undefined,
-            },
-            config: { CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'a'.repeat(64), NOTIFY_WEBHOOK_URL: url },
+            }),
+            config: cfg({ CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'a'.repeat(64), NOTIFY_WEBHOOK_URL: url }),
           }),
         ),
       );
@@ -210,12 +237,12 @@ describe('a booth that is holding a job too long', () => {
   function withInFlight(ageMs: number, status = 'dispatched') {
     return makeDeps({
       now: () => NOW,
-      store: {
+      store: storeWith({
         getBoothState: () => 'BUSY',
         countQueueJobsByStatus: () => ({ dispatched: 1, queued: 12 }),
         countNotificationsByStatus: () => ({ delivered: 4 }),
         getOldestInFlightJob: () => ({ id: 'ABC123', status, dispatchedAt: NOW - ageMs }),
-      },
+      }),
     });
   }
 
@@ -287,7 +314,7 @@ describe('who may read /health', () => {
     // development escape hatch. Because this route unions the config list with
     // a non-empty loopback literal, the list it checks is never empty, so an
     // unset CMS_IP_WHITELIST cannot open this endpoint to the world.
-    const deps = makeDeps({ config: { CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } });
+    const deps = makeDeps({ config: cfg({ CMS_IP_WHITELIST: [], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' }) });
     expect((await request(appFor(deps, OUTSIDE_IP)).get('/health')).status).toBe(403);
     expect((await request(appFor(deps, '127.0.0.1')).get('/health')).status).toBe(200);
   });
@@ -295,7 +322,7 @@ describe('who may read /health', () => {
   it('serves the OBS-03 warning through the real express route, still with HTTP 200', async () => {
     // Not just the pure function: the new branch has to survive the whole
     // route, including the IP gate and JSON serialisation.
-    const deps = makeDeps({ config: { CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' } });
+    const deps = makeDeps({ config: cfg({ CMS_IP_WHITELIST: [CMS_IP], WEBHOOK_HMAC_SECRET: 'x', NOTIFY_WEBHOOK_URL: '' }) });
     const res = await request(appFor(deps, '127.0.0.1')).get('/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('degraded');
@@ -310,5 +337,191 @@ describe('who may read /health', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('degraded');
     expect(res.body.warnings.length).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// OBS-01 / OBS-02 / NOT-05 (Phase 17-04): /health compares what queue_job,
+// notification_record, event_photo and pending_print each say about the same
+// customer. `completed` is the server's claim about itself; before this nothing
+// checked it, so a customer who was NEVER attempted was invisible (audit H9).
+//
+// The window is [now - lookback, now - grace], both bounds, computed once.
+// test/health-reconciliation.test.ts proves the window against a real store;
+// this block pins what buildHealthReport() does with the four numbers.
+// ---------------------------------------------------------------------------
+describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
+  const NOW = 1_790_000_000_000;
+
+  function reconcileDeps(counts: { n?: number; p?: number; r?: number; u?: number }, over: Partial<HealthDeps> = {}) {
+    return makeDeps({
+      now: () => NOW,
+      store: storeWith({
+        countCompletedWithoutNotification: () => counts.n ?? 0,
+        countCompletedWithoutEventPhoto: () => counts.p ?? 0,
+        countResolvedPendingPrintsWithoutPhotoUrl: () => counts.r ?? 0,
+        countCompletedWithUnknownCompletionTime: () => counts.u ?? 0,
+      }),
+      ...over,
+    });
+  }
+
+  it('test 1: four zero reads raise no reconciliation warning and leave status ok', () => {
+    const report = buildHealthReport(reconcileDeps({}));
+    expect(report.warnings).toEqual([]);
+    expect(report.status).toBe('ok');
+  });
+
+  it('test 2: completed jobs with no notification record raise one warning carrying the number', () => {
+    const report = buildHealthReport(reconcileDeps({ n: 7 }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toHaveLength(1);
+    expect(report.warnings[0]).toContain('7');
+    // The consequence: they were told they were done, and nothing was ever attempted.
+    expect(report.warnings[0]).toMatch(/notification record/i);
+    expect(report.warnings[0]).toMatch(/never attempted|was ever attempted/i);
+  });
+
+  it('test 3: four non-zero reads raise four separate warnings, each with its own number', () => {
+    const report = buildHealthReport(reconcileDeps({ n: 7, p: 13, r: 5, u: 2 }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toHaveLength(4);
+    const by = (re: RegExp) => report.warnings.filter((w) => re.test(w));
+    expect(by(/notification record/i)).toHaveLength(1);
+    expect(by(/notification record/i)[0]).toContain('7');
+    expect(by(/event photo/i)).toHaveLength(1);
+    expect(by(/event photo/i)[0]).toContain('13');
+    expect(by(/resolved/i)).toHaveLength(1);
+    expect(by(/resolved/i)[0]).toContain('5');
+    expect(by(/completion time/i)).toHaveLength(1);
+    expect(by(/completion time/i)[0]).toContain('2');
+  });
+
+  it('test 4: the window is computed once and the three windowed reads receive the same pair', () => {
+    const a = vi.fn(() => 0);
+    const b = vi.fn(() => 0);
+    const c = vi.fn(() => 0);
+    // A clock that moves on every call: if buildHealthReport() read it once per
+    // query the three pairs below would differ.
+    let ticks = 0;
+    const deps = makeDeps({
+      now: () => NOW + 1_000 * ticks++,
+      store: storeWith({
+        countCompletedWithoutNotification: a,
+        countCompletedWithoutEventPhoto: b,
+        countResolvedPendingPrintsWithoutPhotoUrl: c,
+      }),
+    });
+    buildHealthReport(deps);
+    const from = NOW - WINDOW_LOOKBACK_MS;
+    const to = NOW - WINDOW_GRACE_MS;
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).toHaveBeenCalledTimes(1);
+    expect(c).toHaveBeenCalledTimes(1);
+    expect(a.mock.calls[0]).toEqual([from, to]);
+    expect(b.mock.calls[0]).toEqual([from, to]);
+    expect(c.mock.calls[0]).toEqual([from, to]);
+  });
+
+  it('test 5: lookback <= grace is a warning of its own and status is degraded, not ok with four zeros', () => {
+    for (const lookback of [WINDOW_GRACE_MS, WINDOW_GRACE_MS - 1, 0]) {
+      const report = buildHealthReport(
+        reconcileDeps({}, { config: cfg({ HEALTH_RECONCILE_LOOKBACK_MS: lookback }) }),
+      );
+      expect(report.status).toBe('degraded');
+      const w = report.warnings.filter((x) => /HEALTH_RECONCILE_LOOKBACK_MS/.test(x));
+      expect(w).toHaveLength(1);
+      expect(w[0]).toMatch(/not (being )?observ|nothing is observed|disabled/i);
+    }
+  });
+
+  it('test 5b: a window that is not a number is also unobservable, never a quiet pass', () => {
+    // toNum() falls back on garbage, but a hand-built config (or a future
+    // loader change) can still hand over NaN or Infinity; `to <= from` is false
+    // for NaN, so without the finiteness check four zeros would read as healthy.
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const report = buildHealthReport(reconcileDeps({}, { config: cfg({ HEALTH_RECONCILE_LOOKBACK_MS: bad }) }));
+      expect(report.status).toBe('degraded');
+      expect(report.warnings.filter((x) => /HEALTH_RECONCILE_LOOKBACK_MS/.test(x))).toHaveLength(1);
+    }
+  });
+
+  it('test 5c: an empty window still asks the fourth read, because it has no window to lose', () => {
+    const u = vi.fn(() => 3);
+    const report = buildHealthReport(
+      makeDeps({
+        now: () => NOW,
+        config: cfg({ HEALTH_RECONCILE_LOOKBACK_MS: WINDOW_GRACE_MS }),
+        store: storeWith({ countCompletedWithUnknownCompletionTime: u }),
+      }),
+    );
+    expect(u).toHaveBeenCalledTimes(1);
+    expect(report.warnings.filter((x) => /completion time/i.test(x))).toHaveLength(1);
+  });
+
+  it('test 6: the fourth read takes no argument and warns when non-zero', () => {
+    const u = vi.fn((..._args: unknown[]) => 2);
+    const report = buildHealthReport(
+      makeDeps({ now: () => NOW, store: storeWith({ countCompletedWithUnknownCompletionTime: u as () => number }) }),
+    );
+    expect(u).toHaveBeenCalledTimes(1);
+    expect(u.mock.calls[0]).toEqual([]);
+    expect(report.status).toBe('degraded');
+    expect(report.warnings.filter((x) => /completion time/i.test(x))).toHaveLength(1);
+  });
+
+  it('test 7: an empty ALERT_WEBHOOK_URL raises exactly one warning; a set one raises none (NOT-05, operational half)', () => {
+    const empty = buildHealthReport(makeDeps({ config: cfg({ ALERT_WEBHOOK_URL: '' }) }));
+    const mentioning = empty.warnings.filter((w) => /ALERT_WEBHOOK_URL/.test(w));
+    expect(mentioning).toHaveLength(1);
+    expect(mentioning[0]).toMatch(/go nowhere|nowhere/i);
+    expect(empty.status).toBe('degraded');
+
+    const set = buildHealthReport(makeDeps());
+    expect(set.warnings.filter((w) => /ALERT_WEBHOOK_URL/.test(w))).toEqual([]);
+    expect(set.status).toBe('ok');
+  });
+
+  it('test 7b: the two webhook warnings are independent — setting one does not silence the other', () => {
+    const onlyAlertEmpty = buildHealthReport(makeDeps({ config: cfg({ ALERT_WEBHOOK_URL: '' }) }));
+    expect(onlyAlertEmpty.warnings.filter((w) => /NOTIFY_WEBHOOK_URL/.test(w))).toEqual([]);
+    const onlyPhotoEmpty = buildHealthReport(makeDeps({ config: cfg({ NOTIFY_WEBHOOK_URL: '' }) }));
+    expect(onlyPhotoEmpty.warnings.filter((w) => /ALERT_WEBHOOK_URL/.test(w))).toEqual([]);
+  });
+
+  it('test 8: carries no guest-identifying field of any kind, with all four counts non-zero and every other warning on', () => {
+    // The serialised body, not key-by-key. Audit H9 asked for four COUNTS; an id
+    // in these strings would be a capability for GET /status/:jobId (header of
+    // healthRoute.ts). Run with the window disabled as well, so that branch's
+    // text is read too.
+    for (const lookback of [WINDOW_LOOKBACK_MS, WINDOW_GRACE_MS]) {
+      const body = JSON.stringify(
+        buildHealthReport(
+          reconcileDeps(
+            { n: 33, p: 20, r: 12, u: 4 },
+            {
+              nodeEnv: 'staging',
+              config: cfg({
+                WEBHOOK_HMAC_SECRET: '',
+                NOTIFY_WEBHOOK_URL: '',
+                ALERT_WEBHOOK_URL: '',
+                HEALTH_RECONCILE_LOOKBACK_MS: lookback,
+              }),
+            },
+          ),
+        ),
+      );
+      for (const forbidden of ['name', 'email', 'phone', 'jobId', 'photoUrl', 'guest', '@', 'fotoshare']) {
+        expect(body.toLowerCase()).not.toContain(forbidden.toLowerCase());
+      }
+    }
+  });
+
+  it('test 9: GET /health answers HTTP 200 while degraded by a reconciliation count', async () => {
+    const deps = reconcileDeps({ n: 33, p: 20, r: 12 });
+    const res = await request(appFor(deps, '127.0.0.1')).get('/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('degraded');
+    expect(res.body.warnings).toHaveLength(3);
   });
 });
