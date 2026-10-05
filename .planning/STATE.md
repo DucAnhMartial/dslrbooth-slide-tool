@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 14
 current_phase_name: Durability & Integrity
 status: executing
-stopped_at: Completed 14-06-PLAN.md
-last_updated: "2026-10-05T02:28:31.253Z"
-last_activity: 2026-10-02
+stopped_at: Completed 14-07-PLAN.md
+last_updated: "2026-10-05T02:45:30.580Z"
+last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 02a7660b04c9793b2fd7199cd3dac65ed3ec77ec
+state_head: 6cd56f00bee2ac174f449f3b4ac3bd12588e5ccc
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 12
-  completed_plans: 6
+  completed_plans: 7
   percent: 0
 ---
 
@@ -570,6 +570,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 14]: STO-04: mỗi migration một transaction .immediate() cùng dòng INSERT version; mọi guard PRAGMA table_info giữ nguyên; bootstrap() không versioned (D-09)
 - [Phase 14]: 14-06: ingestRegistration giữ raw_payload TRONG transaction, debugRawPayload và log vị trí NGOÀI; transaction mặc định vì câu đầu là INSERT
 - [Phase 14]: 14-06: đo thông lượng cùng phiên, FULL một-transaction 59,1/giây so với 49,7 ba câu lệnh rời (tỉ số 1,19, không gần 3); thừa ~3.500 lần so với ~60 khách/giờ, thay ~8.400 của audit
+- [Phase 14]: 14-07: che do kho cua retention mo ket noi readonly, khong qua LocalStore (constructor mo read-write va migrate); phep dem tach ra retentionQueries.ts
+- [Phase 14]: 14-07: RETENTION_DAYS khong co mac dinh; cua so retention la quyet dinh nghiep vu cho operator (UAT-PENDING B-2), khong cai cron
 
 ## Known Issues
 
@@ -596,8 +598,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T02:28:31.045Z
-**Stopped at:** Completed 14-06-PLAN.md
+**Last session:** 2026-10-05T02:45:30.403Z
+**Stopped at:** Completed 14-07-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -621,6 +623,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P04 | 35 min | 2 tasks | 6 files |
 | Phase 14 P05 | 25min | 3 tasks | 5 files |
 | Phase 14 P06 | 30 min | 3 tasks | 5 files |
+| Phase 14 P07 | 45min | 3 tasks | 8 files |
 
 ## Current Position
 
