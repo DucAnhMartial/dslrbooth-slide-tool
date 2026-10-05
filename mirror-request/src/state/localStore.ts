@@ -736,8 +736,15 @@ export class LocalStore {
       -- booth_state's (state, updated_at) above.
       --
       -- The status vocabulary is exactly three words: 'awaiting', 'resolved',
-      -- 'expired'. An expired row is MARKED, NEVER DELETED, and no cleanup or
-      -- DELETE path may be added anywhere. That row is the only evidence that
+      -- 'expired'. An expired row is MARKED, NEVER DELETED while its job still
+      -- exists, and no cleanup or DELETE path keyed on age or status alone may
+      -- be added anywhere. (STO-05's retention pass is the single exception and
+      -- does not weaken this: it deletes a registration, its queue_job and its
+      -- pending_print row together, in one transaction. Every reader reaches
+      -- this table only through getPendingPrint(jobId) -- see its three call
+      -- sites in queueService.ts -- so once the job row is gone the evidence is
+      -- unreachable by construction and cannot be consulted for any decision.)
+      -- That row is the only evidence that
       -- distinguishes D-11's late-but-legitimate print (a slot was opened for
       -- this job and expired — deliver it anyway, and warn) from D-04's
       -- out-of-session photo (no slot was ever opened — drop it, and warn).
