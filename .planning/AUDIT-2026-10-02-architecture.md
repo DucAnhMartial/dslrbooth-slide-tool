@@ -20,7 +20,7 @@ ets_web (MySQL, của người khác)
    ▼
 DBPoller  3s/nhịp · LIMIT 50 · con trỏ registered_at (so sánh chuỗi lexical)
    │
-   ├─► SQLite (12 bảng) ─ queue FIFO ─► WS /agent ─► Agent ─► dslrBooth Local API
+   ├─► SQLite (13 bảng từ 2026-10-05; 14 sau khi deploy 14-05) ─ queue FIFO ─► WS /agent ─► Agent ─► dslrBooth Local API
    │                                      ▲   │
    │                          event (outbox) ─┘
    ▼
@@ -1193,7 +1193,7 @@ sửa thực thi", hai dòng nói "cần thêm quan sát".
 
 **Chiều xấu, nói trước.** 14.381 dòng TypeScript cho một thứ về bản chất là:
 một hàng chờ FIFO, một state machine ba trạng thái, một feed hiển thị, và một
-bộ gửi thông báo. Cùng với: 12 bảng SQLite, 6 trạng thái job, 3 trạng thái booth
+bộ gửi thông báo. Cùng với: 13 bảng SQLite (14 sau khi deploy STO-04), 6 trạng thái job, 3 trạng thái booth
 **cộng** mô hình attempt, 3 cửa duyệt, 5 trạng thái notification, 4 trạng thái
 `pending_print`, 2 con trỏ poll, 2 bảng chống replay, **15 lần `ALTER TABLE`
 theo kiểu `PRAGMA table_info` + `if`** và **không có bảng `schema_version`**,
