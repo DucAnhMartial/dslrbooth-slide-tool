@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 17
 current_phase_name: Delivery Reliability
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 17-01-PLAN.md
-last_updated: "2026-10-05T05:30:27.617Z"
+stopped_at: Completed 17-02-PLAN.md
+last_updated: "2026-10-05T05:47:30.696Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 7b1b4a3887c737515721a3fad42fb40ddc4af25b
+state_head: bcd9fa64e8249e5ba2dc1c6de1a839dd0c1224f5
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 17
-  completed_plans: 8
+  completed_plans: 9
   percent: 0
 ---
 
@@ -576,6 +576,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 17]: 17-01: cổng egress của phase bọc globalThis.fetch (không phải opts.fetchImpl), khớp allow-list bằng Set.has trên tập đóng; header nêu hai giới hạn (redirect hop trong undici, module gọi thẳng http/https)
 - [Phase 17]: 17-01: OBS-03 đảo lập luận 'báo lựa chọn cố ý như lỗi' bằng comment tường minh 'OBS-03 reverses' gắn D-05; cảnh báo là chuỗi hằng
 - [Phase 17]: 17-01: test claim chéo hai dòng phải kéo dueAt của dòng delivered về quá khứ, vì mệnh đề dueAt <= ? một mình đã chặn claim và che mệnh đề status
+- [Phase 17]: Index idx_queue_job_status_completed_at is PARTIAL (WHERE status = 'completed'): a plain (status, completed_at) index moved the 4 Hz getQueueLength() plan and turned test/queue-length-count.test.ts red
+- [Phase 17]: NOT-04 sweep bound is 12 x fetchTimeoutMs in test 3 not 6 x: 6 x measured flaky (361 vs 360 ms); exact claim is received === 5
+- [Phase 17]: requeueFailedNotification predicate is exactly WHERE jobId = ? AND status = 'failed' AND photoUrl IS NOT NULL; writes status/attempts/dueAt only, sends nothing (D-09)
 
 ## Known Issues
 
@@ -602,8 +605,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T05:28:38.866Z
-**Stopped at:** Completed 17-01-PLAN.md
+**Last session:** 2026-10-05T05:47:30.495Z
+**Stopped at:** Completed 17-02-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -629,10 +632,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P06 | 30 min | 3 tasks | 5 files |
 | Phase 14 P07 | 45min | 3 tasks | 8 files |
 | Phase 17 P01 | 8 min | 3 tasks | 8 files |
+| Phase 17 P02 | 25min | 3 tasks | 9 files |
 
 ## Current Position
 
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 5
 
 Phase: 17 of 20 (Delivery Reliability) — đang thực thi

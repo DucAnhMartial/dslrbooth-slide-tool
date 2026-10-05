@@ -205,7 +205,7 @@ chốt được phương án mà chưa có số đo.
 ## Guest notification
 
 - [x] **NOT-03**: Cửa sổ retry gửi ảnh đủ dài để chịu một outage receiver vài phút, **giữ nguyên** bất biến không-gửi-hai-lần ở predicate SQL — H3; hiện ~3 giây, 6 khách đã mất ảnh với `lastError='fetch failed'`
-- [ ] **NOT-04**: Sweep gửi thông báo có `LIMIT`; một receiver treo không chặn ảnh của khách vừa chụp — M6
+- [x] **NOT-04**: Sweep gửi thông báo có `LIMIT`; một receiver treo không chặn ảnh của khách vừa chụp — M6
 - [ ] **NOT-05**: Alert hệ thống đi qua kênh riêng, không dùng chung `NOTIFY_WEBHOOK_URL` với ảnh khách — audit §6.2; đã là accepted risk ở OPS-RUNBOOK §10
 
 ## Observability
