@@ -646,11 +646,11 @@ Three things about Phase 3 that differ from every phase so far:
 Current Plan: 5
 Total Plans in Phase: 5
 
-Phase: 17 of 20 (Delivery Reliability) — đang thực thi
-Status: Ready to execute
-Last activity: 2026-10-05 — 17-01 (OBS-03 + NOT-03) xong: 105 file / 1215 test xanh
+Phase: 17 of 20 (Delivery Reliability)
+Status: Executing — 4/5 plan xong (wave 3/4); 17-05 (CMS-08) là plan cuối
+Last activity: 2026-10-05 — 17-04 (OBS-01, OBS-02, NOT-05) xong: 110 file / 1275 test xanh
 
-Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 1/5 plan)
+Progress: [█░░░░░░░░░] 13% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 4/5 plan)
 
 **Phase 13 treo** ở checkpoint cần người tại máy booth — `.planning/UAT-PENDING-v1.1.md` § A.
 **Phase 14 đóng** 7/7 plan, 6/7 REQ (OPS-04 một phần — § B dòng B-1).
