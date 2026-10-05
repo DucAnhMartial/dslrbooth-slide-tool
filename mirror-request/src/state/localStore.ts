@@ -1052,18 +1052,81 @@ export class LocalStore {
   // Phase 1's `processed_id` table remain the only guard; the `changes === 0`
   // branch only observes that guarantee.
   enqueueJob(j: { id: string; queued_at: number }): void {
-    const result = this.db.prepare(
-      `INSERT OR IGNORE INTO queue_job (id, registration_id, status, queued_at) VALUES (@id, @id, 'queued', @queued_at)`
-    ).run({ id: j.id, queued_at: j.queued_at });
+    const changes = this.enqueueJobRow(j.id, j.queued_at);
+    this.logEnqueued(j.id, changes);
+  }
 
-    if (result.changes === 0) {
-      logger.info(`Job ${j.id} is already queued and was not re-queued`);
+  // The bare INSERT behind enqueueJob(), split out (STO-03) so that
+  // ingestRegistration() can run it INSIDE its transaction without dragging
+  // the log line and the two position queries in with it. No log, no read.
+  // Returns the number of rows inserted: 0 when the id is already queued.
+  // ingestRegistration() reaches it through `this.` on purpose, so a test can
+  // spy on the instance property and inject a fault between markProcessed()
+  // and this INSERT.
+  private enqueueJobRow(id: string, queuedAt: number): number {
+    return this.db.prepare(
+      `INSERT OR IGNORE INTO queue_job (id, registration_id, status, queued_at) VALUES (@id, @id, 'queued', @queued_at)`
+    ).run({ id, queued_at: queuedAt }).changes;
+  }
+
+  // The log half of enqueueJob(), unchanged in wording and in which branch
+  // emits what. The `changes === 0` branch only observes the INSERT OR IGNORE
+  // guarantee; it is not a deduplication mechanism of its own (D-11).
+  private logEnqueued(id: string, changes: number): void {
+    if (changes === 0) {
+      logger.info(`Job ${id} is already queued and was not re-queued`);
       return;
     }
 
-    const pos = this.getQueuePosition(j.id) ?? 0;
+    const pos = this.getQueuePosition(id) ?? 0;
     const len = this.getQueueLength();
-    logger.info(`Queued job ${j.id} at position ${pos} of ${len}`);
+    logger.info(`Queued job ${id} at position ${pos} of ${len}`);
+  }
+
+  /**
+   * Ingest ONE registration as a single atomic unit (STO-03, audit H2): the
+   * registration row (raw_payload included), its processed_id and its
+   * queue_job are written in one transaction, so the store holds all three or
+   * none of them.
+   *
+   * The failure mode this closes: the two ingestion paths used to run these as
+   * loose statements. Dying between markProcessed() and the queue_job INSERT
+   * left a processed_id row with no queue_job. The next poll reads
+   * isProcessed(id) -> true -> `continue`, and processed_id is the very thing
+   * that skips the guest, so the guest vanished from the system for good,
+   * silently, with nothing logged. Not advancing the poller cursor could not
+   * save it, because processed_id alone was enough to skip the row.
+   *
+   * Blast radius: dbPoller reads LIMIT 50 per batch (`this.batchSize`), so one
+   * crash between two statements could lose up to 50 guests at once.
+   *
+   * raw_payload goes INSIDE the transaction because it is the registration's
+   * own data: a committed registration that lacks it is exactly the half-done
+   * state H2 is about. debugRawPayload() stays OUTSIDE (in the caller)
+   * because it is only a log line.
+   *
+   * The log (and the two position queries it needs) run AFTER the transaction
+   * returns, never inside it (audit H2 trade-off): a write lock held across a
+   * log-file write is a write lock held across unrelated disk I/O.
+   *
+   * Concurrency: better-sqlite3 is synchronous, so the poller and /on-register
+   * never interleave at statement level inside one process, and the
+   * INSERT OR IGNORE on both processed_id and queue_job makes a second ingest
+   * of the same id a no-op. Two service PROCESSES on one file are serialised by
+   * SQLite's write lock (no data loss), but then the position log line, being
+   * outside the transaction, may report a position that is already stale.
+   */
+  ingestRegistration(
+    input: Registration & { raw_payload?: string; received_at?: number; queued_at: number }
+  ): { enqueued: boolean } {
+    const txn = this.db.transaction(() => {
+      this.upsertRegistration({ ...input });
+      this.markProcessed(input.id);
+      return this.enqueueJobRow(input.id, input.queued_at);
+    });
+    const changes = txn();
+    this.logEnqueued(input.id, changes);
+    return { enqueued: changes === 1 };
   }
 
   updateJobStatus(id: string, status: QueueJob['status'], tsField: keyof QueueJob, tsValue: number): void {
