@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 17
 current_phase_name: Delivery Reliability
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 17-03-PLAN.md
-last_updated: "2026-10-05T06:02:04.233Z"
+stopped_at: Completed 17-04-PLAN.md
+last_updated: "2026-10-05T06:17:34.923Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 97ccf66f0177695df8bb5de63d374878f1e45481
+state_head: a7109bed6f7c09fe456f305081122b4e1aee4fa8
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 17
-  completed_plans: 10
+  completed_plans: 11
   percent: 0
 ---
 
@@ -581,6 +581,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 17]: requeueFailedNotification predicate is exactly WHERE jobId = ? AND status = 'failed' AND photoUrl IS NOT NULL; writes status/attempts/dueAt only, sends nothing (D-09)
 - [Phase 17]: 17-03: ViewHealthProbe reads ALERT_WEBHOOK_URL with no fallback; NOT-05 stays open until 17-04 adds the /health warning for an empty alert key
 - [Phase 17]: 17-03: ER_NO_SUCH_USER's real MySQL message carries '<user>'@'<host>', so the '@' ban on alert bodies applies only to ER_VIEW_INVALID and the COUNT-mismatch path
+- [Phase 17]: OBS-01/02: cửa sổ đối chiếu [now - 24h, now - 5min] tính một lần từ deps.now, fail-closed khi lookback <= grace hoặc cận không hữu hạn
+- [Phase 17]: 17-04: tiêu chí 4 của ROADMAP được diễn giải lại — 33/20/12/0 chỉ ở lookback phủ 2026-08, 0/0/0/0 ở mặc định là bằng chứng D-06
+- [Phase 17]: 17-04: /health trên production vẫn degraded sau deploy vì 6 dòng notification failed lịch sử (không có cửa sổ) và hai khoá webhook rỗng
 
 ## Known Issues
 
@@ -607,8 +610,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T06:02:04.020Z
-**Stopped at:** Completed 17-03-PLAN.md
+**Last session:** 2026-10-05T06:17:34.728Z
+**Stopped at:** Completed 17-04-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -636,10 +639,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 17 P01 | 8 min | 3 tasks | 8 files |
 | Phase 17 P02 | 25min | 3 tasks | 9 files |
 | Phase 17 P03 | 25min | 2 tasks | 3 files |
+| Phase 17 P04 | 15 min | 3 tasks | 4 files |
 
 ## Current Position
 
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 5
 
 Phase: 17 of 20 (Delivery Reliability) — đang thực thi

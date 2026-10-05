@@ -206,12 +206,12 @@ chốt được phương án mà chưa có số đo.
 
 - [x] **NOT-03**: Cửa sổ retry gửi ảnh đủ dài để chịu một outage receiver vài phút, **giữ nguyên** bất biến không-gửi-hai-lần ở predicate SQL — H3; hiện ~3 giây, 6 khách đã mất ảnh với `lastError='fetch failed'`
 - [x] **NOT-04**: Sweep gửi thông báo có `LIMIT`; một receiver treo không chặn ảnh của khách vừa chụp — M6
-- [ ] **NOT-05**: Alert hệ thống đi qua kênh riêng, không dùng chung `NOTIFY_WEBHOOK_URL` với ảnh khách — audit §6.2; đã là accepted risk ở OPS-RUNBOOK §10
+- [x] **NOT-05**: Alert hệ thống đi qua kênh riêng, không dùng chung `NOTIFY_WEBHOOK_URL` với ảnh khách — audit §6.2; đã là accepted risk ở OPS-RUNBOOK §10
 
 ## Observability
 
-- [ ] **OBS-01**: `/health` cảnh báo khi một job `completed` không có `notification_record` hoặc không có `event_photo` sau X phút — H9; đo được: 42 `completed` / 22 có `event_photo` / 9 có notification / **3 delivered**
-- [ ] **OBS-02**: `/health` cảnh báo khi `pending_print` ở `resolved` mà `photo_url IS NULL` — C4/H9; hiện 12/49 dòng, 1 trong số đó `approved_by='printing'`
+- [x] **OBS-01**: `/health` cảnh báo khi một job `completed` không có `notification_record` hoặc không có `event_photo` sau X phút — H9; đo được: 42 `completed` / 22 có `event_photo` / 9 có notification / **3 delivered**
+- [x] **OBS-02**: `/health` cảnh báo khi `pending_print` ở `resolved` mà `photo_url IS NULL` — C4/H9; hiện 12/49 dòng, 1 trong số đó `approved_by='printing'`
 - [x] **OBS-03**: `photoDelivery: 'disabled'` là một `warning`, không phải một trường thông tin — H9; hệ quả của trạng thái đó là **không khách nào nhận được ảnh**, và không bề mặt nào khác nói ra điều đó
 - [ ] **OBS-04**: `/health` biết lần poll DB thành công gần nhất và cảnh báo khi ingestion đã chết — H6; hiện `mysql2` lỗi là poller tắt vĩnh viễn mà `/health` vẫn `ok`
 - [ ] **OBS-05**: Nếu vendor đổi hành vi retake (một job tới `processing_start` lần thứ hai mà `attempt_no` vẫn 1) thì có một `error` và một số đếm vào `/health`, không im lặng — REFERENCE §7.2
