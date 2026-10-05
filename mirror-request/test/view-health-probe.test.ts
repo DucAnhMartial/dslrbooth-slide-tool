@@ -1,12 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { LocalStore } from '../src/state/localStore';
 import { ViewHealthProbe, VIEW_BROKEN_ERROR_CODES, opsLogger } from '../src/ops/viewHealthProbe';
 import { NAME_AUDIT_CURSOR_KEY, nameSourceWarnings } from '../src/ops/nameSourceAudit';
 import { NAME_SOURCE_VALUES } from '../src/ops/registrationsViewSql';
+import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loopbackOnlyFetch';
 
 // Same rationale as test/db-poller.test.ts:11-22 — a naive `vi.mock` does not
 // intercept `viewHealthProbe.ts`'s lazy `require('mysql2/promise')` call, so
@@ -76,11 +79,11 @@ describe('ViewHealthProbe — two failure classes, one alert channel, never fata
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  function makeProbe(overrides: { webhookUrl?: string } = {}) {
+  function makeProbe(overrides: { alertWebhookUrl?: string } = {}) {
     return new ViewHealthProbe({
       intervalMs: 1_000_000,
       dbConfig,
-      webhookUrl: overrides.webhookUrl ?? 'https://webhook.example.test/alert',
+      alertWebhookUrl: overrides.alertWebhookUrl ?? 'https://webhook.example.test/alert',
       fetchTimeoutMs: 5000,
       store,
       alert: alertMock,
@@ -244,19 +247,249 @@ describe('ViewHealthProbe — two failure classes, one alert channel, never fata
     probe.stop();
   });
 
-  it('when webhookUrl is empty, the alert is skipped with one warn and the injected alert function is never called', async () => {
+  it('when alertWebhookUrl is empty, the alert is skipped with one warn naming ALERT_WEBHOOK_URL and the injected alert function is never called', async () => {
     queryMock.mockRejectedValue(mysqlError('ER_VIEW_INVALID', 'View invalid'));
-    const probe = makeProbe({ webhookUrl: '' });
+    const probe = makeProbe({ alertWebhookUrl: '' });
     probe.start();
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(alertMock).toHaveBeenCalledTimes(0);
     const skipWarnCalls = warnSpy.mock.calls.filter(
-      (args) => typeof args[0] === 'string' && args[0].includes('NOTIFY_WEBHOOK_URL')
+      (args) => typeof args[0] === 'string' && args[0].includes('ALERT_WEBHOOK_URL')
     );
     expect(skipWarnCalls).toHaveLength(1);
+    // NOT-05: after the channel split, a line naming the PHOTO webhook key
+    // would send the operator to a key that has nothing to do with alerts.
+    const photoKeyMentions = warnSpy.mock.calls.filter(
+      (args) => typeof args[0] === 'string' && args[0].includes('NOTIFY_WEBHOOK')
+    );
+    expect(photoKeyMentions).toHaveLength(0);
 
     probe.stop();
+  });
+
+  it('an alert function that throws yields exactly one warn and runOnce() still resolves (the catch discipline is not loosened)', async () => {
+    queryMock.mockRejectedValue(mysqlError('ER_VIEW_INVALID', 'View invalid'));
+    alertMock.mockRejectedValue(new Error('alert receiver exploded'));
+    const probe = makeProbe();
+    probe.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    warnSpy.mockClear();
+    alertMock.mockClear();
+
+    await expect(probe.runOnce()).resolves.toBeUndefined();
+
+    expect(alertMock).toHaveBeenCalledTimes(1);
+    const dispatchWarns = warnSpy.mock.calls.filter(
+      (args) => typeof args[0] === 'string' && args[0].includes('alert dispatch failed')
+    );
+    expect(dispatchWarns).toHaveLength(1);
+    expect(dispatchWarns[0][0]).toContain('alert receiver exploded');
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    probe.stop();
+  });
+
+  it('ER_ACCESS_DENIED_ERROR: one warn, no alert, and neither the password nor the host of dbConfig reaches any log line', async () => {
+    // MySQL's own access-denied message embeds the user and host. The probe
+    // must log the code and nothing else from this branch, and never `err`
+    // itself or `this.dbConfig` (T-17-14).
+    const secretConfig = {
+      host: 'db-host-sentinel.example.invalid',
+      port: 3306,
+      database: 'd',
+      user: 'user-sentinel',
+      password: 'password-sentinel-hunter2',
+    };
+    queryMock.mockRejectedValue(
+      mysqlError(
+        'ER_ACCESS_DENIED_ERROR',
+        "Access denied for user 'user-sentinel'@'db-host-sentinel.example.invalid' (using password: YES)"
+      )
+    );
+    const probe = new ViewHealthProbe({
+      intervalMs: 1_000_000,
+      dbConfig: secretConfig,
+      alertWebhookUrl: 'https://webhook.example.test/alert',
+      fetchTimeoutMs: 5000,
+      store,
+      alert: alertMock,
+    });
+    probe.start();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(alertMock).toHaveBeenCalledTimes(0);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(0);
+    const logged = JSON.stringify([...warnSpy.mock.calls, ...errorSpy.mock.calls]);
+    expect(logged).toContain('ER_ACCESS_DENIED_ERROR');
+    expect(logged).not.toContain('password-sentinel-hunter2');
+    expect(logged).not.toContain('db-host-sentinel');
+    expect(logged).not.toContain('user-sentinel');
+
+    probe.stop();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NOT-05 property (a): the system alert ARRIVES with no photo webhook
+// configured anywhere in the process. A real http.Server on 127.0.0.1 is the
+// receiver and the probe uses its real defaultAlert() (no `alert` injected),
+// so what is proved is the body that goes onto the wire, not that a mock was
+// called. `pool` is injected through createPool (never a real MySQL: CLAUDE.md
+// forbids touching the backend DB). D-01: the egress gate is installed for
+// this block and must end with blockedCount === 0.
+// ---------------------------------------------------------------------------
+describe('NOT-05 (a) — the alert reaches its own receiver with the photo channel unset', () => {
+  let gate: LoopbackOnlyFetch;
+  let dir: string;
+  let store: LocalStore;
+  let queryMock: ReturnType<typeof vi.fn>;
+  const servers: http.Server[] = [];
+
+  beforeAll(() => {
+    gate = installLoopbackOnlyFetch();
+  });
+
+  afterAll(() => {
+    expect(gate.blockedCount).toBe(0);
+    gate.restore();
+  });
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-view-probe-not05-'));
+    store = new LocalStore(path.join(dir, 'test.sqlite'));
+    queryMock = vi.fn();
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+      getConnection: vi.fn().mockResolvedValue({ query: queryMock, release: vi.fn() }),
+      end: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.spyOn(opsLogger, 'error').mockImplementation(() => opsLogger);
+    vi.spyOn(opsLogger, 'warn').mockImplementation(() => opsLogger);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    while (servers.length > 0) {
+      const server = servers.pop()!;
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+    }
+  });
+
+  async function startAlertReceiver(): Promise<{ url: string; bodies: string[] }> {
+    const bodies: string[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        bodies.push(Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200).end('ok');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/alert`, bodies };
+  }
+
+  /** Starts the probe, waits for `expected` bodies (bounded), then lets the cycle settle. */
+  async function runAndCollect(
+    receiver: { bodies: string[] },
+    alertWebhookUrl: string,
+    expected: number
+  ): Promise<void> {
+    const probe = new ViewHealthProbe({
+      intervalMs: 1_000_000,
+      dbConfig: { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' },
+      alertWebhookUrl,
+      fetchTimeoutMs: 2000,
+      store,
+    });
+    probe.start();
+    for (let i = 0; i < 200 && receiver.bodies.length < expected; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Let the cycle that delivered the alert finish (it sets its interval
+    // timer only after runOnce() resolves) before stop() clears it.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    probe.stop();
+  }
+
+  it('ER_VIEW_INVALID arrives at the alert receiver as one POST with a parseable body', async () => {
+    queryMock.mockRejectedValue(mysqlError('ER_VIEW_INVALID', 'View registrations references invalid table(s)'));
+    const receiver = await startAlertReceiver();
+
+    await runAndCollect(receiver, receiver.url, 1);
+
+    expect(receiver.bodies).toHaveLength(1);
+    const body = JSON.parse(receiver.bodies[0]);
+    expect(body.source).toBe('extension-service');
+    expect(body.message).toContain('VIEW is broken');
+  });
+
+  it('ER_NO_SUCH_USER arrives at the alert receiver as one POST', async () => {
+    queryMock.mockRejectedValue(mysqlError('ER_NO_SUCH_USER', 'The user specified as a definer does not exist'));
+    const receiver = await startAlertReceiver();
+
+    await runAndCollect(receiver, receiver.url, 1);
+
+    expect(receiver.bodies).toHaveLength(1);
+    expect(JSON.parse(receiver.bodies[0]).message).toContain('definer');
+  });
+
+  it('a COUNT(*) vs COUNT(DISTINCT registered_at) mismatch arrives as one POST naming both numbers', async () => {
+    queryMock.mockImplementation((sql: string) =>
+      Promise.resolve(
+        typeof sql === 'string' && sql.includes('registrations_name_audit')
+          ? [[]]
+          : [[{ total: 7, distinct_registered_at: 5 }]]
+      )
+    );
+    const receiver = await startAlertReceiver();
+
+    await runAndCollect(receiver, receiver.url, 1);
+
+    expect(receiver.bodies).toHaveLength(1);
+    const message = JSON.parse(receiver.bodies[0]).message as string;
+    expect(message).toContain('total=7');
+    expect(message).toContain('distinct_registered_at=5');
+  });
+
+  it('an alert receiver that answers 500, and one that does not exist, each yield one warn and nothing escapes runOnce()', async () => {
+    queryMock.mockRejectedValue(mysqlError('ER_VIEW_INVALID', 'View invalid'));
+    const warn = vi.mocked(opsLogger.warn);
+
+    const failing = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => res.writeHead(500).end('no'));
+    });
+    await new Promise<void>((resolve) => failing.listen(0, '127.0.0.1', resolve));
+    servers.push(failing);
+    const failingUrl = `http://127.0.0.1:${(failing.address() as AddressInfo).port}/alert`;
+
+    for (const target of [failingUrl, 'http://127.0.0.1:1/alert']) {
+      warn.mockClear();
+      const probe = new ViewHealthProbe({
+        intervalMs: 1_000_000,
+        dbConfig: { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' },
+        alertWebhookUrl: target,
+        fetchTimeoutMs: 2000,
+        store,
+      });
+      probe.start();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await expect(probe.runOnce()).resolves.toBeUndefined();
+      probe.stop();
+      const dispatchWarns = warn.mock.calls.filter(
+        (args) => typeof args[0] === 'string' && args[0].includes('alert dispatch failed')
+      );
+      // One from the first (detached) cycle, one from the explicit runOnce().
+      expect(dispatchWarns).toHaveLength(2);
+    }
   });
 });
 
@@ -357,7 +590,7 @@ describe('ViewHealthProbe — D-05 name-source audit, driven by the probe cadenc
     const probe = new ViewHealthProbe({
       intervalMs: 1_000_000,
       dbConfig,
-      webhookUrl: '',
+      alertWebhookUrl: '',
       fetchTimeoutMs: 5000,
       store: overrideStore,
       alert: vi.fn().mockResolvedValue(undefined),
