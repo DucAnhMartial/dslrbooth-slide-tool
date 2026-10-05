@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
-current_phase: 17
-current_phase_name: Delivery Reliability
-current_plan: 5
-status: executing
-stopped_at: Completed 17-05-PLAN.md
-last_updated: "2026-10-05T06:41:59.538Z"
+current_phase: 18
+current_phase_name: Agent Transport & Observability
+current_plan: 0
+status: planned
+stopped_at: Planned 18 (6 plans, 3 waves)
+last_updated: "2026-10-05T10:21:58.119Z"
 last_activity: 2026-10-05
-last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 07ac0e11cfc8a9219e9a4d4557787dd89ab14ab3
+last_activity_desc: Phase 18 đã lập plan — 6 plan / 3 wave, 8/8 REQ, checker PASSED
+state_head: 3191bd10ec4b4bd69dc43e8a48d05160a47df4ce
 progress:
   total_phases: 8
   completed_phases: 0
-  total_plans: 17
+  total_plans: 23
   completed_plans: 12
   percent: 0
 ---
@@ -647,11 +647,11 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Current Position
 
-Current Plan: 5
-Total Plans in Phase: 5
+Current Plan: 0
+Total Plans in Phase: 6
 
-Phase: 17 of 20 (Delivery Reliability)
-Status: Chờ verify — 5/5 plan xong (wave 4/4); CMS-08 đạt ở mức cơ chế, chưa được người bấm trên production (UAT sau QUE-06)
+Phase: 18 of 20 (Agent Transport & Observability)
+Status: Ready to execute — 6/6 plan đã lập, plan-checker PASSED; 0/6 đã chạy. Phase 17 vẫn chờ UAT của CMS-08 (sau QUE-06).
 Last activity: 2026-10-05 — 17-05 (CMS-08) xong: 111 file / 1296 test xanh
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)

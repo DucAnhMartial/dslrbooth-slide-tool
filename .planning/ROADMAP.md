@@ -1099,11 +1099,16 @@ Ghi chú cho plan: (1) AGT-06 dùng `crypto.randomUUID()` — không cần persi
 **Plans:** 6 plans (wave 1: 18-01, 18-02, 18-04 song song; wave 2: 18-03, 18-05; wave 3: 18-06)
 
 Plans:
+**Wave 1**
 - [ ] 18-01-PLAN.md — OBS-04: trạng thái poll riêng trong `DBPoller`, cảnh báo ingestion trên khối `return` của `/health`, `poller` thành trường bắt buộc của `ServiceDeps`
 - [ ] 18-02-PLAN.md — AGT-07 (xác minh `37efbab`, không làm lại) + AGT-09: kẹp `session_end` replay cũ theo tuổi event qua `meta.timestamp`
-- [ ] 18-03-PLAN.md — AGT-10: `sendCommand(payload, onWriteFailed?)` dùng callback của `ws.send`, đường requeue báo-muộn có guard và `clearBusyTimer()`
 - [ ] 18-04-PLAN.md — AGT-11 (cả hai repo): server đẩy danh sách sáu loại trigger qua `config_request`, Agent lọc fail-open, cổng chống lệch size-6
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 18-03-PLAN.md — AGT-10: `sendCommand(payload, onWriteFailed?)` dùng callback của `ws.send`, đường requeue báo-muộn có guard và `clearBusyTimer()`
 - [ ] 18-05-PLAN.md — AGT-06 (`randomUUID()` thay `${timestamp}-${seq}`) + AGT-08 (bộ đếm thế hệ thay `>`); **đính chính D-01: AGT-08 là nửa Agent**
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 18-06-PLAN.md — AGT-12: `checkpoint:decision` chọn nhánh (chặn mềm bởi MEA-06) rồi bind loopback kèm cặp probe có đối chứng
 
 **Đính chính bảng D-01 (ghi tại 18-05):** AGT-08 nằm ở `dslrbooth-agent/src/commands.ts`, **không** ở `mirror-request/src/queue/queueService.ts`. Nửa server thật sự là AGT-09, AGT-10, OBS-04 và nửa server của AGT-11.

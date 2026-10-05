@@ -7,6 +7,21 @@
 tổng hợp lại để tôi UAT sau". Mọi D-xx là **quyết định của Claude**. Nếu một
 quyết định sai thì đổi nó.
 
+<decisions>
+
+Chỉ mục để gate `check.decision-coverage-plan` đọc được. Nội dung đầy đủ của
+từng quyết định nằm ở section cùng tên bên dưới — chỉ mục này không thay thế gì.
+
+- **D-01 — Phase này chia hai nửa** chỉ nửa server làm được bây giờ; nửa Agent xếp cùng chuyến booth với Phase 13. (Hàng AGT-08 của bảng trong D-01 **đã được đính chính**: AGT-08 nằm ở nửa Agent, không phải server — xem `18-05-PLAN.md`.)
+- **D-02 — AGT-07 đã xong, chỉ xác minh** commit `37efbab`; không làm lại.
+- **D-03 — Sự thật đã đo** dùng thay cho mọi con số trong tài liệu cũ: 111 file/1296 test, 13 bảng, `queued=136`, `pm2 jlist` rỗng, `MIGRATIONS` 20 entry.
+- **D-04 — Bẫy môi trường ba phase đã trả giá để tìm ra** `ViewHealthProbe` thiếu guard `DB_USER`, `dotenv` đọc cwd, `typecheck` không phủ `scripts/`/`test/`, hook secret-read, cấm gọi `state.sync`.
+- **D-05 — Chuẩn bằng chứng của v1.1 là mutation, không phải đọc** mỗi gate phải qua phá-đỏ-khôi phục-`cmp`; gate quá rộng thì thu hẹp gate, đừng uốn mã.
+- **D-06 — Ghi chú riêng từng REQ của nửa server** AGT-09 kẹp theo tuổi event; AGT-10 dùng callback `ws.send`; AGT-11 đẩy allow-list từ server; OBS-04 cần trường "poll thành công gần nhất" riêng; AGT-08 đọc `12-VERIFICATION.md` lấy đúng mô tả gap.
+- **D-07 — Ranh giới** không sửa `OPS-RUNBOOK.md` (Phase 19); không chạm `localStore.ts` quá mức (Phase 14); cảnh báo OBS-04 phải đặt trên khối `return` của `/health`.
+
+</decisions>
+
 ## D-01 — Phase này CHIA HAI NỬA. Chỉ nửa server làm được bây giờ.
 
 ROADMAP § ràng buộc thứ tự: *"Thay đổi phía Agent (AGT-06, AGT-08, AGT-11,
