@@ -35,7 +35,11 @@ interface AlertPayload {
 export interface ViewHealthProbeOptions {
   intervalMs?: number;
   dbConfig?: DBPollerDbConfig;
-  webhookUrl?: string;
+  /**
+   * Where system alerts go. Injected by tests; production reads
+   * config.ALERT_WEBHOOK_URL. Never the photo-delivery webhook (NOT-05, D-07).
+   */
+  alertWebhookUrl?: string;
   fetchTimeoutMs?: number;
   store: LocalStore;
   alert?: (payload: AlertPayload) => Promise<void>;
@@ -44,7 +48,7 @@ export interface ViewHealthProbeOptions {
 export class ViewHealthProbe {
   private intervalMs: number;
   private dbConfig: DBPollerDbConfig;
-  private webhookUrl: string;
+  private alertWebhookUrl: string;
   private fetchTimeoutMs: number;
   private store: LocalStore;
   private alertFn: (payload: AlertPayload) => Promise<void>;
@@ -61,7 +65,9 @@ export class ViewHealthProbe {
       user: config.DB_USER,
       password: config.DB_PASSWORD,
     };
-    this.webhookUrl = opts.webhookUrl ?? config.NOTIFY_WEBHOOK_URL;
+    // NOT-05: the alert channel's own key, with NO fallback to any other
+    // webhook key. See the header of defaultAlert() for why.
+    this.alertWebhookUrl = opts.alertWebhookUrl ?? config.ALERT_WEBHOOK_URL;
     this.fetchTimeoutMs = opts.fetchTimeoutMs ?? config.NOTIFY_FETCH_TIMEOUT_MS;
     this.store = opts.store;
     this.alertFn = opts.alert ?? ((payload) => this.defaultAlert(payload));
@@ -239,8 +245,8 @@ export class ViewHealthProbe {
   }
 
   private async dispatchAlert(message: string): Promise<void> {
-    if (!this.webhookUrl) {
-      opsLogger.warn('View health probe: NOTIFY_WEBHOOK_URL is not configured; skipping alert');
+    if (!this.alertWebhookUrl) {
+      opsLogger.warn('View health probe: ALERT_WEBHOOK_URL is not configured; skipping alert');
       return;
     }
     try {
@@ -260,15 +266,42 @@ export class ViewHealthProbe {
   }
 
   /**
-   * Reuses notificationService.ts:149-155's exact fetch shape and config
-   * keys (NOTIFY_WEBHOOK_URL, NOTIFY_FETCH_TIMEOUT_MS) rather than inventing
-   * a second webhook URL or a full AlertService class — RESEARCH.md's
-   * explicit "Don't Hand-Roll" guidance for this fire-and-forget alert.
-   * The payload carries no guest field and deliberately no `photoUrl` key,
-   * so the shared receiver cannot mistake an alert for a photo payload.
+   * NOT-05 reverses this method's earlier argument (Phase 17, D-07).
+   *
+   * What it used to say: "Reuses notificationService.ts:149-155's exact fetch
+   * shape and config keys (NOTIFY_WEBHOOK_URL, NOTIFY_FETCH_TIMEOUT_MS) rather
+   * than inventing a second webhook URL or a full AlertService class —
+   * RESEARCH.md's explicit 'Don't Hand-Roll' guidance", with the payload
+   * "deliberately no `photoUrl` key, so the shared receiver cannot mistake an
+   * alert for a photo payload".
+   *
+   * What still holds: the fetch SHAPE. This is still one fire-and-forget POST
+   * built exactly like notificationService.ts's, and there is still no
+   * AlertService class. Only the KEY changed, from the photo webhook's key to
+   * ALERT_WEBHOOK_URL, and NOTIFY_FETCH_TIMEOUT_MS is still shared (a timeout
+   * carries no payload).
+   *
+   * Why the key had to be split, two consequences of sharing it:
+   *   1. With the photo webhook unset (production's state), no system alert
+   *      reached anyone, ER_VIEW_INVALID included: the very moment VIEW
+   *      ingestion broke, this method took its skip branch.
+   *   2. A guest's fotoshare.co/i/<token> URL is a bearer credential for one
+   *      person's photo, and the operator's alert receiver is not necessarily
+   *      the slideshow receiver. One URL for both meant guest photos and system
+   *      alerts shared one receiver; OPS-RUNBOOK §10 recorded that as an
+   *      accepted risk, and NOT-05 turns it into work that had to be done.
+   *
+   * The absence of a fallback is deliberate. `alert URL || photo URL` is the
+   * shared channel coming back, with no syntax error and no failing test at the
+   * default configuration, and it would go wrong exactly when an operator sets
+   * one key and clears the other. Do not add one. Two static gates and two
+   * behavioural tests hold this line (test/alert-channel-isolation.test.ts).
+   *
+   * The payload keeps only source/severity/message/timestamp: no guest field,
+   * and deliberately no `photoUrl` key.
    */
   private async defaultAlert(payload: AlertPayload): Promise<void> {
-    const response = await fetch(this.webhookUrl, {
+    const response = await fetch(this.alertWebhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
