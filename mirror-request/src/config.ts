@@ -251,6 +251,18 @@ export function loadConfig(): EnvConfig {
     NOTIFY_RETRY_BASE_DELAY_MS: toNum('NOTIFY_RETRY_BASE_DELAY_MS', 5000),
     NOTIFY_FETCH_TIMEOUT_MS: toNum('NOTIFY_FETCH_TIMEOUT_MS', 10_000),
     NOTIFY_SWEEP_INTERVAL_MS: toNum('NOTIFY_SWEEP_INTERVAL_MS', 3_000),
+    // Phase 17 declares four keys here that LATER plans of the same phase read;
+    // this plan (17-01) only declares them, so that the contract is in one
+    // place and a reader who finds a key with no caller can see whose it is
+    // before deleting it as dead code. None is required() and none has a
+    // production fail-fast, for the reason recorded at STATUS_RATE_LIMIT_*
+    // above: each has a working default.
+    //
+    // NOT-04 (audit M6) — read by 17-02. The most rows ONE sweep may take. It
+    // bounds the longest a sweep can run: NOTIFY_SWEEP_LIMIT x
+    // NOTIFY_FETCH_TIMEOUT_MS = 5 x 10 s = 50 s, against 200 s for the 20 rows
+    // a sweep can hold today. Audit M6 suggests 5-10.
+    NOTIFY_SWEEP_LIMIT: toNum('NOTIFY_SWEEP_LIMIT', 5),
     NOTIFY_CLAIM_LEASE_MS: toNum('NOTIFY_CLAIM_LEASE_MS', 60_000),
     // D-09 (phase 6): no production fail-fast check and no enable/disable
     // toggle, deliberately — see the comment beside this key in types.ts.
@@ -281,6 +293,26 @@ export function loadConfig(): EnvConfig {
     CMS_LOGIN_RATE_LIMIT_MAX: toNum('CMS_LOGIN_RATE_LIMIT_MAX', 10),
     CMS_LOGIN_RATE_LIMIT_MAX_KEYS: toNum('CMS_LOGIN_RATE_LIMIT_MAX_KEYS', 1_000),
     NOTIFY_WEBHOOK_URL: get('NOTIFY_WEBHOOK_URL') ?? '',
+    // NOT-05 — read by 17-03. Where SYSTEM alerts (the view probe's
+    // ER_VIEW_INVALID / ER_NO_SUCH_USER) go. Empty means they go nowhere.
+    // There is deliberately NO fallback to NOTIFY_WEBHOOK_URL: that URL is the
+    // guest-photo receiver, and a fallback would be exactly the shared channel
+    // NOT-05 exists to separate — a guest's photo link must never travel on the
+    // alert channel, nor an alert on the photo channel (D-07).
+    ALERT_WEBHOOK_URL: get('ALERT_WEBHOOK_URL') ?? '',
+    // OBS-01/OBS-02 — read by 17-04. The UPPER bound of the reconciliation
+    // window: a job that completed less than this long ago is not yet expected
+    // to have a notification row. 5 minutes is longer than every asynchronous
+    // hop in the chain (audit H9), so a job that completed milliseconds ago
+    // does not raise a false alarm.
+    HEALTH_RECONCILE_GRACE_MS: toNum('HEALTH_RECONCILE_GRACE_MS', 300_000),
+    // OBS-01/OBS-02 — read by 17-04. The LOWER bound: jobs that completed
+    // longer ago than this are not examined. The database holds 33 completed
+    // jobs from before any of this with no notification row at all; an
+    // unbounded look-back would pin /health at 'degraded' forever, and a health
+    // page that is always red teaches people to ignore it — the very thing the
+    // header of ops/healthRoute.ts is written to avoid (D-06). Default 24 h.
+    HEALTH_RECONCILE_LOOKBACK_MS: toNum('HEALTH_RECONCILE_LOOKBACK_MS', 86_400_000),
     LOCAL_STORE_PATH: get('LOCAL_STORE_PATH') ?? './data/extension-service.sqlite',
     // OPS-04 (phase 14). No required() and no production fail-fast, matching
     // CMS_UPLOAD_DIR: each has a working default, and only the backup script

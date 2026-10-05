@@ -1,0 +1,81 @@
+# Phase 17 — Số đo Delivery Reliability
+
+## Quy ước ghi số đo
+
+Theo khuôn của `14-MEASUREMENTS.md`: mỗi khoản là một mục `## <REQ-ID>`, mục chưa đo ghi rõ plan nào sẽ điền, và mỗi mục đã điền kết thúc bằng một dòng `**Quyết định:**`. File này do 17-01 tạo; 17-02, 17-04 và 17-05 bổ sung mục của mình.
+
+Ba ràng buộc áp cho mọi mục:
+
+- Chỉ ghi số đếm (`COUNT(*)`), không ghi giá trị cột nào của `registration`, `event_photo` hay `notification_record`.
+- Không dán URL fotoshare, kể cả đã bỏ mã. Nếu cần nhắc, chỉ ghi **host** (`fotoshare.co`) và không ghi đường dẫn. `14-MEASUREMENTS.md` ghi hình dạng `https://fotoshare.co/i/<8 ký tự>`: con số 8 đó **sai**, token thật dài **7** ký tự (đo cả sáu dòng `failed`, 2026-10-05). Đường dẫn `/i/<token>` là bearer credential của ảnh một người thật.
+- Không commit bản copy hay bản backup nào của DB. Chúng nằm ngoài repo và được xoá khi hết việc.
+
+## Trạng thái production trước phase (17-01)
+
+Ngày đo: 2026-10-05. Máy: host production Linux, user `tsd`. Service `mirror-service` KHÔNG chạy (`pm2 jlist` trả `[]`).
+
+**`NOTIFY_WEBHOOK_URL` của production đang RỖNG.** Nguồn: **người dùng xác nhận 2026-10-05**, không phải số đo. Hook của môi trường chặn việc đọc `.env` và phase này không lách nó, nên đây là câu trả lời của người dùng chứ không phải điều tôi đã quan sát. (`.env.example` khai khoá này ở hai dòng — 8 và 28 — nên file đó không phải bằng chứng về production.)
+
+Hệ quả, theo từng bước trong mã:
+
+1. `sendPhotoLink()` kiểm `if (!this.webhookUrl) { warn; return; }` **trước** `enqueueNotification()`, nên khi khoá rỗng **không dòng `notification_record` nào được tạo**.
+2. `buildHealthReport()` chỉ cảnh báo khi `notifications.failed > 0`; không có dòng nào thì con số đó vĩnh viễn là 0.
+3. Vậy khách chưa bao giờ được thử gửi ảnh thì vô hình: trước OBS-03, **không bề mặt nào** trong hệ thống nói ra rằng không khách nào nhận được ảnh.
+4. Sáu dòng `failed` trong `notification_record` là **lịch sử** từ 2026-08, thời còn receiver; chúng không phải trạng thái đang diễn ra. Cửa sổ 3 giây hôm nay không sinh thêm dòng nào, vì không dòng nào được tạo.
+
+Baseline (đo trên bản copy ba file `.sqlite`/`-wal`/`-shm` mở `readonly`, DB gốc không bị mở):
+
+| Đại lượng | Giá trị |
+|---|---|
+| `queued` / `queued_retries` / `total_retries` | 136 / 0 / 98 |
+| `notification_record` | 11 dòng, trong đó 6 `failed` |
+| `.sqlite` | 196608 byte |
+| `-wal` | 0 byte |
+| Số bảng | 13 |
+| `schema_version` | chưa có trên production (xuất hiện lần đầu khi service được deploy lại với mã 14-05) |
+| `mirror-request/data/backups/` | 23 file |
+| Test baseline trước phase | 104 file / 1204 test, toàn bộ xanh |
+| `pm2 jlist` | `[]` |
+
+**Cảnh báo trước cho người vận hành.** Sau khi service được deploy lại với mã của phase này, `/health` sẽ đọc `degraded` và watchdog `/health` mỗi phút của OPS-02 (Phase 13) sẽ báo liên tục, cho tới khi operator đặt `NOTIFY_WEBHOOK_URL`. Đó là **kết quả đúng** của OBS-03 — production đang ở trạng thái không khách nào nhận được ảnh, và lần đầu tiên có một bề mặt nói ra — **không phải một lỗi mới** của Phase 17 và không phải hồi quy.
+
+**Quyết định:** Phase 17 coi trạng thái "không khách nào nhận được ảnh" là điều kiện xuất phát, không phải hệ quả của phase. Số đo sau phase chỉ so được với bảng trên; mọi dòng `notification_record` sau này mà bảng này không có đều do phase hoặc do vận hành sau nó tạo ra. Production có receiver hay không là việc của operator, không phải của phase này.
+
+## NOT-03 — cửa sổ retry (17-01)
+
+Ngày đo: 2026-10-05. Cấu hình đổi ở `src/config.ts`; `notificationService.ts` và ba mệnh đề `WHERE` của `LocalStore` **không đổi một ký tự** (D-03).
+
+| | Trước | Sau |
+|---|---|---|
+| `NOTIFY_MAX_RETRIES` | 2 | 6 |
+| `NOTIFY_RETRY_BASE_DELAY_MS` | 1000 | 5000 |
+| Các khoảng chờ | 1 s, 2 s | 5, 10, 20, 40, 80, 160 s |
+| Tổng cửa sổ | 1 + 2 = **3 giây** | 5+10+20+40+80+160 = **315 giây** (≈ 5,25 phút) |
+| Tổng số attempt | 3 | 7 |
+
+Ý nghĩa của `NOTIFY_MAX_RETRIES` không đổi (số retry **sau** lần đầu, D-15), nên 6 cho 7 attempt, không phải 6.
+
+**Bằng chứng là test loopback trên store thật, KHÔNG phải quan sát trên production** — production không có receiver (mục trên), nên cửa sổ retry không đo được ở đó và phase này không khẳng định đã đo. Bằng chứng gồm, trong `test/notification-retry-window.test.ts` (8 test, `LocalStore` thật ở file tạm + `http.Server` thật ở `127.0.0.1`, cổng egress `test/helpers/loopbackOnlyFetch.ts` chặn mọi host ngoài loopback):
+
+- Một receiver huỷ socket 3 request đầu rồi trả 200: dòng kết thúc `delivered`, `attempts` > 3, receiver đếm đúng 4 request và 1 response 200, với **hai** instance `NotificationService` chạy sweep chồng nhau trên một store.
+- Control: cấu hình CŨ (`maxRetries: 2`, `baseDelayMs: 1`) trên cùng receiver kết thúc `failed`, `attempts === 3`, `lastError === 'fetch failed'` — đúng chữ ký sáu dòng production 2026-08.
+- Số học: sáu khoảng `dueAt` đọc lại từ chính store khớp 5/10/20/40/80/160 s (sai số ≤ 300 ms), tổng ≥ 300000 ms; lần fail thứ bảy là terminal.
+- Hai dòng, claim chéo: sweep A giữ snapshot `[r1, r2]`, đỗ trong fetch của `r1`; sweep B lấy trọn `r2`; khi A đi tiếp tới `r2` trong snapshot đã cũ, `claimNotification(r2)` trả `false` và receiver đếm đúng 1 request cho `r2`.
+
+**Giới hạn cần đọc kèm.** Receiver trong test chết 3 request chứ không chết "vài phút" theo thời gian thật (làm vậy mất ≥ 5 phút mỗi lần chạy); `baseDelayMs` ở test 1 là 5 ms. Hình dạng (dòng sống sót qua một outage và được gửi đúng một lần) được chứng minh bằng receiver thật, còn con số 5 phút được chứng minh bằng số học ở test 3 và bằng cổng tĩnh trên `config.ts`. Không có quan sát nào về độ trễ thật trên mạng.
+
+**Một phát hiện về test hai dòng.** Plan mô tả claim chéo như thứ bắt được "predicate claim đã bị nới". Đo thật cho thấy điều đó **chưa đủ**: một dòng `delivered` giữ lại mốc lease mà lần claim của nó đã ghi vào `dueAt` (`saveNotification()` không đụng `dueAt` khi không được đưa giá trị), và `now` của sweep A được chốt trước lần claim của B, nên claim của A trên `r2` bị chặn bởi mệnh đề `dueAt <= ?` **một mình** — nới danh sách `status IN (...)` thêm `'delivered'` vẫn để test xanh (đã thử, test không đỏ). Test do đó kéo `dueAt` của `r2` về quá khứ giữa bước B và bước A (trạng thái mọi dòng `delivered` đạt tới khi lease hết hạn), để chỉ còn mệnh đề `status` đứng giữa khách và ảnh thứ hai. Sau đổi, nới danh sách đó làm test đỏ (`expected [ …(3) ] to deep equally contain { jobId: 'job-t6b', result: false }`), và bỏ mệnh đề `WHERE` của `enqueueNotification()` làm test 4 đỏ.
+
+**Quyết định:** Tiêu chí 1 của ROADMAP đạt ở phần cửa sổ và phần "đúng một lần": mặc định cho 315 s trên 7 attempt (≥ 300000 ms), và một dòng thật phục hồi với `attempts` > 3 cùng đúng một POST 2xx kể cả khi hai sweep chồng nhau. **Chưa** đạt ở nghĩa "receiver production down vài phút rồi lên lại" — không có receiver production để quan sát, và test không chạy trong thời gian thật.
+
+## NOT-04 — LIMIT của sweep (17-02)
+
+Chưa đo — 17-02 sẽ điền mục này.
+
+## OBS-01/OBS-02 — đối chiếu trên bản copy (17-04)
+
+Chưa đo — 17-04 sẽ điền mục này.
+
+## CMS-08 — gửi lại trên bản copy (17-05)
+
+Chưa đo — 17-05 sẽ điền mục này.

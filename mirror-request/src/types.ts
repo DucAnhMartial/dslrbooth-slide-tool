@@ -342,6 +342,9 @@ export interface EnvConfig {
   NOTIFY_FETCH_TIMEOUT_MS: number;
   NOTIFY_SWEEP_INTERVAL_MS: number;
   NOTIFY_CLAIM_LEASE_MS: number;
+  // Phase 17 (NOT-04): the most rows one sweep may take. Declared by 17-01,
+  // read by 17-02. See config.ts for the bound it gives.
+  NOTIFY_SWEEP_LIMIT: number;
   // D-09 (phase 6): the VIEW health probe's own cadence. Deliberately has no
   // enable/disable toggle, matching config.ts:46-54's reasoning for
   // PROXY_IP_WHITELIST — a toggle would create a supported way to switch off
@@ -366,6 +369,15 @@ export interface EnvConfig {
   CMS_LOGIN_RATE_LIMIT_MAX: number;
   CMS_LOGIN_RATE_LIMIT_MAX_KEYS: number;
   NOTIFY_WEBHOOK_URL: string;
+  // Phase 17 (NOT-05): the SYSTEM-alert channel. Empty = alerts go nowhere.
+  // Never falls back to NOTIFY_WEBHOOK_URL (D-07). Declared by 17-01, read by
+  // 17-03.
+  ALERT_WEBHOOK_URL: string;
+  // Phase 17 (OBS-01/OBS-02): the bounds of the job-to-notification
+  // reconciliation window — grace is the upper bound, look-back the lower.
+  // Declared by 17-01, read by 17-04. See config.ts for why both exist (D-06).
+  HEALTH_RECONCILE_GRACE_MS: number;
+  HEALTH_RECONCILE_LOOKBACK_MS: number;
   LOCAL_STORE_PATH: string;
   // OPS-04 (phase 14): the automated database backup. All three are read by
   // scripts/backupDatabase.ts and by nothing in the running service.
