@@ -1874,6 +1874,68 @@ export class LocalStore {
     return result.changes === 1;
   }
 
+  // CMS-08: the operator's door from 'failed' back to 'retrying' — the ONLY
+  // writer in the system allowed to touch a terminal row, and it opens for
+  // 'failed' alone.
+  //
+  // What is absent from the predicate is the guarantee, in the same
+  // omission-as-guarantee idiom as the three neighbours above:
+  //   - 'delivered' is absent ON PURPOSE. That absence is the whole reason this
+  //     door cannot send a second photo to a guest who already has one. There
+  //     is no `if (alreadyDelivered)` at the application layer for a later edit
+  //     to delete; the statement cannot match such a row.
+  //   - 'pending', 'retrying' and 'sending' are absent on purpose too: this is
+  //     not a reset button for a row in flight, which would zero the retry
+  //     budget of a delivery that is mid-attempt.
+  //   - `photoUrl IS NOT NULL` is the same condition getDueNotifications()
+  //     imposes. Without it this door would report success for a row the
+  //     sweeper can never select, and the operator would be told a lie.
+  //
+  // `attempts = 0` gives the guest a REAL retry window whatever
+  // NOTIFY_MAX_RETRIES is: attemptDelivery() always sends first and only then
+  // asks `nextAttempt < 1 + maxRetries`, so keeping the old attempts would still
+  // send once but leave no budget — one transient failure would push the row
+  // straight back to 'failed'. The trace of the previous failure lives in the
+  // one error-level log line attemptDelivery() writes per permanent failure,
+  // not in this column. `lastError` and `photoUrl` are deliberately left alone:
+  // the operator has just read that reason, and a 'retrying' row that still
+  // carries it is information, not litter.
+  //
+  // This method SENDS NOTHING. It writes three columns; the sole sender stays
+  // NotificationService.sweep() -> attemptDelivery(), so there is no second
+  // delivery path on which the never-send-twice invariant could be lost (D-09).
+  requeueFailedNotification(jobId: string): boolean {
+    const result = this.db.prepare(`
+      UPDATE notification_record
+      SET status = 'retrying', attempts = 0, dueAt = ?, updatedAt = ?
+      WHERE jobId = ? AND status = 'failed' AND photoUrl IS NOT NULL
+    `).run(Date.now(), new Date().toISOString(), jobId);
+    return result.changes === 1;
+  }
+
+  // CMS-08: what the operator page needs to list failed deliveries. It returns
+  // a boolean `hasPhotoUrl` and NEVER the URL: a share link of the form
+  // fotoshare.co/i/<7 characters> is a bearer credential for one guest's photo,
+  // and this page only has to know which rows can be resent, not show the
+  // photo. That keeps this surface narrower than the existing photo history.
+  // The limit is clamped like getDueNotifications()'s: a value that means
+  // nothing becomes 1, never "all".
+  listFailedNotifications(
+    limit: number,
+  ): Array<{ jobId: string; attempts: number; lastError: string | null; updatedAt: string; hasPhotoUrl: boolean }> {
+    const safeLimit = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1;
+    const rows = this.db.prepare(`
+      SELECT jobId, attempts, lastError, updatedAt, (photoUrl IS NOT NULL) AS hasPhotoUrl
+      FROM notification_record
+      WHERE status = 'failed'
+      ORDER BY updatedAt DESC
+      LIMIT ?
+    `).all(safeLimit) as Array<{
+      jobId: string; attempts: number; lastError: string | null; updatedAt: string; hasPhotoUrl: number;
+    }>;
+    return rows.map((r) => ({ ...r, hasPhotoUrl: r.hasPhotoUrl === 1 }));
+  }
+
   // pending-print registry (D-07/D-08)
   //
   // The slot is opened at the print composite — the completion anchor — and
