@@ -870,7 +870,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 **Phases (v1.1):**
 
 - [ ] **Phase 13: Operator Gate** - Đo sáu thứ chưa ai đo trên booth thật; service tự lên sau reboot; secret và PII không còn world-readable
-- [ ] **Phase 14: Durability & Integrity** - `synchronous = FULL`, ingestion nguyên tử, backup tự động, `schema_version`, retention theo cặp
+- [x] **Phase 14: Durability & Integrity** - `synchronous = FULL`, ingestion nguyên tử, backup tự động, `schema_version`, retention theo cặp
 - [ ] **Phase 15: Photo Pipeline Integrity** - Upload về muộn không gán sai khách (C4′); bản sao bytes local; retry resolve; allow-list host; cảnh báo upload ùn
 - [ ] **Phase 16: Queue Safety & Scope** - TTL và dọn 136 job cũ; phạm vi sự kiện; operator thấy và huỷ được hàng chờ; phân loại NAK; khoá booth
 - [ ] **Phase 17: Delivery Reliability** - Retry gửi ảnh ~5 phút; sweep có `LIMIT`; kênh alert riêng; đối chiếu `completed` với notification và ảnh trong `/health`; gửi lại từ CMS
@@ -881,7 +881,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Operator Gate | 0/5 | Planned | - |
-| 14. Durability & Integrity | 7/7 | Planned |  |
+| 14. Durability & Integrity | 7/7 | Complete (OPS-04 một phần) | 2026-10-05 |
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 0/TBD | Not started | - |
