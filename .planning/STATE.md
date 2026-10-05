@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 17
 current_phase_name: Delivery Reliability
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 17-02-PLAN.md
-last_updated: "2026-10-05T05:47:30.696Z"
+stopped_at: Completed 17-03-PLAN.md
+last_updated: "2026-10-05T06:02:04.233Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: bcd9fa64e8249e5ba2dc1c6de1a839dd0c1224f5
+state_head: 97ccf66f0177695df8bb5de63d374878f1e45481
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 17
-  completed_plans: 9
+  completed_plans: 10
   percent: 0
 ---
 
@@ -579,6 +579,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 17]: Index idx_queue_job_status_completed_at is PARTIAL (WHERE status = 'completed'): a plain (status, completed_at) index moved the 4 Hz getQueueLength() plan and turned test/queue-length-count.test.ts red
 - [Phase 17]: NOT-04 sweep bound is 12 x fetchTimeoutMs in test 3 not 6 x: 6 x measured flaky (361 vs 360 ms); exact claim is received === 5
 - [Phase 17]: requeueFailedNotification predicate is exactly WHERE jobId = ? AND status = 'failed' AND photoUrl IS NOT NULL; writes status/attempts/dueAt only, sends nothing (D-09)
+- [Phase 17]: 17-03: ViewHealthProbe reads ALERT_WEBHOOK_URL with no fallback; NOT-05 stays open until 17-04 adds the /health warning for an empty alert key
+- [Phase 17]: 17-03: ER_NO_SUCH_USER's real MySQL message carries '<user>'@'<host>', so the '@' ban on alert bodies applies only to ER_VIEW_INVALID and the COUNT-mismatch path
 
 ## Known Issues
 
@@ -605,8 +607,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T05:47:30.495Z
-**Stopped at:** Completed 17-02-PLAN.md
+**Last session:** 2026-10-05T06:02:04.020Z
+**Stopped at:** Completed 17-03-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -633,10 +635,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P07 | 45min | 3 tasks | 8 files |
 | Phase 17 P01 | 8 min | 3 tasks | 8 files |
 | Phase 17 P02 | 25min | 3 tasks | 9 files |
+| Phase 17 P03 | 25min | 2 tasks | 3 files |
 
 ## Current Position
 
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 5
 
 Phase: 17 of 20 (Delivery Reliability) — đang thực thi
