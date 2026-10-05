@@ -64,12 +64,25 @@ export interface HealthDeps {
     countQueueJobsByStatus(): Record<string, number>;
     countNotificationsByStatus(): Record<string, number>;
     getOldestInFlightJob(): { id: string; status: string; dispatchedAt: number } | undefined;
+    // OBS-01 / OBS-02 (17-02 delivered all four on LocalStore). Structural, so
+    // LocalStore satisfies this without app.ts changing: the three windowed
+    // reads take a REQUIRED [fromMs, toMs]; the fourth deliberately takes none.
+    countCompletedWithoutNotification(fromMs: number, toMs: number): number;
+    countCompletedWithoutEventPhoto(fromMs: number, toMs: number): number;
+    countResolvedPendingPrintsWithoutPhotoUrl(fromMs: number, toMs: number): number;
+    countCompletedWithUnknownCompletionTime(): number;
   };
   agent: { isAgentOnline(): boolean };
+  // Every key arrives through here and never through getConfig(): this file has
+  // never read configuration directly, which is what lets every test build a
+  // complete one without touching a real .env.
   config: {
     CMS_IP_WHITELIST: string[];
     WEBHOOK_HMAC_SECRET: string;
     NOTIFY_WEBHOOK_URL: string;
+    ALERT_WEBHOOK_URL: string;
+    HEALTH_RECONCILE_GRACE_MS: number;
+    HEALTH_RECONCILE_LOOKBACK_MS: number;
   };
   nodeEnv?: string;
   /** Injected so a test can assert an exact uptime without waiting. */
@@ -175,6 +188,97 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     warnings.push(
       `The booth has held job ${inFlight.id} in "${inFlight.status}" for ${heldSec}s — ` +
         `far longer than a session takes. The queue is not advancing behind it.`,
+    );
+  }
+
+  // OBS-01 / OBS-02 (audit H9): `completed` is the server's claim about itself,
+  // and this is the first place anything compares it with the other tables.
+  // The failure it exists for is the most common way a photo is lost and the one
+  // `failed > 0` above is blind to — a customer who was NEVER attempted has no
+  // notification row at all, so no count of failures can ever include them.
+  //
+  // The window is [now - lookback, now - grace]. Both bounds, deliberately, and
+  // for opposite reasons:
+  //
+  //   - the upper bound (grace, 5 minutes by default) because a job that
+  //     completed a moment ago has not yet had time to gain its event_photo or
+  //     its notification row; reporting it would raise a false alarm on every
+  //     customer mid-shot, and a health page that is red during the event is one
+  //     the operator learns to ignore (audit H9's own trade-off).
+  //   - the lower bound (lookback, 24 hours by default) because 33 historical
+  //     `completed` jobs have no notification row and never will. Without it
+  //     /health would sit at 'degraded' for ever, and a health page that is
+  //     always red teaches people not to read it — the one outcome this file's
+  //     header says it is built to avoid (D-06).
+  //
+  // Computed ONCE, from the `nowMs` above, and the same pair goes to all three
+  // windowed reads, so the three numbers describe the same stretch of time.
+  // Three calls with three clocks would be three facts that disagree on one
+  // report. `deps.now` rather than a second clock read, so a test can pin it.
+  const windowFrom = nowMs - deps.config.HEALTH_RECONCILE_LOOKBACK_MS;
+  const windowTo = nowMs - deps.config.HEALTH_RECONCILE_GRACE_MS;
+  if (!Number.isFinite(windowFrom) || !Number.isFinite(windowTo) || windowTo <= windowFrom) {
+    // Fail closed. An empty window (lookback <= grace) makes the three reads
+    // return 0 because NOTHING WAS OBSERVED, not because nothing is wrong; the
+    // non-finite arm is the same state reached by a bad number, where
+    // `windowTo <= windowFrom` would be false for NaN and let four zeros read as
+    // health. Reporting 'ok' here would be a gate that passes on a state it
+    // cannot observe. The three reads are not called: their answer is known to
+    // be meaningless.
+    warnings.push(
+      'The reconciliation check is disabled: its window is empty or invalid (HEALTH_RECONCILE_LOOKBACK_MS must ' +
+        'be larger than HEALTH_RECONCILE_GRACE_MS, and both must be numbers). Completed jobs are NOT being checked ' +
+        'against notifications, event photos or resolved print slots, so the absence of other warnings here proves nothing.',
+    );
+  } else {
+    // COUNTs only, never an id (header, above; audit H9 asked for exactly four
+    // numbers). The id exception made for the stuck booth rests on "cannot be
+    // acted on without it", and that does not hold for a count.
+    const noNotification = deps.store.countCompletedWithoutNotification(windowFrom, windowTo);
+    if (noNotification > 0) {
+      warnings.push(
+        `${noNotification} completed job(s) have no notification record: those customers were told they were ` +
+          'done, but no photo link was ever attempted for them.',
+      );
+    }
+    const noEventPhoto = deps.store.countCompletedWithoutEventPhoto(windowFrom, windowTo);
+    if (noEventPhoto > 0) {
+      warnings.push(
+        `${noEventPhoto} completed job(s) have no event photo recorded: the shot never reached the event wall.`,
+      );
+    }
+    const printNoPhoto = deps.store.countResolvedPendingPrintsWithoutPhotoUrl(windowFrom, windowTo);
+    if (printNoPhoto > 0) {
+      warnings.push(
+        `${printNoPhoto} print slot(s) were resolved with no photo link: the signature of an upload that ` +
+          'arrived late and was attributed to the wrong customer.',
+      );
+    }
+  }
+  // The one read with no window, on purpose: a `completed` job with no
+  // completed_at lies inside no window at all, so if it were windowed too the
+  // three reads above would silently skip exactly the rows that cannot be
+  // observed. It is therefore asked even when the window is empty — it has no
+  // window to lose. Measured 0 rows on production 2026-10-05.
+  const noCompletionTime = deps.store.countCompletedWithUnknownCompletionTime();
+  if (noCompletionTime > 0) {
+    warnings.push(
+      `${noCompletionTime} completed job(s) have no completion time, so no reconciliation window can see them.`,
+    );
+  }
+
+  // NOT-05, operational half. Since 17-03 the alert channel reads ALERT_WEBHOOK_URL
+  // and nothing else: it no longer falls back to NOTIFY_WEBHOOK_URL (a system alert
+  // must never travel the customer-photo channel, nor the reverse — D-07). That
+  // closed one leak and opened one silence: an empty key now means a system alert
+  // reaches nobody, and the service stays up and looks fine while it does. This
+  // phase created that silence, so this phase says it out loud. Constant text for
+  // the same reason as the OBS-03 branch above.
+  if (!deps.config.ALERT_WEBHOOK_URL) {
+    warnings.push(
+      'ALERT_WEBHOOK_URL is not configured: system alerts (for example a view-probe failure such as ' +
+        'ER_VIEW_INVALID) go nowhere. The alert channel no longer falls back to the photo-delivery webhook, so ' +
+        'nothing else carries them. Set ALERT_WEBHOOK_URL to an operator receiver.',
     );
   }
 
