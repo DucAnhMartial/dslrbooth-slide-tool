@@ -223,8 +223,32 @@ export function loadConfig(): EnvConfig {
     // this at 3 would silently turn today's 3 real attempts into 4. Together
     // with the semantic flip, behaviour is unchanged (still 3 total
     // attempts), and the value now matches SESSION_MAX_RETRIES's meaning.
-    NOTIFY_MAX_RETRIES:       toNum('NOTIFY_MAX_RETRIES',       2),
-    NOTIFY_RETRY_BASE_DELAY_MS: toNum('NOTIFY_RETRY_BASE_DELAY_MS', 1000),
+    //
+    // NOT-03 (phase 17, audit H3): raised again, 2 -> 6 retries and 1000 ->
+    // 5000 ms base. The schedule attemptDelivery() derives from them is
+    // 5/10/20/40/80/160 seconds, 315 s in all (about five minutes), over 7
+    // attempts in total. The old pair gave 1 s + 2 s = 3 s over 3 attempts, which
+    // is shorter than a receiver restart: the six notifications that died on
+    // 2026-08-13/14 all failed with 'fetch failed' at three attempts inside
+    // that window.
+    //
+    // The MEANING of NOTIFY_MAX_RETRIES is untouched — it is still the number
+    // of retries AFTER the first attempt (D-15 above), which is why 6 gives 7
+    // attempts and not 6. Only the numbers moved.
+    //
+    // This does not touch the never-send-twice guarantee, which lives in the
+    // SQL predicates of claimNotification()/enqueueNotification() and not here
+    // (D-03): lengthening a window cannot widen what a claim will accept.
+    //
+    // The trade audit H3 names: a guest receives their photo later when the
+    // receiver really is down, and in return a short outage no longer kills it.
+    // NOTIFY_CLAIM_LEASE_MS below is deliberately unchanged. The lease only has
+    // to outlast ONE attempt (two sequential fetches, each bounded by
+    // NOTIFY_FETCH_TIMEOUT_MS = 10 s, so 20 s at worst); 60 s does, and is
+    // still more than twice that timeout. It does not need to exceed the retry
+    // gaps (the last is 160 s): a retry writes its own dueAt when it is saved.
+    NOTIFY_MAX_RETRIES:       toNum('NOTIFY_MAX_RETRIES',       6),
+    NOTIFY_RETRY_BASE_DELAY_MS: toNum('NOTIFY_RETRY_BASE_DELAY_MS', 5000),
     NOTIFY_FETCH_TIMEOUT_MS: toNum('NOTIFY_FETCH_TIMEOUT_MS', 10_000),
     NOTIFY_SWEEP_INTERVAL_MS: toNum('NOTIFY_SWEEP_INTERVAL_MS', 3_000),
     NOTIFY_CLAIM_LEASE_MS: toNum('NOTIFY_CLAIM_LEASE_MS', 60_000),
