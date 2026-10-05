@@ -119,15 +119,18 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
       received_at: now,
     };
 
-    store.upsertRegistration(registration);
-    // D-13 (SQLite retention) stays exactly as it was; the call below is the
-    // additive, gated development-only echo D-16 permits — it returns
-    // immediately outside NODE_ENV!=='production' + DEBUG=set, so it never
-    // fires in production and never reaches the duplicate/403/400 paths.
-    store.saveRawPayload(id, JSON.stringify(req.body));
-    debugRawPayload('on-register', JSON.stringify(req.body));
-    store.markProcessed(id);
-    store.enqueueJob({ id, queued_at: Date.now() });
+    // STO-03 (audit H2): registration, raw_payload, processed_id and queue_job
+    // are written in ONE transaction. A throw leaves none of them, so a
+    // re-POST is not turned away by the isProcessed() door above. raw_payload
+    // is the registration's own data and rides in the same INSERT; D-13
+    // (SQLite retention) is unchanged.
+    const rawPayload = JSON.stringify(req.body);
+    store.ingestRegistration({ ...registration, raw_payload: rawPayload, queued_at: Date.now() });
+    // The additive, gated development-only echo D-16 permits: a log line, so
+    // it stays OUTSIDE the transaction. It returns immediately outside
+    // NODE_ENV!=='production' + DEBUG=set, so it never fires in production and
+    // never reaches the duplicate/403/400 paths.
+    debugRawPayload('on-register', rawPayload);
     options.onEnqueue?.(id);
 
     logger.info(`Ingested registration ${id} from ${ip}`);

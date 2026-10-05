@@ -114,19 +114,29 @@ export class DBPoller {
           logger.info(`DB poller reconciled ${row.id}: already ingested via mirror webhook, skipping`);
           continue;
         }
-        this.store.upsertRegistration({
+        // STO-03 (audit H2): registration + processed_id + queue_job are one
+        // transaction, so a throw here leaves none of the three. Before this,
+        // dying between markProcessed() and the queue_job INSERT left a
+        // processed_id that made the isProcessed() check above skip this guest
+        // on every later poll, silently, forever.
+        this.store.ingestRegistration({
           id: row.id,
           name: row.name,
           email: row.email,
           phone: row.phone ?? '',
           mode: row.mode,
           registered_at: row.registered_at ?? new Date().toISOString(),
+          queued_at: Date.now(),
         });
-        this.store.markProcessed(row.id);
-        this.store.enqueueJob({ id: row.id, queued_at: Date.now() });
         logger.info(`DB poller ingested ${row.id}`);
       }
 
+      // The cursor moves only here, AFTER the loop: it is the second half of
+      // "exactly once". If ingestRegistration() throws, control jumps to the
+      // catch below, setCursor() never runs, and this row is read again next
+      // cycle - and because the transaction rolled back, isProcessed() is
+      // false for it, so it is ingested then. Do not advance the cursor
+      // earlier "to make progress": that would let a failed row be skipped.
       const lastRow = records.at(-1);
       if (lastRow) {
         this.store.setCursor('registrations', lastRow.registered_at);
