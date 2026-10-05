@@ -186,12 +186,12 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const now = Date.now();
       store.enqueueNotification({ jobId, photoUrl: 'https://cdn.example/a.jpg', dueAt: now });
 
-      const due = store.getDueNotifications(now);
+      const due = store.getDueNotifications(now, 1000);
       const dueRow = due.find((r) => r.jobId === jobId);
       expect(dueRow).toBeDefined();
       expect(dueRow?.photoUrl).toBe('https://cdn.example/a.jpg');
 
-      const notYetDue = store.getDueNotifications(now - 1000);
+      const notYetDue = store.getDueNotifications(now - 1000, 1000);
       expect(notYetDue.some((r) => r.jobId === jobId)).toBe(false);
     });
 
@@ -206,7 +206,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
 
       const record = store.getNotification(jobId);
       expect(record?.status).toBe('delivered');
-      expect(store.getDueNotifications(now + 1).some((r) => r.jobId === jobId)).toBe(false);
+      expect(store.getDueNotifications(now + 1, 1000).some((r) => r.jobId === jobId)).toBe(false);
     });
 
     it('a repeat enqueueNotification does not re-arm a failed row (D-05)', () => {
@@ -222,7 +222,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
 
       const record = store.getNotification(jobId);
       expect(record?.status).toBe('failed');
-      expect(store.getDueNotifications(now + 1).some((r) => r.jobId === jobId)).toBe(false);
+      expect(store.getDueNotifications(now + 1, 1000).some((r) => r.jobId === jobId)).toBe(false);
     });
 
     it('a status-only saveNotification write preserves the persisted photo URL (COALESCE guard)', () => {
@@ -237,7 +237,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
 
       const record = store.getNotification(jobId);
       expect(record?.photoUrl).toBe('https://cdn.example/d.jpg');
-      const due = store.getDueNotifications(now);
+      const due = store.getDueNotifications(now, 1000);
       const dueRow = due.find((r) => r.jobId === jobId);
       expect(dueRow?.photoUrl).toBe('https://cdn.example/d.jpg');
     });
@@ -255,8 +255,8 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const secondClaim = store.claimNotification(jobId, now, now + lease);
       expect(secondClaim).toBe(false);
 
-      expect(store.getDueNotifications(now).some((r) => r.jobId === jobId)).toBe(false);
-      expect(store.getDueNotifications(now + lease + 1).some((r) => r.jobId === jobId)).toBe(true);
+      expect(store.getDueNotifications(now, 1000).some((r) => r.jobId === jobId)).toBe(false);
+      expect(store.getDueNotifications(now + lease + 1, 1000).some((r) => r.jobId === jobId)).toBe(true);
     });
 
     it('a row with no photo URL is never returned as due', () => {
@@ -265,7 +265,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const now = Date.now();
       store.saveNotification({ jobId, status: 'pending', attempts: 0, dueAt: now });
 
-      expect(store.getDueNotifications(now).some((r) => r.jobId === jobId)).toBe(false);
+      expect(store.getDueNotifications(now, 1000).some((r) => r.jobId === jobId)).toBe(false);
     });
   });
 

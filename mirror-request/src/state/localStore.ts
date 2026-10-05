@@ -1836,12 +1836,31 @@ export class LocalStore {
   // query — that is what makes D-04's "restart-proof by construction" hold
   // for in-flight rows too, and is why this phase adds no boot-time recovery
   // pass of its own.
-  getDueNotifications(now: number): Array<{ jobId: string; photoUrl: string; attempts: number }> {
+  //
+  // NOT-04 (audit M6): the trailing `LIMIT ?` bounds one sweep at
+  // limit x NOTIFY_FETCH_TIMEOUT_MS (5 x 10 s = 50 s), where the unbounded
+  // query let 20 due rows against a hung receiver hold a single sweep for
+  // 200 s. It is in the SQL text unconditionally — the statement is never
+  // assembled with a branch, because a branch is a path on which it runs with
+  // no LIMIT — and a limit that means nothing (NaN, Infinity, < 1) is clamped
+  // to 1, never dropped.
+  //
+  // `attempts ASC` comes BEFORE `dueAt ASC` on purpose. A row with attempts = 0
+  // is a guest still standing at the booth; a row with attempts = 2 is a guest
+  // the receiver has already refused twice. A plain `ORDER BY dueAt ASC` puts
+  // the booth guest BEHIND the whole backlog, so LIMIT alone would not meet
+  // the criterion. It cannot starve anyone: attempts only ever grows and a row
+  // goes terminal after 1 + NOTIFY_MAX_RETRIES attempts, so a group that is
+  // served drops out of the front. The WHERE clause is untouched; the sort and
+  // the LIMIT are appended outside it.
+  getDueNotifications(now: number, limit: number): Array<{ jobId: string; photoUrl: string; attempts: number }> {
+    const safeLimit = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1;
     return this.db.prepare(`
       SELECT jobId, photoUrl, attempts FROM notification_record
       WHERE status IN ('pending','retrying','sending') AND dueAt <= ? AND photoUrl IS NOT NULL
-      ORDER BY dueAt ASC
-    `).all(now) as Array<{ jobId: string; photoUrl: string; attempts: number }>;
+      ORDER BY attempts ASC, dueAt ASC
+      LIMIT ?
+    `).all(now, safeLimit) as Array<{ jobId: string; photoUrl: string; attempts: number }>;
   }
 
   // Same structural guard as getDueNotifications() above: only a row still

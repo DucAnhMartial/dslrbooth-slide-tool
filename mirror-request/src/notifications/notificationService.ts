@@ -17,6 +17,7 @@ export class NotificationService {
   private sweepIntervalMs: number;
   private claimLeaseMs: number;
   private baseDelayMs: number;
+  private sweepLimit: number;
   private timer: NodeJS.Timeout | null = null;
   private sweeping = false;
 
@@ -29,6 +30,7 @@ export class NotificationService {
       sweepIntervalMs?: number;
       claimLeaseMs?: number;
       baseDelayMs?: number;
+      sweepLimit?: number;
     } = {},
   ) {
     this.maxRetries = maxRetries;
@@ -37,6 +39,9 @@ export class NotificationService {
     this.fetchTimeoutMs = opts.fetchTimeoutMs ?? config.NOTIFY_FETCH_TIMEOUT_MS;
     this.sweepIntervalMs = opts.sweepIntervalMs ?? config.NOTIFY_SWEEP_INTERVAL_MS;
     this.baseDelayMs = opts.baseDelayMs ?? config.NOTIFY_RETRY_BASE_DELAY_MS;
+    // NOT-04: rows taken per sweep. One sweep is at most sweepLimit x
+    // fetchTimeoutMs; the store clamps a nonsensical value to 1.
+    this.sweepLimit = opts.sweepLimit ?? config.NOTIFY_SWEEP_LIMIT;
     // Clamp the effective claim lease to at least twice the effective fetch
     // timeout so a misconfiguration can never expire a lease under a live
     // in-flight request.
@@ -93,7 +98,7 @@ export class NotificationService {
     this.sweeping = true;
     try {
       const now = Date.now();
-      const due = this.store.getDueNotifications(now);
+      const due = this.store.getDueNotifications(now, this.sweepLimit);
       for (const row of due) {
         const claimed = this.store.claimNotification(row.jobId, now, now + this.claimLeaseMs);
         if (!claimed) {

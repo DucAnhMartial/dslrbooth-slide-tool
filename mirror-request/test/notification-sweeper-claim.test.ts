@@ -22,9 +22,18 @@ class MultiRowFakeStore {
     this.rows = new Map(rows.map((r) => [r.jobId, { ...r }]));
   }
 
-  getDueNotifications(now: number) {
+  // NOT-04: mirrors LocalStore.getDueNotifications(now, limit) INCLUDING the
+  // ORDER BY and the clamp. TypeScript lets a function with fewer parameters
+  // stand in for one with more, so a fake that kept the one-argument shape
+  // would silently ignore `limit` and return the whole table while every test
+  // stayed green — a fake that disagrees with the real store exactly where
+  // LIMIT matters.
+  getDueNotifications(now: number, limit: number) {
+    const safeLimit = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1;
     return [...this.rows.values()]
       .filter((r) => ['pending', 'retrying', 'sending'].includes(r.status) && r.dueAt <= now)
+      .sort((a, b) => a.attempts - b.attempts || a.dueAt - b.dueAt)
+      .slice(0, safeLimit)
       .map((r) => ({ jobId: r.jobId, photoUrl: r.photoUrl, attempts: r.attempts }));
   }
 
