@@ -220,3 +220,34 @@ Cả hai đều KHÔNG phải số nhánh migration. Không con số nào trong 
 Dãy version dùng con số thứ nhất, **20**. Mỗi version tương ứng đúng MỘT cột được thêm: đó là đơn vị duy nhất có thể đánh version một cách có nghĩa (một cột có tên `<bảng>.<cột>` để người vận hành đọc), và cũng là đơn vị mà một migration tương lai (Phase 15/16) sẽ thêm vào. Con số 22 trộn guard backfill và guard vòng lặp vào cùng hàng với guard cột, mà hai thứ đó không phải thay đổi schema. Con số 6 đếm bảng, không đếm thay đổi: một bảng có thể nhận nhiều cột. Một người đọc sau đếm lại bằng cách 2 hay 3 sẽ ra số khác, và đây là lý do con số 20 được chọn.
 
 **Quyết định:** dãy `schema_version` chạy từ 1 tới **20**, một version cho mỗi câu `ALTER TABLE … ADD COLUMN` thật, theo đúng thứ tự `migrate()` đang thực thi. Số 15 (ROADMAP, audit § 8.7) và số 7 (D-12) không được dùng.
+
+### Adoption trên bản copy production: `MAX(version)` và hai hash
+
+Ngày đo: 2026-10-05 (UTC 01:58–02:05). `mirror-service` KHÔNG chạy (`pm2 jlist` trả `[]`). Mã đo: HEAD `460d58f` (có `schema_version` và `MIGRATIONS`).
+
+**Bản copy.** Tạo bằng `npm --prefix mirror-request run db:backup` (`VACUUM INTO`, `BACKUP_KEEP_COUNT=1`, đích là một thư mục `700` trong thư mục scratch của phiên, không `cp`): `RESTORE_DRILL_OK`, 196608 byte. Đọc qua kết nối `{ readonly: true }` TRƯỚC adoption: `registration = 225`, `queue_job = 220`, `queued = 136`, `total_retries = 98`, và KHÔNG có bảng `schema_version`.
+
+**Số bảng: 13 trước, 14 sau, KHÔNG phải 12 và 13.** Plan và orchestrator ghi DB production có 12 bảng (thiếu cả `agent_event_replay` lẫn `schema_version`). Số đo hôm nay: **13** bảng, trong đó có `agent_event_replay`. Số 12 đã cũ: `mirror-request/data/extension-service.sqlite` có mtime `2026-10-04 08:08:54Z`, đúng lúc lệnh kiểm của orchestrator mở `LocalStore` read-write để checkpoint WAL (`bootstrap()` khi đó tạo `agent_event_replay`). Mtime đó KHÔNG đổi qua toàn bộ plan này (kiểm lại sau khi đo), nên không phải do 14-05. Lần adoption tạo đúng MỘT bảng mới, `schema_version`, và không bảng nào khác: 13 → **14**.
+
+**Adoption và mở lại.**
+
+| | `MAX(version)` | `COUNT(*)` | `registration` | `queue_job` | `queued` | `total_retries` | bảng |
+|---|---|---|---|---|---|---|---|
+| trước adoption | (không có bảng) | (không có bảng) | 225 | 220 | 136 | 98 | 13 |
+| sau lần mở thứ nhất (adoption) | **20** | **20** | 225 | 220 | 136 | 98 | 14 |
+| sau lần mở thứ hai | **20** | **20** | 225 | 220 | 136 | 98 | 14 |
+
+`MAX(version) = COUNT(*) = 20` = con số migration đã đếm ở trên (20). Dãy `1..20` liên tục, tên `<bảng>.<cột>` từ `registration.received_at` tới `event_photo.image_url`. Số dòng ba bảng nghiệp vụ không đổi qua hai lần mở: bằng chứng "không đụng dữ liệu" của D-09 ở mức bảng.
+
+**Hash.** `VACUUM INTO` từ một kết nối `{ readonly: true }` sang một file mới rồi `sha256` file đó:
+
+| | sha256 |
+|---|---|
+| canonA (sau lần mở thứ nhất, sau adoption) | `040a2590124c98b7bc03c16a408c6725ade0f9b6c2a479b602bbe6a956527e13` |
+| canonB (sau lần mở thứ hai) | `040a2590124c98b7bc03c16a408c6725ade0f9b6c2a479b602bbe6a956527e13` |
+
+**canonA = canonB.** Toàn bộ `applied_at` (cả 20 giá trị) bằng nhau giữa hai lần mở, đọc tách riêng, nên không có version nào bị ghi lại.
+
+**Vì sao phép thử này hợp lệ.** `VACUUM INTO` byte-deterministic cho cùng nội dung logic. Đo lại hôm nay trên chính bản copy sau adoption: ba lần `VACUUM INTO` (liên tiếp, liên tiếp, rồi sau 1,2 giây) cho cùng `040a2590124c98b7` ở cả ba; và A = B là cặp hash hai phía của một lần mở lại không đổi nội dung logic. (Plan trích hai hằng số đo 2026-10-04 trên một DB khác, `ffeb907a337decb6` và `61ede8002bbda5fd`; chúng cùng chứng minh tính chất đó nhưng không phải số của bản copy này, nên hằng số dùng làm cơ sở ở đây là bộ ba `040a2590124c98b7` đo hôm nay.) Vì vậy hai hash bằng nhau là chứng minh ở mức byte rằng `migrate()` lần hai không ghi gì, kể cả không ghi lại `applied_at`.
+
+**Quyết định:** tiêu chí 4 của Phase 14 **ĐẠT** theo câu chữ: `SELECT MAX(version) FROM schema_version` trên một bản copy DB production trả **20** (= `COUNT(*)` = số migration đã đếm), và chạy `migrate()` lần hai không đổi byte dữ liệu nào (canonA = canonB = `040a2590124c98b7…`, `applied_at` giữ nguyên, 225/220/136 không đổi). Số bảng của production là 13 chứ không phải 12 (xem trên); lần adoption chỉ thêm `schema_version`. DB production CHƯA nhận `schema_version` cho tới khi mã này được triển khai và service mở nó.
