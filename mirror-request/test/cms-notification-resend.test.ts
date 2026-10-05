@@ -204,7 +204,7 @@ describe('the list page (GET /cms/notifications)', () => {
     expect(res.text).toContain(J_NOURL);
     expect(res.text).toContain(`/cms/notifications/resend?job=${J_FAILED}`);
     expect(res.text).not.toContain(`/cms/notifications/resend?job=${J_NOURL}`);
-    expect(res.text).toMatch(/không có ảnh để gửi lại/);
+    expect(res.text).toMatch(/Không có ảnh để gửi lại/);
   });
 
   it('test 3b: with nothing failed it says that is good news rather than rendering an empty table', async () => {
@@ -269,6 +269,19 @@ describe('the confirmation page (GET /cms/notifications/resend)', () => {
 
     expect(text).toMatch(/\b5\s*phút/);
     expect(text).not.toMatch(/\d+\s*ngày/);
+  });
+
+  it('test 4d: a guest name is escaped — a name is attacker-typed text on a registration form', async () => {
+    const h = build();
+    seedAll(h);
+    h.raw.prepare('UPDATE registration SET name = ? WHERE id = ?').run('<img src=x onerror=alert(1)>', J_FAILED);
+    const cookie = await h.login();
+
+    const res = await request(h.app).get(`/cms/notifications/resend?job=${J_FAILED}`).set('Cookie', cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('<img src=x');
+    expect(res.text).toContain('&lt;img src=x');
   });
 
   it('test 5: an unknown job is 404', async () => {

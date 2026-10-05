@@ -22,6 +22,7 @@ import { createCmsEventRoutes, type CmsEventStore } from './cmsEventRoutes';
 import { createCmsAgentRoutes, type CmsAgentStore, type CmsAgentLink } from './cmsAgentRoutes';
 import { createCmsBoothRoutes, type CmsBoothLink } from './cmsBoothRoutes';
 import { createCmsPhotoRoutes, type CmsPhotoStore } from './cmsPhotoRoutes';
+import { createCmsNotificationRoutes, type CmsNotificationStore } from './cmsNotificationRoutes';
 
 const log = labelLogger('cms');
 
@@ -84,6 +85,10 @@ const LOGIN_ERROR = 'Sai tên đăng nhập hoặc mật khẩu. Vui lòng thử
  *                                          the phase 11 CMS mutation
  *   6. createCmsPhotoRoutes(store)       — CMS-03's photo history, and the
  *                                          system's only deletion path for it
+ *   7. createCmsNotificationRoutes(store) — CMS-08's resend door: lists failed
+ *                                          deliveries and re-arms ONE on a
+ *                                          confirmed action. It sends nothing;
+ *                                          the sweeper is the only sender
  * Moving requireSession() above the login routes would lock the operator out
  * of the only page that can create a session.
  *
@@ -126,7 +131,7 @@ export function safeNextTarget(raw: unknown): string {
 }
 
 export function createCmsRouter(
-  store: CmsEventStore & CmsAgentStore & CmsPhotoStore,
+  store: CmsEventStore & CmsAgentStore & CmsPhotoStore & CmsNotificationStore,
   cfg: CmsConfig,
   agent: CmsAgentLink,
   boothLink: CmsBoothLink,
@@ -247,6 +252,7 @@ export function createCmsRouter(
   router.use(createCmsAgentRoutes(store, agent));
   router.use(createCmsBoothRoutes(boothLink));
   router.use(createCmsPhotoRoutes(store));
+  router.use(createCmsNotificationRoutes(store));
 
   return router;
 }

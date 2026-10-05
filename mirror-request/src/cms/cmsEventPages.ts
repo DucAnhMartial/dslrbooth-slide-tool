@@ -370,6 +370,7 @@ export function renderCmsEventListPage(data: {
     <div class="actions" style="margin-bottom:var(--sp-lg)">
       <a class="btn" href="/cms/events/new">+ Tạo sự kiện mới</a>
       <a class="btn secondary" href="/cms/booth">Kết thúc khách này</a>
+      <a class="btn secondary" href="/cms/notifications">Ảnh chưa tới khách</a>
     </div>
     ${list}
   </div>
