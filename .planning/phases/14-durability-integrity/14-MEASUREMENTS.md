@@ -317,3 +317,77 @@ Máy ảnh chụp khoảng 60 khách/giờ ≈ `0,0167` đăng ký/giây. Hình 
 Đây là một microbenchmark trên host đang có tải nền: nó KHÔNG chứa lần đo dưới điều kiện đĩa bị tranh nặng như lô thử của 14-04 (FULL xuống 17,5/giây, ~1.050 lần), nên cận dưới "không dưới ~1.000 lần" của 14-04 chưa được đo lại cho hình dạng mới. Nó cũng không phải phép thử service chịu được bao nhiêu khách/giây khi có poller, notification sweep, display feed và Agent đang nối.
 
 **Quyết định:** STO-03 đóng ở mức SQLite theo đúng câu chữ của tiêu chí 2: một lỗi chèn ngay sau `markProcessed` (test 1, test 7, test 10 chạy trên đường thật, mỗi test có control, và một phép thử đảo chứng minh test bắt được thiếu transaction) không để lại `processed_id` nào thiếu `queue_job`, và vòng poll kế tiếp nạp khách đó đúng một lần với con trỏ tiến đúng; poller và `/on-register` dùng chung một `LocalStore.ingestRegistration()`; bán kính thiệt hại đi từ tới 50 khách mỗi batch về 0. Con số "thừa ~8.400 lần" của audit § 8 ĐÃ ĐỔI: 14-04 sửa nó thành ~2.600 lần cho hình dạng ba-câu-lệnh-rời ở FULL, và hình dạng service thực sự chạy giờ đo được ~3.500 lần (59,1 đăng ký/giây, khoảng 58,6–60,0). Kết luận kiến trúc (thông lượng thừa xa so với ~60 khách/giờ) vẫn đứng vững trên con số mới. Atomic ingestion cải thiện thông lượng 1,19 lần ở FULL cùng phiên chứ không làm nó tệ đi; tỉ số không gần 3 và lý do đã nêu ở trên. Không tuyên bố an toàn trước mất điện end-to-end: phép thử này không đo hành vi barrier của tầng LVM bên dưới, và việc đó vẫn mở như đã ghi ở § STO-02.
+
+## STO-05 — retention xoá theo cặp: phép SO trên bản copy production
+
+Đo 2026-10-05 (02:39-02:41Z), trên **bản copy** của DB production, không phải DB production. Bản copy gốc do `npm --prefix mirror-request run db:backup` tạo (`VACUUM INTO`, một file, `RESTORE_DRILL_OK`), rồi `cp` thành hai bản độc lập (an toàn vì một file `journal_mode = delete` không có `-wal`). Hai bản đọc ra giống hệt production: `registration=225 queue_job=220 processed_id=224 notification_record=11 pending_print=49 event_photo=23 queued=136 total_retries=98`, `integrity_check = ok`, 0 `queue_job` mồ côi. `pm2 jlist` là `[]` suốt phép đo; không service nào được khởi động; mọi phép đo chạy với `env -i`, giá trị giả, `DB_HOST=127.0.0.1 DB_PORT=1`, `NOTIFY_WEBHOOK_URL=http://127.0.0.1:1`, cwd là thư mục trống.
+
+**Cửa sổ dùng cho phép thử: `RETENTION_DAYS=40`** (cutoff `2026-08-26T02:40:55Z`). Đây là một giá trị chọn cho PHÉP THỬ, vì nó cắt `received_at` của dữ liệu thật thành hai phần (89 dòng từ 2026-08-10 đến 2026-08-21, và 136 dòng từ 2026-08-27 trở đi); nó KHÔNG phải một khuyến nghị nghiệp vụ. Cửa sổ thật là quyết định của operator, dòng `B-2` của `UAT-PENDING-v1.1.md`.
+
+### Hai nửa của phép so
+
+Baseline đã là 0 `queue_job` mồ côi và 0 `registration not found` (xem trên), nên "0 sau khi chạy" một mình không chứng minh gì. Nửa xấu phải được TẠO RA bằng đúng thao tác `OPS-RUNBOOK.md` § 2 hướng dẫn hôm nay.
+
+| Cách xoá, cùng cutoff 40 ngày, cùng 89 `registration` | `registration` đã xoá | `queue_job` mồ côi sau khi xoá | `notification_record` mang `registration not found` sau một vòng sweep thật |
+|---|---|---|---|
+| xoá lẻ (thao tác runbook hiện tại: chỉ `DELETE FROM registration`) | 89 | **84** | **74** |
+| xoá theo cặp (`npm run db:retention`) | 89 | **0** | **0** |
+
+Cách đọc nửa xấu, không làm tròn: 89 `registration` bị xoá lẻ để lại **84** job mồ côi (5 `registration` trong bản copy vốn không có `queue_job`, xem "Phát hiện" dưới). Để sinh triệu chứng M7 tôi giả lập đúng điều xảy ra ở production khi một ảnh về cho job đó: `enqueueNotification()` cho cả 84 job mồ côi (kích thích tổng hợp, `photoUrl` là một URL `.invalid`), rồi `NotificationService.sweep()` thật. Kết quả **74**, không phải 84: 10 trong 84 job đã có sẵn một `notification_record` ở trạng thái cuối (`delivered`/`failed`), và `enqueueNotification()` có `WHERE status NOT IN ('delivered','failed')` nên không kéo chúng lại. Sau nửa xấu: `notification_record` = 85 (11 + 74), trong đó `failed` = 80 (6 `fetch failed` có sẵn + 74 `registration not found`).
+
+Nửa tốt: không có job mồ côi nào để kích thích, nên vòng sweep thật sau retention thấy 0 hàng đến hạn và 0 `registration not found`. Phép so ở đây mạnh ở nửa xấu (cùng dữ liệu, cùng cutoff, 84 và 74 so với 0 và 0), không ở chỗ cùng một kích thích được áp lên cả hai.
+
+### Nửa tốt: nguyên văn đầu ra
+
+Lệnh: `RETENTION_DB_PATH=<copy> RETENTION_DAYS=40 RETENTION_APPLY=yes-delete RETENTION_BATCH_LIMIT=50 BACKUP_DEST_DIR=<workdir>/db npm --prefix mirror-request run db:retention`. Chế độ khô trước đó cho `RETENTION_CANDIDATES registrations=89 orphan_jobs=0`, `RETENTION_DRY_RUN`, và bản copy không đổi.
+
+```
+RETENTION_TARGET db=<workdir>/good/db.sqlite mode=apply
+RETENTION_CUTOFF days=40 epoch_ms=1787712056663 iso=2026-08-26T02:40:56.663Z
+RETENTION_CANDIDATES registrations=89 orphan_jobs=0
+RETENTION_DELETED batches=2 pending_print=49 notification_record=11 queue_job=84 processed_id=88 registration=89
+RETENTION_AFTER registrations=0 orphan_jobs=0
+RETENTION_OK
+```
+
+### Trước và sau trên bản copy (nửa tốt)
+
+| Bảng | Trước | Sau | Đã xoá |
+|---|---|---|---|
+| `registration` | 225 | 136 | 89 |
+| `queue_job` | 220 | 136 | 84 |
+| `processed_id` | 224 | 136 | 88 |
+| `notification_record` | 11 | 0 | 11 |
+| `pending_print` | 49 | 0 | 49 |
+| `event_photo` | **23** | **23** | 0 |
+| `queued` (trong `queue_job`) | 136 | 136 | 0 |
+| `total_retries` | 98 | 0 | cả 98 nằm trên các job đã xoá |
+
+- **`event_photo`: 23 trước, 23 sau, bằng nhau.** Đó là bằng chứng của ngoại lệ có ý (audit § C3) trên dữ liệu thật, không chỉ trên fixture của test 3.
+- Sau khi chạy: 0 `queue_job` không có `registration`, 0 `processed_id` không có `registration`, 0 `registration` không có `queue_job` hay `processed_id` trong 136 khách còn lại, `integrity_check = ok`, `min(received_at)` còn lại `2026-08-27T15:45:13Z` (đúng bên kia cutoff).
+- Cả 136 job `queued` đều thuộc nhóm khách còn lại nên không job nào đang xếp hàng bị xoá. `total_retries` về 0 vì 98 lần retry đều nằm trên các job cũ đã bị xoá.
+
+### Phát hiện, nêu ra thay vì làm im
+
+1. **Một lần chạy xoá thật trên production sẽ đổi baseline của `UAT-PENDING-v1.1.md` § A** (`total_retries=98` về 0, `registration=225` và `queue_job=220` giảm). § A gọi baseline là điều kiện dừng tới khi QUE-06 (Phase 16) dọn hàng chờ, và `queued_retries` là con số chặn chứ `total_retries` thì không; nhưng người đọc § A bằng mắt sẽ thấy "baseline đổi". `B-2` ghi điều này.
+2. **`pending_print` bị xoá, và comment ở `CREATE TABLE pending_print` nói "no cleanup or DELETE path may be added anywhere".** Plan này yêu cầu xoá nó (gate đòi `DELETE FROM pending_print` trong thân phương thức), và tôi làm theo plan, nhưng hai điều này mâu thuẫn chữ-với-chữ. Lập luận cho phía plan: bằng chứng mà comment bảo vệ (phân biệt ảnh đến muộn hợp lệ với ảnh ngoài phiên) chỉ có nghĩa chừng nào khách còn có thể sinh ảnh, mà cutoff tối thiểu 1 ngày xa hơn `expires_at` hàng bậc. Lập luận cho phía comment: nó viết tuyệt đối. Tôi KHÔNG sửa comment. Cần một quyết định của người dùng, ghi trong SUMMARY.
+3. Trong bản copy production có **5 `registration` không có `queue_job` và 1 không có `processed_id`** từ trước khi có STO-03 (đúng loại trạng thái H2 mô tả; `ingestRegistration()` ngăn nó từ giờ). Retention xoá chúng cùng với khách cũ nếu quá cutoff; nó không sửa chúng.
+4. **Tồn dư không đóng được bằng script:** một ảnh về MUỘN cho một job đã bị xoá vẫn có thể `enqueueNotification()` (bảng `notification_record` không có khoá ngoại) và rồi `failed` với `registration not found`. Cutoff tính bằng ngày còn ảnh về tính bằng phút nên nó không xảy ra trong thực tế, nhưng đó là một giới hạn của "script thay vì ràng buộc" (D-09), không phải một lỗi của script.
+
+### Các cửa chặn, đã chạy
+
+| Cửa | Kết quả đo |
+|---|---|
+| thiếu `RETENTION_DAYS` | `RETENTION_DAYS_MISSING`, rc 1, không mở file nào |
+| mặc định (không `RETENTION_APPLY`, hoặc `true`, `1`) | `RETENTION_DRY_RUN`, rc 0, bản copy giữ nguyên 225 và byte-bằng-byte (test) |
+| xoá thật nhắm vào đường dẫn production (so cả đường dẫn lẫn inode, kể cả qua symlink) mà thiếu `RETENTION_CONFIRM_PRODUCTION=yes` | `REFUSING_PRODUCTION`, rc 1 |
+| xoá thật có xác nhận mà không có backup mới hơn 24 giờ | `NO_RECENT_BACKUP`, rc 1 |
+| `RETENTION_DAYS` là 0, phân số, hay rác | `RETENTION_DAYS_INVALID`, rc 1 |
+
+Hai cửa `REFUSING_PRODUCTION` và `NO_RECENT_BACKUP` được thử bằng cách đặt `LOCAL_STORE_PATH` về một bản copy, KHÔNG bằng cách chạy xoá thật vào file production thật.
+
+### Kiểm thử
+
+`test/retention-paired-delete.test.ts` (7 test) và `test/retention-script.test.ts` (6 test), toàn bộ trên `LocalStore` thật trong thư mục tạm. Một phép thử đảo: thay `this.db.transaction` bằng hàm gọi thẳng làm test 7 đỏ (`unprocessed queue_job: expected +0 to be 2`).
+
+**Quyết định:** STO-05 đóng ở mức cơ chế và bằng chứng: `registration` và `queue_job` bị xoá theo cặp cùng ba bảng khoá theo cùng id trong một transaction mỗi lô, và phép SO trên bản copy production cho 84 job mồ côi cùng 74 `registration not found` khi xoá lẻ so với 0 và 0 khi xoá theo cặp; `event_photo` giữ nguyên 23. Việc CHỌN cửa sổ retention và việc BẬT chạy định kỳ chưa được ai quyết, nên script không có mặc định, mặc định chế độ khô, và không có cron nào được cài; đó là `B-2`. Lệnh xoá thật chưa bao giờ chạy trên DB production.

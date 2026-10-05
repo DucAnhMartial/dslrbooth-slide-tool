@@ -40,6 +40,7 @@ cho tới hết QUE-06 (Phase 16). Wave 1-3 service đang DOWN nên Agent chạy
 | # | Việc | Phase | Trạng thái |
 |---|---|---|---|
 | B-1 | OPS-04, tiêu chí 3, nửa "đĩa hoặc host khác" — cấp một `BACKUP_DEST_DIR` trên filesystem khác `/` (đĩa thứ hai, NFS/SMB, hoặc thư mục rsync sang host khác), đặt vào `mirror-request/.env`, chạy lại `npm --prefix mirror-request run db:backup` và xác nhận output in `BACKUP_OFF_DEVICE` thay vì `BACKUP_SAME_DEVICE`. Đo 2026-10-04: host chỉ có `/` (`st_dev` 64768) và `/boot`; đích hiện tại `~/mirror-request-backups` cùng `st_dev` với DB. Chi tiết: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § OPS-04 | 14 | chờ |
+| B-2 | STO-05 — operator chọn một **cửa sổ retention** (`RETENTION_DAYS`, số ngày; script KHÔNG có mặc định và từ chối chạy khi thiếu, `RETENTION_DAYS_MISSING`) và quyết định có bật `npm --prefix mirror-request run db:retention` theo chu kỳ hay không (v1.1 KHÔNG cài cron nào). Cơ chế đã giao và chạy trên bản copy production: mặc định chế độ khô; xoá thật cần `RETENTION_APPLY=yes-delete`, trên DB production cần thêm `RETENTION_CONFIRM_PRODUCTION=yes` và một bản backup mới hơn 24 giờ. Lưu ý trước khi bật trên production: một lần xoá thật đổi baseline § A (`total_retries=98` về 0, `registration`/`queue_job` giảm), nên làm SAU QUE-06 (Phase 16); nó xoá cả `pending_print` (mâu thuẫn với comment của bảng đó, xem SUMMARY 14-07); `event_photo` không bao giờ bị xoá. Chi tiết: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § STO-05 | 14 | chờ |
 
 ## C. Phase bị chặn cứng bởi A
 
