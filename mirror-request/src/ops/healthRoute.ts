@@ -135,6 +135,24 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     warnings.push(`${failed} photo notification(s) have permanently failed after exhausting their retries.`);
   }
 
+  // OBS-03 reverses one argument this file's own history made — see the block
+  // on `photoDelivery` below for the quotation and the reason. The branch sits
+  // HERE, above the `return`, because `status` is computed from
+  // `warnings.length` INSIDE the return block: a push placed after it would add
+  // a line to `warnings` and never move `status` off 'ok'.
+  //
+  // The text is a constant on purpose. There is nothing to interpolate and
+  // nothing that should be: this endpoint carries no guest-identifying data
+  // (header, above), and the one exception it makes is the stuck-booth warning,
+  // which is an exception only because it cannot be acted on without an id.
+  if (!deps.config.NOTIFY_WEBHOOK_URL) {
+    warnings.push(
+      'NOTIFY_WEBHOOK_URL is not configured: no photo is being delivered to anyone. ' +
+        'No notification row is ever created in this state, so the failed count above stays at 0 ' +
+        'and cannot show it. Set NOTIFY_WEBHOOK_URL to a receiver to start delivering.',
+    );
+  }
+
   // A job the booth has held far too long.
   //
   // This replaces a `queue.stalled` check that could never fire: there is no
@@ -167,9 +185,23 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     status: warnings.length === 0 ? 'ok' : 'degraded',
     mode,
     webhookAuth: deps.config.WEBHOOK_HMAC_SECRET ? 'enforced' : 'disabled',
-    // Not a warning. An empty NOTIFY_WEBHOOK_URL is the configured state
-    // after web-slide's retirement, and reporting a deliberate choice as a
-    // fault is how a health page teaches people to ignore it.
+    // OBS-03 reverses the reasoning that used to sit here (Phase 17, D-05).
+    // The comment this replaced said an empty NOTIFY_WEBHOOK_URL was "not a
+    // warning" because, in its words:
+    //
+    //   "reporting a deliberate choice as a fault is how a health page teaches people to ignore it"
+    //
+    // That argument is correct in general. It is still the reason the other
+    // configuration choices in this file do not each get a warning of their
+    // own, and this block is NOT a precedent for reporting every choice as a
+    // fault. It is wrong for this one key because of what the choice does:
+    // sendPhotoLink() returns BEFORE enqueueNotification() when the URL is
+    // empty, so no notification_record row is ever created, `failed` stays 0
+    // forever, and no other surface says that no guest is receiving a photo
+    // (audit H9). A deliberate choice with a silent, guest-facing consequence
+    // is the one case where being quiet is the failure. The warning is pushed
+    // above; this field stays as plain state so a script already reading
+    // `photoDelivery` does not break.
     photoDelivery: deps.config.NOTIFY_WEBHOOK_URL ? 'configured' : 'disabled',
     uptimeSeconds: Math.floor((deps.uptimeSeconds ?? (() => process.uptime()))()),
     boothState: deps.store.getBoothState(),
