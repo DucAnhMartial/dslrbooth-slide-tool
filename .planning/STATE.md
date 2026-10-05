@@ -2,14 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
-current_phase: 14
-current_phase_name: Durability & Integrity
+current_phase: 17
+current_phase_name: Delivery Reliability
+current_plan: 2
 status: executing
 stopped_at: Completed 17-01-PLAN.md
-last_updated: "2026-10-05T05:28:39.054Z"
+last_updated: "2026-10-05T05:30:27.617Z"
 last_activity: 2026-10-05
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: a2b182028718326564abc48a9b5f44b72f683dff
+state_head: 7b1b4a3887c737515721a3fad42fb40ddc4af25b
 progress:
   total_phases: 8
   completed_phases: 0
@@ -631,12 +632,17 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Current Position
 
-Phase: 14 of 20 (Durability & Integrity) — đang thực thi
-Plan: 14-06-PLAN.md (xong) → 14-07-PLAN.md (kế tiếp, wave 6/6)
-Status: Executing phase 14, 6/7 plan xong
-Last activity: 2026-10-05 — 14-06 (STO-03) xong: ingestion nguyên tử, 102 file / 1191 test xanh
+Current Plan: 2
+Total Plans in Phase: 5
 
-Progress: [░░░░░░░░░░] 0% (0/8 phase hoàn tất; phase 14 ở 6/7 plan)
+Phase: 17 of 20 (Delivery Reliability) — đang thực thi
+Status: Ready to execute
+Last activity: 2026-10-05 — 17-01 (OBS-03 + NOT-03) xong: 105 file / 1215 test xanh
+
+Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 1/5 plan)
+
+**Phase 13 treo** ở checkpoint cần người tại máy booth — `.planning/UAT-PENDING-v1.1.md` § A.
+**Phase 14 đóng** 7/7 plan, 6/7 REQ (OPS-04 một phần — § B dòng B-1).
 
 **Phase 13 đang treo** ở checkpoint cần người tại máy booth — xem
 `.planning/UAT-PENDING-v1.1.md` § A. Phase 14, 17, 18 không chờ 13.
