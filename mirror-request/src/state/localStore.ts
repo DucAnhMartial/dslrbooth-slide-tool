@@ -277,6 +277,353 @@ export interface EventSummary {
   updatedAt: number;
 }
 
+/**
+ * notification_record backfill shared by the two migrations that add its
+ * columns. photoUrl was never a persisted column before this phase — it only
+ * ever existed on the wire inside one file_upload WebSocket event and was never
+ * written to queue_job or registration, so a pre-existing non-terminal row has
+ * nothing to recover a photo URL from. Marking it terminal here is the only
+ * honest option; fabricating a placeholder URL would POST a bogus image to the
+ * slideshow. It runs only when a column was actually added by the migration
+ * that calls it, so an already-migrated database is never rescanned (and never
+ * re-fails a legitimately in-flight row) on every boot. No blanket dueAt
+ * backfill is added: this write already makes every matching row terminal, and
+ * terminal rows are never selected by the sweeper's getDueNotifications() query.
+ *
+ * Calling it from both migrations is the same as the old single call guarded by
+ * `notifColumnAdded`: the statement only touches rows that are still
+ * non-terminal with a NULL photoUrl, so the second call finds nothing the first
+ * did not already close.
+ */
+function failNotificationsWithoutPhotoUrl(db: Database.Database): void {
+  db.prepare(
+    `UPDATE notification_record
+     SET status = 'failed', lastError = 'photoUrl unavailable — record predates persisted-queue migration'
+     WHERE photoUrl IS NULL AND status NOT IN ('delivered','failed')`
+  ).run();
+}
+
+/**
+ * STO-04 — the identified, ordered list of schema changes (audit 8.7).
+ *
+ * One entry per ALTER TABLE ... ADD COLUMN: 20, counted on this file (D-12; the
+ * ROADMAP's "15" and the "7" grep hit are not branch counts — see
+ * 14-MEASUREMENTS.md). The order is the order migrate() has always executed
+ * them in. `name` is <table>.<column> so the schema_version table reads without
+ * the code.
+ *
+ * EVERY up() KEEPS ITS `PRAGMA table_info` GUARD, and that is load-bearing, not
+ * leftover. On the production database all 20 columns already exist and
+ * schema_version does not, so the first open calls all 20 up(); an up() with no
+ * guard throws `duplicate column name` and the service cannot open its own
+ * database. The same guards keep migrate() working on every copy an operator
+ * has made at any age (data/backups/ holds files with different column sets and
+ * no schema_version). The list is added ON TOP of the guards; it replaces none.
+ *
+ * Each entry runs in its own transaction together with its schema_version row
+ * (see migrate()). A run cut short leaves a prefix applied and recorded, so the
+ * next boot continues where it stopped; one shared transaction would roll all
+ * 20 back on a failure in the last.
+ *
+ * Additive-only (D-09): no DROP, no table recreate, no UPDATE except the
+ * backfills that were already here.
+ */
+export const MIGRATIONS: ReadonlyArray<{ version: number; name: string; up: (db: Database.Database) => void }> = [
+  {
+    version: 1,
+    name: 'registration.received_at',
+    up: (db) => {
+      const columns = db.prepare('PRAGMA table_info(registration)').all() as Array<{ name: string }>;
+      const hasReceivedAt = columns.some((c) => c.name === 'received_at');
+      if (!hasReceivedAt) {
+        db.exec('ALTER TABLE registration ADD COLUMN received_at INTEGER');
+        db.prepare('UPDATE registration SET received_at = ? WHERE received_at IS NULL').run(Date.now());
+      }
+    },
+  },
+  {
+    // notification_record: D-13. See failNotificationsWithoutPhotoUrl() for the
+    // backfill. The old single `notifColumnAdded` flag spanned the two column
+    // checks; as two versions each one backfills when ITS column was added,
+    // which closes the same set of rows.
+    version: 2,
+    name: 'notification_record.photoUrl',
+    up: (db) => {
+      const notifColumns = db.prepare('PRAGMA table_info(notification_record)').all() as Array<{ name: string }>;
+      const hasPhotoUrl = notifColumns.some((c) => c.name === 'photoUrl');
+      if (!hasPhotoUrl) {
+        db.exec('ALTER TABLE notification_record ADD COLUMN photoUrl TEXT');
+        failNotificationsWithoutPhotoUrl(db);
+      }
+    },
+  },
+  {
+    version: 3,
+    name: 'notification_record.dueAt',
+    up: (db) => {
+      const notifColumns = db.prepare('PRAGMA table_info(notification_record)').all() as Array<{ name: string }>;
+      const hasDueAt = notifColumns.some((c) => c.name === 'dueAt');
+      if (!hasDueAt) {
+        db.exec('ALTER TABLE notification_record ADD COLUMN dueAt INTEGER');
+        failNotificationsWithoutPhotoUrl(db);
+      }
+    },
+  },
+  {
+    // booth_state.current_job_id — D-06's server-held attribution source of
+    // truth for which job currently owns the booth. No backfill: NULL means
+    // "no job owns the booth", which is the correct value for every
+    // pre-existing row. Re-running this on an already-migrated database is a
+    // no-op, proven against a real temp-file database in
+    // local-store-persistence.test.ts, the same way the pending_print table
+    // is proven in plan 07-03.
+    version: 4,
+    name: 'booth_state.current_job_id',
+    up: (db) => {
+      const boothColumns = db.prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>;
+      const hasCurrentJobId = boothColumns.some((c) => c.name === 'current_job_id');
+      if (!hasCurrentJobId) {
+        db.exec('ALTER TABLE booth_state ADD COLUMN current_job_id TEXT');
+      }
+    },
+  },
+  {
+    // booth_state.attempt_open / attempt_no — D11-01 (phase 11). The
+    // persisted "is a capture attempt currently open" flag and its counter,
+    // same row and same restart-survival mechanism as current_job_id above.
+    // NOT NULL DEFAULT 0 is safe for the same reason as event.show_guest_name
+    // below: every pre-existing row reads back as "no open attempt, zero
+    // attempts", which is correct for a database with no attempt in progress
+    // at deploy time. Every REPLACE-style booth_state writer below must name
+    // both columns explicitly — see the writers' own comments.
+    version: 5,
+    name: 'booth_state.attempt_open',
+    up: (db) => {
+      const boothColumns = db.prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>;
+      const hasAttemptOpen = boothColumns.some((c) => c.name === 'attempt_open');
+      if (!hasAttemptOpen) {
+        db.exec('ALTER TABLE booth_state ADD COLUMN attempt_open INTEGER NOT NULL DEFAULT 0');
+      }
+    },
+  },
+  {
+    version: 6,
+    name: 'booth_state.attempt_no',
+    up: (db) => {
+      const boothColumns = db.prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>;
+      const hasAttemptNo = boothColumns.some((c) => c.name === 'attempt_no');
+      if (!hasAttemptNo) {
+        db.exec('ALTER TABLE booth_state ADD COLUMN attempt_no INTEGER NOT NULL DEFAULT 0');
+      }
+    },
+  },
+  {
+    // pending_print.{photo_url, attempt_no, approved_by, approved_at} —
+    // D11-04/D11-05 (phase 11). photo_url is written by the rewritten
+    // onFileUpload() independently of status; attempt_no ties the slot's
+    // composite to the attempt that wrote it (D11-03's stem comparison reads
+    // this rather than re-deriving it); approved_by/approved_at are written
+    // only at finalize (D11-05's audit trail — 'printing' | 'grace' |
+    // 'operator'). All four are nullable with no backfill: NULL is the
+    // correct "not yet known" reading for every pre-existing row, and the
+    // existing three-word `status` vocabulary ('awaiting'/'resolved'/
+    // 'expired') is unchanged by this migration.
+    version: 7,
+    name: 'pending_print.photo_url',
+    up: (db) => {
+      const pendingPrintColumns = db.prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>;
+      if (!pendingPrintColumns.some((c) => c.name === 'photo_url')) {
+        db.exec('ALTER TABLE pending_print ADD COLUMN photo_url TEXT');
+      }
+    },
+  },
+  {
+    version: 8,
+    name: 'pending_print.attempt_no',
+    up: (db) => {
+      const pendingPrintColumns = db.prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>;
+      if (!pendingPrintColumns.some((c) => c.name === 'attempt_no')) {
+        db.exec('ALTER TABLE pending_print ADD COLUMN attempt_no INTEGER');
+      }
+    },
+  },
+  {
+    version: 9,
+    name: 'pending_print.approved_by',
+    up: (db) => {
+      const pendingPrintColumns = db.prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>;
+      if (!pendingPrintColumns.some((c) => c.name === 'approved_by')) {
+        db.exec('ALTER TABLE pending_print ADD COLUMN approved_by TEXT');
+      }
+    },
+  },
+  {
+    version: 10,
+    name: 'pending_print.approved_at',
+    up: (db) => {
+      const pendingPrintColumns = db.prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>;
+      if (!pendingPrintColumns.some((c) => c.name === 'approved_at')) {
+        db.exec('ALTER TABLE pending_print ADD COLUMN approved_at INTEGER');
+      }
+    },
+  },
+  {
+    // event.show_guest_name / event.hero_enabled — D9-04/D9-05. Phase 8
+    // shipped `event` with zero ALTER TABLE, and that fact was used as
+    // deployment-safety evidence during the Phase 8 cutover; this is the
+    // first one against a table that may already hold live, populated rows
+    // on a running production database. Both columns are additive, NOT NULL,
+    // and DEFAULT 1 — SQLite accepts a NOT NULL ADD COLUMN precisely because
+    // a DEFAULT is supplied, so every pre-existing row reads back as ON
+    // (today's behaviour) with no backfill statement required. No DROP, no
+    // table recreate: this is the same `PRAGMA table_info` + conditional
+    // `ALTER TABLE ADD COLUMN` idiom as the three migrations above, applied
+    // to a second existing table for the first time.
+    version: 11,
+    name: 'event.show_guest_name',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      const hasShowGuestName = eventColumns.some((c) => c.name === 'show_guest_name');
+      if (!hasShowGuestName) {
+        db.exec('ALTER TABLE event ADD COLUMN show_guest_name INTEGER NOT NULL DEFAULT 1');
+      }
+    },
+  },
+  {
+    version: 12,
+    name: 'event.hero_enabled',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      const hasHeroEnabled = eventColumns.some((c) => c.name === 'hero_enabled');
+      if (!hasHeroEnabled) {
+        db.exec('ALTER TABLE event ADD COLUMN hero_enabled INTEGER NOT NULL DEFAULT 1');
+      }
+    },
+  },
+  {
+    // event.background_overlay — CMS-10. Same additive idiom, and the DEFAULT
+    // is the value both screens previously hard-coded, so every existing row
+    // reads back as exactly what it rendered a moment before this ran.
+    version: 13,
+    name: 'event.background_overlay',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'background_overlay')) {
+        db.exec('ALTER TABLE event ADD COLUMN background_overlay INTEGER NOT NULL DEFAULT 72');
+      }
+    },
+  },
+  {
+    version: 14,
+    name: 'event.guest_name_template',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'guest_name_template')) {
+        db.exec("ALTER TABLE event ADD COLUMN guest_name_template TEXT NOT NULL DEFAULT '{guest_name}'");
+      }
+    },
+  },
+  {
+    version: 15,
+    name: 'event.caption_position',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'caption_position')) {
+        db.exec("ALTER TABLE event ADD COLUMN caption_position TEXT NOT NULL DEFAULT 'bottom-left'");
+      }
+    },
+  },
+  {
+    version: 16,
+    name: 'event.photo_fit',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'photo_fit')) {
+        db.exec("ALTER TABLE event ADD COLUMN photo_fit TEXT NOT NULL DEFAULT 'contain'");
+      }
+    },
+  },
+  {
+    version: 17,
+    name: 'event.custom_css',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'custom_css')) {
+        db.exec("ALTER TABLE event ADD COLUMN custom_css TEXT NOT NULL DEFAULT ''");
+      }
+    },
+  },
+  {
+    version: 18,
+    name: 'event.caption_mode',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'caption_mode')) {
+        db.exec("ALTER TABLE event ADD COLUMN caption_mode TEXT NOT NULL DEFAULT 'sequential'");
+      }
+    },
+  },
+  {
+    // event.caption_items — D999.2-01/D999.2-03. The ADD COLUMN and the
+    // backfill live in ONE guard on purpose: the column is what records that
+    // the backfill already ran, so migrate() is idempotent without a version
+    // table. Splitting them would re-derive the list on every boot and
+    // silently discard whatever the operator had since edited.
+    //
+    // (STO-04 added a version table, and the sentence above still holds: the
+    // guard stays, because on the production database the column exists and
+    // schema_version does not, so the first open calls this up() once more.)
+    //
+    // The backfill reproduces the screen rather than the storage: each
+    // non-empty trimmed line becomes one item IN ORDER, inheriting the row's
+    // own caption_position, so an operator who never opens the new form sees
+    // no pixel change. guest_name_template is deliberately left intact — this
+    // file's migrations are additive-only (see migrate()'s header), and the
+    // column is still the documented fallback for an empty list.
+    version: 19,
+    name: 'event.caption_items',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'caption_items')) {
+        db.exec("ALTER TABLE event ADD COLUMN caption_items TEXT NOT NULL DEFAULT '[]'");
+        const rows = db
+          .prepare('SELECT id, guest_name_template, caption_position FROM event')
+          .all() as Array<{ id: string; guest_name_template: string | null; caption_position: string | null }>;
+        const write = db.prepare('UPDATE event SET caption_items = ? WHERE id = ?');
+        for (const row of rows) {
+          const items: CaptionItem[] = (row.guest_name_template ?? '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((text) => ({
+              text,
+              enabled: true,
+              weight: 1,
+              position: normaliseCaptionPosition(row.caption_position) ?? DEFAULT_EVENT_CONFIG.captionPosition,
+            }));
+          if (items.length > 0) write.run(JSON.stringify(items), row.id);
+        }
+      }
+    },
+  },
+  {
+    // event_photo.image_url — the file behind dslrBooth's share page. See the
+    // CREATE TABLE above for why one URL could not serve both the guest's
+    // notification and the wall's <img src>. NULLABLE with no default, so an
+    // existing row keeps its share URL and resolves to null here, which every
+    // display projection reads as "fall back to photo_url" — i.e. exactly the
+    // behaviour that database had a moment before this ran.
+    version: 20,
+    name: 'event_photo.image_url',
+    up: (db) => {
+      const photoColumns = db.prepare("PRAGMA table_info('event_photo')").all() as Array<{ name: string }>;
+      if (!photoColumns.some((c) => c.name === 'image_url')) {
+        db.exec('ALTER TABLE event_photo ADD COLUMN image_url TEXT');
+      }
+    },
+  },
+];
+
 export class LocalStore {
   private db: Database.Database;
 
@@ -542,6 +889,27 @@ export class LocalStore {
         previous_json TEXT,
         updated_at    TEXT NOT NULL DEFAULT 'now'
       );
+
+      -- schema_version — STO-04 (audit 8.7). Before this table nobody could
+      -- answer "which version is this database at" except by reading all of
+      -- migrate(). One row per applied MIGRATIONS entry: version is the
+      -- PRIMARY KEY so a version cannot be written twice; name is
+      -- <table>.<column> so SELECT * FROM schema_version is readable without
+      -- opening the code; applied_at is epoch ms and is DATA, which is why a
+      -- second migrate() must never rewrite it (the "second run changes zero
+      -- bytes" criterion is measured by hash over exactly this table).
+      --
+      -- It is created HERE, before migrate(), because migrate() reads it.
+      -- bootstrap() itself is deliberately NOT a versioned step: it is
+      -- declarative CREATE TABLE IF NOT EXISTS, idempotent by construction, and
+      -- moving it into a version list would be a recreate-shaped change that
+      -- D-09 forbids. schema_version versions the ALTERs, not the table
+      -- declarations.
+      CREATE TABLE IF NOT EXISTS schema_version (
+        version    INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        applied_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -600,186 +968,37 @@ export class LocalStore {
     `);
   }
 
+  /**
+   * Applies every entry of MIGRATIONS not yet recorded in schema_version, in
+   * order, one transaction per entry (see MIGRATIONS for why).
+   *
+   * Additive-only migrations. This database file carries live operational
+   * data that D-14 says only the operator may delete, so migrations here
+   * must never drop or recreate a table — only add columns and backfill.
+   *
+   * The version list is an ADDITION to the `PRAGMA table_info` guards inside
+   * each up(), not a replacement for them.
+   */
   migrate(): void {
-    // Additive-only migrations. This database file carries live operational
-    // data that D-14 says only the operator may delete, so migrations here
-    // must never drop or recreate a table — only add columns and backfill.
-    const columns = this.db.prepare('PRAGMA table_info(registration)').all() as Array<{ name: string }>;
-    const hasReceivedAt = columns.some((c) => c.name === 'received_at');
-    if (!hasReceivedAt) {
-      this.db.exec('ALTER TABLE registration ADD COLUMN received_at INTEGER');
-      this.db.prepare('UPDATE registration SET received_at = ? WHERE received_at IS NULL').run(Date.now());
-    }
-
-    // notification_record: D-13. photoUrl was never a persisted column
-    // before this phase — it only ever existed on the wire inside one
-    // file_upload WebSocket event and was never written to queue_job or
-    // registration, so a pre-existing non-terminal row has nothing to
-    // recover a photo URL from. Marking it terminal here is the only honest
-    // option; fabricating a placeholder URL would POST a bogus image to the
-    // slideshow. The backfill runs only when a column was actually added
-    // this call, so an already-migrated database is never rescanned (and
-    // never re-fails a legitimately in-flight row) on every boot. No blanket
-    // dueAt backfill is added: the status write above already makes every
-    // matching row terminal, and terminal rows are never selected by the
-    // sweeper's getDueNotifications() query.
-    const notifColumns = this.db.prepare('PRAGMA table_info(notification_record)').all() as Array<{ name: string }>;
-    const hasPhotoUrl = notifColumns.some((c) => c.name === 'photoUrl');
-    const hasDueAt = notifColumns.some((c) => c.name === 'dueAt');
-    let notifColumnAdded = false;
-    if (!hasPhotoUrl) {
-      this.db.exec('ALTER TABLE notification_record ADD COLUMN photoUrl TEXT');
-      notifColumnAdded = true;
-    }
-    if (!hasDueAt) {
-      this.db.exec('ALTER TABLE notification_record ADD COLUMN dueAt INTEGER');
-      notifColumnAdded = true;
-    }
-    if (notifColumnAdded) {
-      this.db.prepare(
-        `UPDATE notification_record
-         SET status = 'failed', lastError = 'photoUrl unavailable — record predates persisted-queue migration'
-         WHERE photoUrl IS NULL AND status NOT IN ('delivered','failed')`
-      ).run();
-    }
-
-    // booth_state.current_job_id — D-06's server-held attribution source of
-    // truth for which job currently owns the booth. No backfill: NULL means
-    // "no job owns the booth", which is the correct value for every
-    // pre-existing row. Re-running this on an already-migrated database is a
-    // no-op, proven against a real temp-file database in
-    // local-store-persistence.test.ts, the same way the pending_print table
-    // is proven in plan 07-03.
-    const boothColumns = this.db.prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>;
-    const hasCurrentJobId = boothColumns.some((c) => c.name === 'current_job_id');
-    if (!hasCurrentJobId) {
-      this.db.exec('ALTER TABLE booth_state ADD COLUMN current_job_id TEXT');
-    }
-
-    // booth_state.attempt_open / attempt_no — D11-01 (phase 11). The
-    // persisted "is a capture attempt currently open" flag and its counter,
-    // same row and same restart-survival mechanism as current_job_id above.
-    // NOT NULL DEFAULT 0 is safe for the same reason as event.show_guest_name
-    // below: every pre-existing row reads back as "no open attempt, zero
-    // attempts", which is correct for a database with no attempt in progress
-    // at deploy time. Every REPLACE-style booth_state writer below must name
-    // both columns explicitly — see the writers' own comments.
-    const hasAttemptOpen = boothColumns.some((c) => c.name === 'attempt_open');
-    if (!hasAttemptOpen) {
-      this.db.exec('ALTER TABLE booth_state ADD COLUMN attempt_open INTEGER NOT NULL DEFAULT 0');
-    }
-    const hasAttemptNo = boothColumns.some((c) => c.name === 'attempt_no');
-    if (!hasAttemptNo) {
-      this.db.exec('ALTER TABLE booth_state ADD COLUMN attempt_no INTEGER NOT NULL DEFAULT 0');
-    }
-
-    // pending_print.{photo_url, attempt_no, approved_by, approved_at} —
-    // D11-04/D11-05 (phase 11). photo_url is written by the rewritten
-    // onFileUpload() independently of status; attempt_no ties the slot's
-    // composite to the attempt that wrote it (D11-03's stem comparison reads
-    // this rather than re-deriving it); approved_by/approved_at are written
-    // only at finalize (D11-05's audit trail — 'printing' | 'grace' |
-    // 'operator'). All four are nullable with no backfill: NULL is the
-    // correct "not yet known" reading for every pre-existing row, and the
-    // existing three-word `status` vocabulary ('awaiting'/'resolved'/
-    // 'expired') is unchanged by this migration.
-    const pendingPrintColumns = this.db.prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>;
-    if (!pendingPrintColumns.some((c) => c.name === 'photo_url')) {
-      this.db.exec('ALTER TABLE pending_print ADD COLUMN photo_url TEXT');
-    }
-    if (!pendingPrintColumns.some((c) => c.name === 'attempt_no')) {
-      this.db.exec('ALTER TABLE pending_print ADD COLUMN attempt_no INTEGER');
-    }
-    if (!pendingPrintColumns.some((c) => c.name === 'approved_by')) {
-      this.db.exec('ALTER TABLE pending_print ADD COLUMN approved_by TEXT');
-    }
-    if (!pendingPrintColumns.some((c) => c.name === 'approved_at')) {
-      this.db.exec('ALTER TABLE pending_print ADD COLUMN approved_at INTEGER');
-    }
-
-    // event.show_guest_name / event.hero_enabled — D9-04/D9-05. Phase 8
-    // shipped `event` with zero ALTER TABLE, and that fact was used as
-    // deployment-safety evidence during the Phase 8 cutover; this is the
-    // first one against a table that may already hold live, populated rows
-    // on a running production database. Both columns are additive, NOT NULL,
-    // and DEFAULT 1 — SQLite accepts a NOT NULL ADD COLUMN precisely because
-    // a DEFAULT is supplied, so every pre-existing row reads back as ON
-    // (today's behaviour) with no backfill statement required. No DROP, no
-    // table recreate: this is the same `PRAGMA table_info` + conditional
-    // `ALTER TABLE ADD COLUMN` idiom as the three migrations above, applied
-    // to a second existing table for the first time.
-    const eventColumns = this.db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
-    const hasShowGuestName = eventColumns.some((c) => c.name === 'show_guest_name');
-    const hasHeroEnabled = eventColumns.some((c) => c.name === 'hero_enabled');
-    if (!hasShowGuestName) {
-      this.db.exec('ALTER TABLE event ADD COLUMN show_guest_name INTEGER NOT NULL DEFAULT 1');
-    }
-    if (!hasHeroEnabled) {
-      this.db.exec('ALTER TABLE event ADD COLUMN hero_enabled INTEGER NOT NULL DEFAULT 1');
-    }
-    // event.background_overlay — CMS-10. Same additive idiom, and the DEFAULT
-    // is the value both screens previously hard-coded, so every existing row
-    // reads back as exactly what it rendered a moment before this ran.
-    if (!eventColumns.some((c) => c.name === 'background_overlay')) {
-      this.db.exec('ALTER TABLE event ADD COLUMN background_overlay INTEGER NOT NULL DEFAULT 72');
-    }
-    if (!eventColumns.some((c) => c.name === 'guest_name_template')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN guest_name_template TEXT NOT NULL DEFAULT '{guest_name}'");
-    }
-    if (!eventColumns.some((c) => c.name === 'caption_position')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN caption_position TEXT NOT NULL DEFAULT 'bottom-left'");
-    }
-    if (!eventColumns.some((c) => c.name === 'photo_fit')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN photo_fit TEXT NOT NULL DEFAULT 'contain'");
-    }
-    if (!eventColumns.some((c) => c.name === 'custom_css')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN custom_css TEXT NOT NULL DEFAULT ''");
-    }
-    if (!eventColumns.some((c) => c.name === 'caption_mode')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN caption_mode TEXT NOT NULL DEFAULT 'sequential'");
-    }
-    // event.caption_items — D999.2-01/D999.2-03. The ADD COLUMN and the
-    // backfill live in ONE guard on purpose: the column is what records that
-    // the backfill already ran, so migrate() is idempotent without a version
-    // table. Splitting them would re-derive the list on every boot and
-    // silently discard whatever the operator had since edited.
-    //
-    // The backfill reproduces the screen rather than the storage: each
-    // non-empty trimmed line becomes one item IN ORDER, inheriting the row's
-    // own caption_position, so an operator who never opens the new form sees
-    // no pixel change. guest_name_template is deliberately left intact — this
-    // file's migrations are additive-only (see migrate()'s header), and the
-    // column is still the documented fallback for an empty list.
-    if (!eventColumns.some((c) => c.name === 'caption_items')) {
-      this.db.exec("ALTER TABLE event ADD COLUMN caption_items TEXT NOT NULL DEFAULT '[]'");
-      const rows = this.db
-        .prepare('SELECT id, guest_name_template, caption_position FROM event')
-        .all() as Array<{ id: string; guest_name_template: string | null; caption_position: string | null }>;
-      const write = this.db.prepare('UPDATE event SET caption_items = ? WHERE id = ?');
-      for (const row of rows) {
-        const items: CaptionItem[] = (row.guest_name_template ?? '')
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((text) => ({
-            text,
-            enabled: true,
-            weight: 1,
-            position: normaliseCaptionPosition(row.caption_position) ?? DEFAULT_EVENT_CONFIG.captionPosition,
-          }));
-        if (items.length > 0) write.run(JSON.stringify(items), row.id);
-      }
-    }
-
-    // event_photo.image_url — the file behind dslrBooth's share page. See the
-    // CREATE TABLE above for why one URL could not serve both the guest's
-    // notification and the wall's <img src>. NULLABLE with no default, so an
-    // existing row keeps its share URL and resolves to null here, which every
-    // display projection reads as "fall back to photo_url" — i.e. exactly the
-    // behaviour that database had a moment before this ran.
-    const photoColumns = this.db.prepare("PRAGMA table_info('event_photo')").all() as Array<{ name: string }>;
-    if (!photoColumns.some((c) => c.name === 'image_url')) {
-      this.db.exec('ALTER TABLE event_photo ADD COLUMN image_url TEXT');
+    const applied = new Set(
+      (this.db.prepare('SELECT version FROM schema_version').all() as Array<{ version: number }>).map((r) => r.version),
+    );
+    const record = this.db.prepare('INSERT OR IGNORE INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)');
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      // up() and its schema_version row commit together or not at all, so there
+      // is no "column added, version not written" state (the next boot would
+      // throw duplicate column name) and no "version written, column missing"
+      // state (the next boot would skip a migration that never ran).
+      // immediate() takes the write lock before the first statement, so the
+      // guard read inside up() and the ALTER that follows it cannot be split by
+      // a second process opening the same file.
+      this.db
+        .transaction(() => {
+          migration.up(this.db);
+          record.run(migration.version, migration.name, Date.now());
+        })
+        .immediate();
     }
   }
 

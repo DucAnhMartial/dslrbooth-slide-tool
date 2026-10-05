@@ -49,6 +49,11 @@ describe('LocalStore — event.show_guest_name / event.hero_enabled migration (D
   function rebuildAsPrePhaseEventTable(): void {
     const raw = new Database(dbPath);
     raw.exec('DROP TABLE event');
+    // STO-04: schema_version records which migrations ran, and this helper rolls
+    // `event` back to a shape from before several of them. A database that old
+    // has no version rows for those columns, so forget them too — otherwise
+    // migrate() correctly skips versions it believes are already applied.
+    raw.exec("DELETE FROM schema_version WHERE name LIKE 'event.%'");
     raw.exec(`
       CREATE TABLE event (
         id                TEXT PRIMARY KEY,
