@@ -70,7 +70,45 @@ Ngày đo: 2026-10-05. Cấu hình đổi ở `src/config.ts`; `notificationServ
 
 ## NOT-04 — LIMIT của sweep (17-02)
 
-Chưa đo — 17-02 sẽ điền mục này.
+Ngày đo: 2026-10-05. Phần store của NOT-04, CMS-08, OBS-01 và OBS-02 nằm trong `localStore.ts`; đây là plan duy nhất của phase này thêm SQL. Ba mệnh đề `WHERE` của `enqueueNotification()`, `getDueNotifications()` và `claimNotification()` **không đổi một ký tự** (`LIMIT ?` và `ORDER BY` được thêm bên ngoài mệnh đề `WHERE`).
+
+### `LIMIT` của một vòng sweep
+
+| | Trước | Sau |
+|---|---|---|
+| SQL | `ORDER BY dueAt ASC`, không `LIMIT` | `ORDER BY attempts ASC, dueAt ASC LIMIT ?` |
+| `NOTIFY_SWEEP_LIMIT` | không có | 5 (khai ở 17-01, đọc ở `NotificationService`, không bao giờ ở `localStore.ts`) |
+| Chặn trên một vòng với receiver treo | 20 dòng × 10 s = **200 s** (audit M6) | 5 × 10 s = **50 s** |
+| Limit vô nghĩa (`0`, `-3`, `NaN`, `Infinity`, `undefined`) | không áp dụng | kẹp về 1, không bao giờ bỏ `LIMIT` |
+
+Đo trên `LocalStore` thật + `http.Server` thật ở `127.0.0.1` nhận request và không bao giờ trả lời (`test/notification-sweep-limit.test.ts`, test 3): 20 dòng đến hạn, `sweepLimit: 5`, `fetchTimeoutMs: 60` → receiver nhận đúng **5** request (không phải 20), mười lăm dòng còn lại giữ nguyên `attempts = 0`. Thời gian vòng đo được ~300-360 ms (5 × 60 ms cộng ghi SQLite mỗi dòng); không giới hạn sẽ là 20 × 60 = 1200 ms. Đây là phép đo thời gian thật trên loopback, **không phải** quan sát trên production (production không có receiver).
+
+`attempts ASC` đứng trước `dueAt ASC`: với `ORDER BY dueAt ASC` thuần, một dòng `attempts = 0` của khách vừa chụp đứng thứ 21/21 sau 20 dòng đã retry hai lần với `dueAt` cũ hơn và không nằm trong 5 dòng đầu; với thứ tự mới nó đứng đầu (test 4, và nó đỏ khi đổi lại thứ tự — đã thử). Không starvation (test 5): khi nhóm `attempts = 0` đã backoff, vòng kế tiếp phục vụ nhóm `attempts = 2`, rồi nửa còn lại.
+
+Đánh đổi đã chấp nhận: thứ tự mới làm SQLite không dùng `idx_notification_status_due` cho bước sắp xếp. Chặn trên của chi phí là tập các dòng **non-terminal đã đến hạn** (mệnh đề `WHERE` lọc dòng terminal TRƯỚC khi sắp), tức bị chặn bởi số khách đang chờ gửi chứ không phải tuổi của bảng; vì vậy không thêm index `(status, attempts, dueAt)`.
+
+### Bốn con số đối chiếu (nửa store — 17-04 sẽ đo lại qua `/health`)
+
+Bản copy tạo bằng **chính script của 14-01**, không `cp`:
+
+`BACKUP_SOURCE_PATH=/opt/mirror_request_dslrobooth/mirror-request/data/extension-service.sqlite BACKUP_DEST_DIR=<workdir>/db BACKUP_KEEP_COUNT=1 npm --prefix mirror-request run db:backup`
+
+(`<workdir>` là `mktemp -d /tmp/p17-obs-XXXXXX`, ngoài repo và ngoài `data/backups/`; log `BACKUP_OK ... 196608`, `RESTORE_DRILL_OK`; `BACKUP_SAME_DEVICE` là cảnh báo cố hữu của OPS-04, không phải lỗi của phép đo này.) Bản copy được mở bằng một `LocalStore` rồi chạy bốn phép đọc, mỗi cửa sổ một hàng. Cùng mã, cùng dữ liệu:
+
+| Cửa sổ | `completed` thiếu `notification_record` | `completed` thiếu `event_photo` | `pending_print` `resolved` + `photo_url IS NULL` | `completed` có `completed_at IS NULL` |
+|---|---|---|---|---|
+| Phủ dữ liệu 2026-08 (`completed_at` từ 1786031126865 đến 1787311077626, lùi/tiến thêm 1 ngày) | **33** | **20** | **12** | **0** |
+| Mặc định của production hôm nay (`fromMs = now - 86_400_000`, `toMs = now - 300_000`, tức 24 giờ lùi, 5 phút grace) | **0** | **0** | **0** | **0** |
+
+Hàng thứ hai là bằng chứng của D-06: 33 job lịch sử không ghim `/health` ở `degraded`, vì cửa sổ có cả hai cận (24 giờ lùi, 5 phút grace). 33 khớp audit H9 (42 job `completed` trừ 9 có `notification_record` = 33, audit dòng 1384) và 12 khớp tử số của "12/49" ở audit C4′. Tôi **không** tìm thấy một số của audit để đối chiếu với 20 (thiếu `event_photo`), nên không khẳng định nó khớp. `EXPLAIN QUERY PLAN` trên bản copy (đo lại lần hai sau khi đổi index sang partial, xem dưới; số 33/20/12/0 và 0/0/0/0 giống hệt lần đầu): `SEARCH j USING COVERING INDEX idx_queue_job_status_completed_at (status=? AND completed_at>? AND completed_at<?)` cho phép đọc có cửa sổ, và `SEARCH queue_job USING COVERING INDEX idx_queue_job_status_completed_at (status=? AND completed_at=?)` cho phép đọc thứ tư — index mới được dùng.
+
+**Index là PARTIAL (`WHERE status = 'completed'`), và đó là điều đo được chứ không phải thiết kế trước.** Bản đầu là `(status, completed_at)` thuần như plan viết. Chạy cả suite thì `test/queue-length-count.test.ts` ("reads through the index rather than scanning the table") đỏ: `SELECT COUNT(*) FROM queue_job WHERE status = 'queued'` — truy vấn của nhịp 4 Hz — đã chuyển sang `idx_queue_job_status_completed_at`, vì nó là một index *covering* thứ hai cùng cột dẫn `status`. Cùng chi phí (vẫn `SEARCH`, không `SCAN`) nhưng là một đổi kế hoạch trên truy vấn nóng nhất của service do một index thêm cho truy vấn mỗi phút. Giới hạn vào dòng `completed` thì nó không thể phục vụ truy vấn nào không nói `status = 'completed'`: kế hoạch của `count queued`, `next queued`, `queued list` và `position` đo lại đều vẫn dùng `idx_queue_job_status_queued_at`, như trước. Index partial cũng nhỏ hơn và không tốn công ghi cho các chuyển trạng thái `queued`/`in_progress` mà đường 4 Hz ghi.
+
+Chỉ ghi số đếm; bản copy mang đầy đủ PII của 225 khách và đã **xoá** khi xong (`/tmp/p17-obs-*` không còn). DB gốc: `.sqlite` 196608 byte, `-wal` 0 byte, `data/backups/` 23 file — không đổi.
+
+**Phát hiện đo được nên ghi.** Một mutation trên mã thật đã thử cho từng khẳng định: bỏ cận trên, bỏ cận dưới, mở `status` sang `failed/no_photo/queued`, bỏ `photo_url IS NULL`, bỏ index — mỗi lần đúng test liên quan đỏ. Riêng bài học của 17-01 (test claim chéo không bắt được `status IN` bị nới vì `dueAt <= ?` chặn trước): test 6b của `notification-operator-requeue.test.ts` kéo `dueAt` của dòng đã `delivered` về quá khứ giữa hai sweep, và nới `claimNotification()` thêm `'delivered'` làm nó đỏ — đã thử.
+
+**Quyết định:** `LIMIT ?` vô điều kiện (5 mặc định) thay cho truy vấn không giới hạn: một vòng sweep với receiver treo bị chặn ở 50 giây, không phải 200, và dòng `attempts = 0` đi trước. Cửa sổ đối chiếu mặc định của 17-04 là 24 giờ lùi / 5 phút grace; cả hai cận nằm trong `WHERE`. `idx_queue_job_status_completed_at` nằm trong `createIndexes()`; không thêm index cho `pending_print`, không thêm cột, `MIGRATIONS` còn 20 entry.
 
 ## OBS-01/OBS-02 — đối chiếu trên bản copy (17-04)
 

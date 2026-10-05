@@ -936,8 +936,9 @@ export class LocalStore {
    * and reversible, so this respects D-14's never-destroy rule: no DROP, no
    * table recreate, no data touched.
    *
-   * Each of the four exists because a query on the 4 Hz display path, the
-   * 4 Hz queue tick or the 3-second notification sweep would otherwise scan a table that grows for
+   * Each of the five exists because a query on the 4 Hz display path, the
+   * 4 Hz queue tick, the 3-second notification sweep or the once-a-minute
+   * /health reconciliation would otherwise scan a table that grows for
    * the whole event and is never trimmed — D-11 forbids automatic expiry on
    * `event_photo`, so it only ever gets longer.
    */
@@ -973,6 +974,33 @@ export class LocalStore {
       -- same query shape. Without it the gate is a table scan 4 times a second.
       CREATE INDEX IF NOT EXISTS idx_pending_print_status_expires
         ON pending_print (status, expires_at);
+
+      -- OBS-01: the /health reconciliation reads: WHERE status = 'completed'
+      -- AND completed_at BETWEEN ? AND ?, run on every /health call — once a
+      -- minute through the OPS-02 watchdog — against queue_job, which grows for
+      -- the whole life of the system. Leading column is the equality predicate
+      -- (status), trailing column the range predicate (completed_at): the order
+      -- idx_notification_status_due and idx_pending_print_status_expires use for
+      -- the same query shape. This is an additive index, not a column, so it
+      -- belongs here and not in MIGRATIONS (D-04 is about columns).
+      --
+      -- PARTIAL (WHERE status = 'completed') on purpose, and measured to need
+      -- it: as a plain (status, completed_at) index it became a second
+      -- COVERING index with the same leading column, and the planner switched
+      -- getQueueLength() — the 4 Hz queue tick's COUNT(*) WHERE status =
+      -- 'queued' — onto it, away from idx_queue_job_status_queued_at, which
+      -- test/queue-length-count.test.ts pins by name. Same cost, but a change
+      -- to the hottest query in the service made by an index that was added for
+      -- a once-a-minute one. Restricted to completed rows it cannot serve any
+      -- query that does not say status = 'completed', so every existing plan is
+      -- exactly what it was, and it is also smaller and costs nothing on the
+      -- queued/in_progress transitions the 4 Hz path writes.
+      -- Deliberately NO index on pending_print (status, resolved_at) for the
+      -- sibling query: that table is bounded by its retention pair (14-07,
+      -- STO-05) and held 49 rows when measured, so the "grows for the whole
+      -- event" condition in the header above does not hold for it.
+      CREATE INDEX IF NOT EXISTS idx_queue_job_status_completed_at
+        ON queue_job (status, completed_at) WHERE status = 'completed';
     `);
   }
 
@@ -1713,6 +1741,75 @@ export class LocalStore {
       .prepare('SELECT status, COUNT(*) AS n FROM notification_record GROUP BY status')
       .all() as Array<{ status: string; n: number }>;
     return Object.fromEntries(rows.map((r) => [r.status, r.n]));
+  }
+
+  // OBS-01 / OBS-02 (audit H9): the first place the system compares what
+  // queue_job, notification_record, event_photo and pending_print each say
+  // about the same guest. `completed` is the server's claim about itself; these
+  // four reads are the check on that claim.
+  //
+  // The window [fromMs, toMs] is REQUIRED and lives INSIDE the WHERE, not in an
+  // `if` at the caller — the discipline getRecentSessionDurationsMs() above
+  // states: the query cannot run without its WHERE, whereas a later edit can
+  // delete an `if`. There is no overload without a window, and no default.
+  // Both bounds earn their place, for opposite reasons. The upper bound keeps a
+  // guest who finished a moment ago, whose notification or photo is still on its
+  // way down the async chain, from raising a false alarm. The lower bound keeps
+  // history from pinning the answer above zero for ever (D-06): a health page
+  // that is always red teaches people to stop reading it.
+  //
+  // `status = 'completed'` is the exclusion, not one filter among several:
+  // completeJob() and promoteNoPhotoToCompleted() are the only writers of that
+  // status, each guarded on the one status it may overwrite, so a failed,
+  // no_photo or still-running job cannot be counted here.
+  //
+  // Epoch ms against epoch ms: queue_job.completed_at and
+  // pending_print.resolved_at are both ms. notification_record.updatedAt is an
+  // ISO string and is deliberately not compared with either.
+  countCompletedWithoutNotification(fromMs: number, toMs: number): number {
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM queue_job j
+      WHERE j.status = 'completed'
+        AND j.completed_at >= ?
+        AND j.completed_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM notification_record nr WHERE nr.jobId = j.id)
+    `).get(fromMs, toMs) as { n: number };
+    return row.n;
+  }
+
+  countCompletedWithoutEventPhoto(fromMs: number, toMs: number): number {
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM queue_job j
+      WHERE j.status = 'completed'
+        AND j.completed_at >= ?
+        AND j.completed_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM event_photo ep WHERE ep.jobId = j.id)
+    `).get(fromMs, toMs) as { n: number };
+    return row.n;
+  }
+
+  countResolvedPendingPrintsWithoutPhotoUrl(fromMs: number, toMs: number): number {
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM pending_print
+      WHERE status = 'resolved'
+        AND photo_url IS NULL
+        AND resolved_at >= ?
+        AND resolved_at <= ?
+    `).get(fromMs, toMs) as { n: number };
+    return row.n;
+  }
+
+  // The fail-closed gate for the three windowed reads above. A `completed` job
+  // whose completed_at is NULL lies inside no window at all, so without this
+  // count those three would silently skip exactly the rows that cannot be
+  // observed. Measured on production 2026-10-05: 0 rows, so today this is 0 —
+  // and the day it is not, that is something to report, not to hide. Takes no
+  // window on purpose: a row with no time has none to fall in.
+  countCompletedWithUnknownCompletionTime(): number {
+    const row = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM queue_job WHERE status = 'completed' AND completed_at IS NULL"
+    ).get() as { n: number };
+    return row.n;
   }
 
   // D-02's poisoned-sample exclusion, expressed structurally. The
