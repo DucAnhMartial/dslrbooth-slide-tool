@@ -184,3 +184,39 @@ Câu "thừa ~8.400 lần" của audit § 8 tương ứng với 141 / 0,0167 ≈
 Thứ đo được ở đây là `PRAGMA synchronous = 2` qua kết nối của `LocalStore`, và một tỉ số thông lượng FULL/NORMAL trên một microbenchmark. Nó KHÔNG phải một phép thử mất điện end-to-end: SQLite giờ phát lệnh fsync ở mỗi commit, còn điều gì xảy ra bên dưới (hành vi barrier của LVM trên `/dev/mapper/ubuntu--vg-ubuntu--lv`, cache ghi của đĩa ảo, hypervisor) nằm ngoài những gì host này quan sát được và KHÔNG được kiểm trong phase này. Microbenchmark cũng chỉ đo ba câu lệnh ghi trên một host đang có tải nền, không đo service chịu được bao nhiêu khách/giây khi có đủ poller, notification sweep, display feed và một Agent đang nối.
 
 **Quyết định:** STO-02 đóng ở mức SQLite: `LocalStore` mở kết nối với `synchronous = 2` trên file đã ở WAL, có test và có control chứng minh phép đo thấy được sự khác biệt. Chi phí đã đo: thông lượng ba-câu-lệnh-rời giảm còn khoảng 0,66 so với NORMAL cùng ngày (43,6 so với 65,9 đăng ký/giây, trung vị 5 vòng), tức vẫn thừa ~2.600 lần so với ~60 khách/giờ của máy ảnh (không dưới ~1.050 lần ở điều kiện xấu nhất đã đo), nên luận điểm kiến trúc của audit § 8 đứng vững với con số mới thay cho ~8.400. Không tuyên bố an toàn trước mất điện end-to-end; việc kiểm barrier của tầng LVM bên dưới vẫn mở và không thuộc phase này. 14-06 phải đo lại thông lượng ở hình dạng một-transaction.
+
+## STO-04 — schema_version và migration có định danh
+
+Ngày đo: 2026-10-05 (UTC). Máy: host production Linux, user `tsd`. Task 1 chỉ ĐẾM trên `mirror-request/src/state/localStore.ts` (2142 dòng ở HEAD `8cb848c`; plan ghi 2064 dòng, tệp đã dài thêm ở 14-03/14-04). Không mở DB nào.
+
+### Ba cách đếm, ba con số (D-12)
+
+Lệnh đã chạy: một script `node -e` đọc `localStore.ts`, bỏ các dòng chỉ chứa comment (`//`, `*`, `/*`) rồi đếm; cộng hai phép `grep` thô để đối chiếu.
+
+| # | Cái được đếm | Cách đếm | Số đo | Plan ghi | Chênh |
+|---|---|---|---|---|---|
+| 1 | câu `this.db.exec('ALTER TABLE … ADD COLUMN …')` thật | regex `this\.db\.exec\(.ALTER TABLE` trên mã đã bỏ comment | **20** | 20 | 0 |
+| 2 | nhánh `if (` trong thân `migrate()` | regex `^\s*if \(` trên đoạn từ `migrate(): void {` tới `upsertRegistration(` | **22** | 22 | 0 |
+| 3 | câu `prepare('PRAGMA table_info…')` thật | regex `prepare\(.PRAGMA table_info` trên mã đã bỏ comment (bắt cả nháy đơn lẫn nháy kép) | **6** | 6 | 0 |
+
+Hai phép `grep` thô, để thấy sai số mà D-12 cảnh báo:
+
+- `grep -c 'ALTER TABLE' localStore.ts` = **24**, tức 4 lần nằm trong comment (chênh 4 so với 20 câu thật);
+- `grep -c 'table_info' localStore.ts` = **7**, một lần nằm trong comment ở dòng 708 (chênh 1 so với 6 câu thật). Một `grep -c "prepare('PRAGMA table_info"` (chỉ nháy đơn) cho **4**, vì hai câu (`event`, `event_photo`) dùng nháy kép: một `grep` thô cho ba con số khác nhau (7, 6 thật, 4) tuỳ mẫu.
+
+Cách 2 tách ra được: 20 guard cột + 1 guard backfill `notifColumnAdded` + 1 guard vòng lặp `items.length > 0` của backfill `caption_items` = 22. Cách 3: 6 bảng được đọc `table_info` (`registration`, `notification_record`, `booth_state`, `pending_print`, `event`, `event_photo`), và một lần đọc phục vụ nhiều guard cột (`event` phục vụ 9 guard).
+
+Cả ba số khớp giá trị plan ghi từ 2026-10-04; không có chênh lệch nào cần ghi lại.
+
+### Đối chiếu với hai con số cũ: 15 và 7
+
+- **15** là con số của ROADMAP § Phase 14 ("15 nhánh `PRAGMA table_info` + `if`") và của audit § 8.7 ("15 lần `ALTER TABLE`"). Không cách đếm nào trên mã hiện tại cho 15: các số đo được là 20, 22 và 6.
+- **7** là con số 14-CONTEXT D-12 ghi lại khi `grep` mẫu `table_info`. Đó là số lần `grep` khớp, kể cả một lần nằm trong comment, chứ không phải số nhánh migration (số đúng của cách đếm thứ ba là 6, và nó đếm bảng được đọc chứ không đếm migration).
+
+Cả hai đều KHÔNG phải số nhánh migration. Không con số nào trong hai con số đó được chép vào mã hay test của plan này.
+
+### Lựa chọn
+
+Dãy version dùng con số thứ nhất, **20**. Mỗi version tương ứng đúng MỘT cột được thêm: đó là đơn vị duy nhất có thể đánh version một cách có nghĩa (một cột có tên `<bảng>.<cột>` để người vận hành đọc), và cũng là đơn vị mà một migration tương lai (Phase 15/16) sẽ thêm vào. Con số 22 trộn guard backfill và guard vòng lặp vào cùng hàng với guard cột, mà hai thứ đó không phải thay đổi schema. Con số 6 đếm bảng, không đếm thay đổi: một bảng có thể nhận nhiều cột. Một người đọc sau đếm lại bằng cách 2 hay 3 sẽ ra số khác, và đây là lý do con số 20 được chọn.
+
+**Quyết định:** dãy `schema_version` chạy từ 1 tới **20**, một version cho mỗi câu `ALTER TABLE … ADD COLUMN` thật, theo đúng thứ tự `migrate()` đang thực thi. Số 15 (ROADMAP, audit § 8.7) và số 7 (D-12) không được dùng.
