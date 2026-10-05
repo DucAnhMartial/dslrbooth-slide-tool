@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "cms:hash-password": "ts-node -T scripts/hashCmsPassword.ts",
-    "db:backup": "ts-node -T scripts/backupDatabase.ts"
+    "db:backup": "ts-node -T scripts/backupDatabase.ts",
+    "db:retention": "ts-node -T scripts/retention.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.0.0",

@@ -4,6 +4,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { getConfig } from '../config';
 import logger from '../logging/logger';
+import { countRetentionCandidates as countRetentionCandidatesOn } from './retentionQueries';
 import type { Registration, QueueJob, BoothState, NotificationRecord, EventConfig, CaptionItem, CaptionPosition, CaptionFont } from '../types';
 
 const CONFIG = getConfig();
@@ -1415,33 +1416,12 @@ export class LocalStore {
   /**
    * Read-only half of the STO-05 retention pair: how many registrations a
    * given cutoff would take, and how many queue_job rows already have no
-   * registration. Deletes nothing.
-   *
-   * The cutoff column is registration.received_at (INTEGER, the moment THIS
-   * service accepted the row), not registered_at. registered_at is the
-   * source's own timestamp as TEXT and can disagree with this host's clock and
-   * timezone, so comparing it with an epoch-ms cutoff would be a string
-   * comparison dressed up as a date comparison. A row whose received_at is
-   * NULL is never counted: the migration backfills it, and a retention script
-   * must not delete a row it cannot date.
-   *
-   * orphanJobs is the number STO-05's criterion needs to be 0. Measured on the
-   * production database on 2026-10-04 it is already 0, so a 0 here is only
-   * evidence when it follows a loose delete that made it non-zero.
+   * registration. Deletes nothing. The SQL and the reasoning (why received_at
+   * and not registered_at) live in retentionQueries.ts, so scripts/retention.ts
+   * can run the same count on a read-only handle for its dry run.
    */
   countRetentionCandidates(cutoffMs: number): { registrations: number; orphanJobs: number } {
-    const registrations = (
-      this.db.prepare('SELECT COUNT(*) AS n FROM registration WHERE received_at < ?').get(cutoffMs) as { n: number }
-    ).n;
-    const orphanJobs = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM queue_job
-           WHERE NOT EXISTS (SELECT 1 FROM registration r WHERE r.id = queue_job.registration_id)`
-        )
-        .get() as { n: number }
-    ).n;
-    return { registrations, orphanJobs };
+    return countRetentionCandidatesOn(this.db, cutoffMs);
   }
 
   /**
