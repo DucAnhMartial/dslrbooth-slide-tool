@@ -873,7 +873,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 - [x] **Phase 14: Durability & Integrity** - `synchronous = FULL`, ingestion nguyên tử, backup tự động, `schema_version`, retention theo cặp
 - [ ] **Phase 15: Photo Pipeline Integrity** - Upload về muộn không gán sai khách (C4′); bản sao bytes local; retry resolve; allow-list host; cảnh báo upload ùn
 - [ ] **Phase 16: Queue Safety & Scope** - TTL và dọn 136 job cũ; phạm vi sự kiện; operator thấy và huỷ được hàng chờ; phân loại NAK; khoá booth
-- [ ] **Phase 17: Delivery Reliability** - Retry gửi ảnh ~5 phút; sweep có `LIMIT`; kênh alert riêng; đối chiếu `completed` với notification và ảnh trong `/health`; gửi lại từ CMS
+- [x] **Phase 17: Delivery Reliability** - Retry gửi ảnh ~5 phút; sweep có `LIMIT`; kênh alert riêng; đối chiếu `completed` với notification và ảnh trong `/health`; gửi lại từ CMS
 - [ ] **Phase 18: Agent Transport & Observability** - Đóng 3 gap của Phase 12; replay và ack đúng; chỉ gửi trigger cần dùng; trigger server loopback; `/health` biết ingestion chết
 - [ ] **Phase 19: Docs, Runbook & Cleanup** - Sửa claim `/api/cancel`; bảng retention; runbook retake và chuỗi lỗi; `web-slide` không `npm start` được
 - [ ] **Phase 20: Live-Booth Validation Gate** - Năm kịch bản retake và UAT bước 8/9/10 trên booth thật; assertion runtime khi vendor đổi hành vi retake
@@ -884,7 +884,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 14. Durability & Integrity | 7/7 | Complete (OPS-04 một phần) | 2026-10-05 |
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
-| 17. Delivery Reliability | 5/5 | Planned |  |
+| 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 0/TBD | Not started | - |
 | 19. Docs, Runbook & Cleanup | 0/TBD | Not started | - |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
