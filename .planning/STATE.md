@@ -624,12 +624,15 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Current Position
 
-Phase: 13 of 20 (Operator Gate) — chưa bắt đầu
-Plan: —
-Status: Ready to discuss Phase 13
-Last activity: 2026-10-02 — Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
+Phase: 14 of 20 (Durability & Integrity) — đang thực thi
+Plan: 14-06-PLAN.md (xong) → 14-07-PLAN.md (kế tiếp, wave 6/6)
+Status: Executing phase 14, 6/7 plan xong
+Last activity: 2026-10-05 — 14-06 (STO-03) xong: ingestion nguyên tử, 102 file / 1191 test xanh
 
-Progress: [░░░░░░░░░░] 0% (0/8 phase)
+Progress: [░░░░░░░░░░] 0% (0/8 phase hoàn tất; phase 14 ở 6/7 plan)
+
+**Phase 13 đang treo** ở checkpoint cần người tại máy booth — xem
+`.planning/UAT-PENDING-v1.1.md` § A. Phase 14, 17, 18 không chờ 13.
 
 ### Blockers
 

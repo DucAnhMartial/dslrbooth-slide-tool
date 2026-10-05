@@ -1043,7 +1043,7 @@ Phần này không mặc định giữ, cũng không mặc định đổi. Kết
 **Architecture hiện tại CÒN PHÙ HỢP, và tôi không đề xuất redesign.**
 
 Lý do quyết định, một câu: **điểm nghẽn của hệ thống là cái máy ảnh, không phải
-kiến trúc** — và khoảng cách giữa hai con số đó là khoảng **2.600 lần** (hiệu chỉnh 2026-10-04; con số 8.400 trong bản gốc dựa trên một phép đo không tái hiện được — xem khối hiệu chỉnh ở §8 dưới).
+kiến trúc** — và khoảng cách giữa hai con số đó là khoảng **3.500 lần** (hiệu chỉnh 2026-10-04; con số 8.400 trong bản gốc dựa trên một phép đo không tái hiện được — xem khối hiệu chỉnh ở §8 dưới).
 
 Nhưng kết luận đó đi kèm hai điều kiện, và cả hai đều quan trọng:
 
@@ -1096,9 +1096,17 @@ màn hình. Tức **~507.600 đăng ký/giờ**.
 > điều kiện xấu nhất đã đo (đĩa bị tranh nặng, FULL còn 17,5/giây) là
 > **≈ 1.050 lần**.
 >
-> **Kết luận của §8 không đổi** — 1.050 lần vẫn là thừa áp đảo so với ~60
-> khách/giờ, và điểm nghẽn vẫn là máy ảnh. Nhưng con số `8.400` là sai và
-> không được dùng lại. Chi tiết và điều kiện đo: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § STO-02.
+> **Cập nhật 2026-10-05 (plan 14-06 / STO-03).** Sau khi ingestion thành một
+> transaction, hình dạng mã **thực sự chạy** đo được **59,1 đăng ký/giây** ở FULL
+> (khoảng 58,6-60,0), tức `≈` **3.500 lần** trần vật lý. Phép so được làm **trong
+> cùng một phiên** với hình dạng ba-câu-lệnh-rời (49,7/giây cùng lúc đó) cho tỉ số
+> **1,19** — gộp transaction làm thông lượng *tốt hơn*, không tệ hơn. So chéo phiên
+> với số 43,6 của 14-04 sẽ cho 1,36 và phóng đại lợi ích, nên không dùng.
+>
+> **Kết luận của §8 không đổi** — dù lấy 1.050 lần (cận dưới đo được lúc đĩa bị
+> tranh nặng, hình dạng cũ, chưa đo lại cho hình dạng mới) hay 3.500 lần (hình dạng
+> thật, host bình thường), đều là thừa áp đảo so với ~60 khách/giờ, và điểm nghẽn
+> vẫn là máy ảnh. Nhưng con số `8.400` là sai và không được dùng lại. Chi tiết và điều kiện đo: `.planning/phases/14-durability-integrity/14-MEASUREMENTS.md` § STO-02.
 
 Dung lượng: ~800 byte/đăng ký → 25.000 đăng ký/năm ≈ **20 MB/năm**. SQLite xử lý
 mức đó trong một thập kỷ. Dung lượng **không phải** một ngưỡng.
@@ -1170,7 +1178,7 @@ Cùng loại với B nhưng đắt hơn: thêm chiều tenant vào toàn bộ da
 externalize state + timer. Hôm nay: một deployment cho một khách hàng.
 
 #### Ngưỡng KHÔNG phải ngưỡng
-Số khách/sự kiện (~2.600× headroom, hiệu chỉnh 2026-10-04) · số màn hình (CPU **phẳng** theo số màn
+Số khách/sự kiện (~3.500× headroom, đo 2026-10-05) · số màn hình (CPU **phẳng** theo số màn
 hình, đã đo — snapshot dựng và `JSON.stringify` **một lần** mỗi nhịp) · dung
 lượng dữ liệu (20 MB/năm) · số người vận hành (session Map chứa 100).
 
@@ -1309,7 +1317,7 @@ booth hai sự kiện độc lập thì dùng ngưỡng A: hai stack, miễn ph�
 
 | Ngưỡng | Hôm nay | Khi vượt thì phải làm gì |
 |---|---|---|
-| Khách/giờ | ~60 (vật lý), phần mềm thừa ~2.600× (hiệu chỉnh 2026-10-04) | Không bao giờ là ngưỡng với 1 booth |
+| Khách/giờ | ~60 (vật lý), phần mềm thừa ~3.500× (đo 2026-10-05) | Không bao giờ là ngưỡng với 1 booth |
 | Màn hình phòng | 30 đã test, CPU phẳng | Chưa thấy ngưỡng |
 | Dung lượng | 180 KB, +20 MB/năm | SQLite chịu được một thập kỷ |
 | **Booth, sự kiện độc lập** | 1 | **Chạy thêm stack. Miễn phí, hôm nay** |
