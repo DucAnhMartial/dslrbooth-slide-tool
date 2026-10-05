@@ -5,16 +5,16 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 14
 current_phase_name: Durability & Integrity
 status: executing
-stopped_at: Completed 14-04-PLAN.md
-last_updated: "2026-10-04T08:07:37.135Z"
+stopped_at: Completed 14-05-PLAN.md
+last_updated: "2026-10-05T02:01:38.821Z"
 last_activity: 2026-10-02
 last_activity_desc: Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
-state_head: 575c9fa3e8941036cd3b621e2dab8271848a4acd
+state_head: 15ae9a6023a5babd4d8b3c58654723948ea45ede
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 12
-  completed_plans: 4
+  completed_plans: 5
   percent: 0
 ---
 
@@ -566,6 +566,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 14]: 14-03: fcntl tổng không phải số write transaction (đọc thuần cũng 2 fcntl); đếm trực tiếp khoá ghi WAL F_WRLCK byte 120: 40 -> 0 trong 10 giây
 - [Phase 14]: 14-04: FULL/NORMAL = 0,66 (43,6 so với 65,9 đăng ký/giây, trung vị 5 vòng xen kẽ); kết luận audit § 8 giữ trên số mới (~2.600 lần so với ~60 khách/giờ, không còn ~8.400) — Số NORMAL của audit (141-152) không tái hiện được hôm nay nên không dùng làm mẫu số; phép so có nghĩa là FULL-hôm-nay với NORMAL-hôm-nay
 - [Phase 14]: 14-04: không thêm núm cấu hình hạ synchronous cho test; sửa timer rò rỉ của QueueService trong ba file test bằng stop() trong afterEach — Một núm hạ độ bền trong mã sản xuất là sai chỗ; FULL chỉ làm lộ lỗi tiềm ẩn có sẵn của test
+- [Phase 14]: STO-04: dãy schema_version = 20 (một version mỗi ALTER TABLE ADD COLUMN thật); 15 của ROADMAP và 7 của D-12 không phải số nhánh migration
+- [Phase 14]: STO-04: mỗi migration một transaction .immediate() cùng dòng INSERT version; mọi guard PRAGMA table_info giữ nguyên; bootstrap() không versioned (D-09)
 
 ## Known Issues
 
@@ -592,8 +594,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-04T08:07:36.910Z
-**Stopped at:** Completed 14-04-PLAN.md
+**Last session:** 2026-10-05T02:01:38.579Z
+**Stopped at:** Completed 14-05-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -615,6 +617,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 14 P02 | 10 min | 2 tasks | 2 files |
 | Phase 14 P03 | 70min | 3 tasks | 6 files |
 | Phase 14 P04 | 35 min | 2 tasks | 6 files |
+| Phase 14 P05 | 25min | 3 tasks | 5 files |
 
 ## Current Position
 
@@ -624,3 +627,7 @@ Status: Ready to discuss Phase 13
 Last activity: 2026-10-02 — Roadmap v1.1 tạo xong (8 phase, 58/58 REQ mapped)
 
 Progress: [░░░░░░░░░░] 0% (0/8 phase)
+
+### Blockers
+
+- 14-05 gate Task 3 'tables === 12' sai: DB production có 13 bảng (agent_event_replay tạo 2026-10-04 08:08:54Z bởi lệnh checkpoint của orchestrator); cần sửa gate trong 14-05-PLAN.md
