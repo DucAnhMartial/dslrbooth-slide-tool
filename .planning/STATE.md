@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 18-01-PLAN.md
-last_updated: "2026-10-06T03:05:15.098Z"
+stopped_at: Completed 18-02-PLAN.md
+last_updated: "2026-10-06T03:18:15.505Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 execution started
-state_head: a81c3921a042ea977f1f5791b4e3267dca9e7356
+state_head: dbc664de4771ab6e25351c9c7942dddc9fb06a97
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 23
-  completed_plans: 13
+  completed_plans: 14
   percent: 0
 ---
 
@@ -590,6 +590,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-01: poller success stamp lives inside doPoll() at two points (0-row branch and end of try), never in start()'s .then(), because doPoll() swallows every error and its promise never rejects
 - [Phase 18]: 18-01: HealthDeps.ingestion optional (absent = no warning) while ServiceDeps.poller is required so tsc forces index.ts to pass it; createApp-level test is the only guard for the optional hop (MUT-OBS-v: tsc rc 0)
 - [Phase 18]: 18-01: /health ingestion rule is single: unavailable warns at once, running warns past 10*intervalMs, disabled warns only in production; never-succeeded is graced by uptime; report copies three named fields, never spreads getStatus()
+- [Phase 18]: 18-02: AGT-09 clamps session_end ONLY, by event age (timestamp + 5000ms < booth_state.updated_at), inside onAgentEvent; sessionEnded(): void untouched — updated_at is the current guest's dispatch/ack mark, so timestamp < updated_at is legitimate for a late file_upload (Phase 12 SC2) and for session_start under a slow booth clock; session_end is the only type where a wrong drop degrades softly
+- [Phase 18]: 18-02: AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS = 5000 is [ASSUMED]; booth/host clock skew unmeasured until QUE-06 (UAT A-9) — timestamp is the booth clock, updated_at the server clock; the warn line carries delta_ms so large skew shows in the log
 
 ## Known Issues
 
@@ -616,8 +618,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-06T03:05:14.843Z
-**Stopped at:** Completed 18-01-PLAN.md
+**Last session:** 2026-10-06T03:18:15.173Z
+**Stopped at:** Completed 18-02-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -648,10 +650,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 17 P04 | 15 min | 3 tasks | 4 files |
 | Phase 17 P05 | 40min | 3 tasks | 6 files |
 | Phase 18 P01 | 10 min | 3 tasks | 7 files |
+| Phase 18 P02 | 12 min | 3 tasks | 5 files |
 
 ## Current Position
 
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 6
 
 Phase: 18 of 20 (Agent Transport & Observability)
