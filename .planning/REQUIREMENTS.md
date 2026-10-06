@@ -213,18 +213,18 @@ chốt được phương án mà chưa có số đo.
 - [x] **OBS-01**: `/health` cảnh báo khi một job `completed` không có `notification_record` hoặc không có `event_photo` sau X phút — H9; đo được: 42 `completed` / 22 có `event_photo` / 9 có notification / **3 delivered**
 - [x] **OBS-02**: `/health` cảnh báo khi `pending_print` ở `resolved` mà `photo_url IS NULL` — C4/H9; hiện 12/49 dòng, 1 trong số đó `approved_by='printing'`
 - [x] **OBS-03**: `photoDelivery: 'disabled'` là một `warning`, không phải một trường thông tin — H9; hệ quả của trạng thái đó là **không khách nào nhận được ảnh**, và không bề mặt nào khác nói ra điều đó
-- [x] **OBS-04**: `/health` biết lần poll DB thành công gần nhất và cảnh báo khi ingestion đã chết — H6; hiện `mysql2` lỗi là poller tắt vĩnh viễn mà `/health` vẫn `ok`
+- [ ] **OBS-04**: `/health` biết lần poll DB thành công gần nhất và cảnh báo khi ingestion đã chết — H6; hiện `mysql2` lỗi là poller tắt vĩnh viễn mà `/health` vẫn `ok`
 - [ ] **OBS-05**: Nếu vendor đổi hành vi retake (một job tới `processing_start` lần thứ hai mà `attempt_no` vẫn 1) thì có một `error` và một số đếm vào `/health`, không im lặng — REFERENCE §7.2
 
 ## Agent transport
 
-- [x] **AGT-06**: `event_id` của Agent là duy nhất qua các lần restart — H5 = gap `P12-EVENT-ID-RESTART` (blocker, chưa sửa)
-- [x] **AGT-07**: Một event chỉ được `event_ack` sau khi đã áp dụng thành công — gap `P12-EVENT-APPLY-ACK`; bản sửa **đã có trong working tree**, cần commit
-- [x] **AGT-08**: Một `session_start` cục bộ xảy ra cùng millisecond với lúc nhận lệnh vẫn huỷ được vòng retry readiness — gap `P12-LOCAL-START-EQUALITY`
-- [x] **AGT-09**: Một event replay cũ hơn `booth_state.updated_at` không tác động lên khách đang chụp — M1; kẹp theo **tuổi event**, không theo jobId (vì D-06 đúng khi không tin jobId)
-- [x] **AGT-10**: `sendCommand()` báo thất bại khi socket không thực sự nhận lệnh — M5
-- [x] **AGT-11**: Agent chỉ gửi những loại trigger mà server thật sự xử lý; danh sách do **server đẩy xuống** qua `config`, không hardcode trong Agent — M11; `countdown`/`countdown_start`/`file_download`/`sharing_screen` hiện đi hết đường ống bền mà không ai dùng
-- [x] **AGT-12**: Trigger server của Agent chỉ nghe trên loopback, hoặc tách thành hai cổng nếu MEA-06 cho thấy có máy khác đang dùng `/display` — M12; hiện bind `0.0.0.0` và `/dslrbooth-event` **không xác thực gì**
+- [ ] **AGT-06**: `event_id` của Agent là duy nhất qua các lần restart — H5 = gap `P12-EVENT-ID-RESTART` (blocker, chưa sửa)
+- [ ] **AGT-07**: Một event chỉ được `event_ack` sau khi đã áp dụng thành công — gap `P12-EVENT-APPLY-ACK`; bản sửa **đã có trong working tree**, cần commit
+- [ ] **AGT-08**: Một `session_start` cục bộ xảy ra cùng millisecond với lúc nhận lệnh vẫn huỷ được vòng retry readiness — gap `P12-LOCAL-START-EQUALITY`
+- [ ] **AGT-09**: Một event replay cũ hơn `booth_state.updated_at` không tác động lên khách đang chụp — M1; kẹp theo **tuổi event**, không theo jobId (vì D-06 đúng khi không tin jobId)
+- [ ] **AGT-10**: `sendCommand()` báo thất bại khi socket không thực sự nhận lệnh — M5
+- [ ] **AGT-11**: Agent chỉ gửi những loại trigger mà server thật sự xử lý; danh sách do **server đẩy xuống** qua `config`, không hardcode trong Agent — M11; `countdown`/`countdown_start`/`file_download`/`sharing_screen` hiện đi hết đường ống bền mà không ai dùng
+- [ ] **AGT-12**: Trigger server của Agent chỉ nghe trên loopback, hoặc tách thành hai cổng nếu MEA-06 cho thấy có máy khác đang dùng `/display` — M12; hiện bind `0.0.0.0` và `/dslrbooth-event` **không xác thực gì**
 
 ## Docs and runbook
 
