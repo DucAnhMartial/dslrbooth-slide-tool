@@ -71,3 +71,19 @@ Cùng cổng đó tìm `sendCommand(payload` theo đúng một chuỗi, nên ch�
 ## AGT-10 — lý do bác phiên bản `bufferedAmount` (18-03)
 
 ROADMAP ghi chú (5) gọi "warn khi `bufferedAmount > 0`" là phiên bản tối thiểu. Nó KHÔNG được dùng thay thế và KHÔNG được coi là bằng chứng: `bufferedAmount` ngay sau một lần gửi bình thường là `0` (đo trong phiên research với `ws` 8.21.1, khớp `doc/ws.md`: `immediate transmission results in 0`), nên nhánh đó gần như không bao giờ nổ — nó là trang trí. Plan này không thêm nó.
+
+## AGT-10 — cách đọc tiêu chí 2 (18-03)
+
+18-RESEARCH Open Question 2 để mở câu hỏi "`sendCommand()` báo thất bại" có chấp nhận **báo-muộn** hay không. Plan này chọn **phương án A: báo-muộn, giữ chữ ký đồng bộ** — `sendCommand(payload, onWriteFailed?)` vẫn trả `boolean` đồng bộ, và một callback chạy ở tick sau gọi `QueueService.onCommandWriteFailed(jobId, err)`.
+
+Lý do là một **phép đo**, không phải một sở thích: callback của `ws.send(data, cb)` không bao giờ chạy đồng bộ (đo với `ws` 8.21.1 — `sync=false` cả trên đường lỗi), và sau `socket.destroy()` thì `readyState` vẫn là `1` lúc gọi `send` (đo lại bằng Test 3 của file test: `sendCommand` trả `true` và callback chưa chạy ngay sau lời gọi). Nên một `boolean` đồng bộ không thể mang kết quả của callback.
+
+**Phương án B (làm `dispatchJob`/`tick` async) bị bác**: 21 file test dựng stub `sendCommand` đồng bộ và nhiều file `vi.advanceTimersByTime` rồi assert ngay; đổi sang async phá một phần lớn suite vì lý do không liên quan tới AGT-10. `bindSendCommand` giữ nguyên chữ ký (không file test cũ nào phải sửa — suite đầy đủ xanh bên dưới là phép đo cho điều đó).
+
+Trần thiệt hại: ca TCP half-open vẫn do heartbeat watchdog 30 giây đảm nhận (xem mục trần thiệt hại ở trên).
+
+## Suite đầy đủ và phạm vi file (18-03)
+
+- `npm --prefix mirror-request test`: **116 file / 1360 test, tất cả xanh** (baseline sau wave 1: 115 file / 1345 test; chênh lệch +1 file / +15 test đúng bằng `agent-send-command-failure.test.ts`). Không file chậm đã biết nào đỏ.
+- `npm --prefix mirror-request run typecheck`: exit 0. `npm --prefix mirror-request run build`: exit 0.
+- Lưu ý đã biết, không phải phát hiện mới: một test có sẵn ở suite server mở DB production (mtime của `-shm` dịch chuyển khi chạy cả suite) trong khi `.sqlite` và `-wal` byte-identical — đã ghi nhận ở ngoài plan này, ngoài phạm vi.
