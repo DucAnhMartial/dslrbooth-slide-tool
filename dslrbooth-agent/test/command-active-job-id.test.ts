@@ -63,6 +63,12 @@ describe('createCommandHandler — activeJobId is stamped BEFORE dslrBooth can f
       updateDisplay: vi.fn(),
       closeDisplay: vi.fn(async () => {}),
       setActiveJobId: (jobId) => { activeJobId = jobId },
+      // AGT-08: the handler snapshots the local-session generation on entry, so
+      // every fixture must supply it. tsc does not see this file, which is why
+      // a missing dep here only shows up as a runtime TypeError.
+      getLocalSessionGeneration: () => 0,
+      readyPollMs: 2_000,
+      readyRetryTotalMs: 4_000,
     }
 
     const handle = createCommandHandler(deps)
@@ -95,6 +101,9 @@ describe('createCommandHandler — activeJobId is stamped BEFORE dslrBooth can f
       updateDisplay: vi.fn(),
       closeDisplay: vi.fn(async () => {}),
       setActiveJobId,
+      getLocalSessionGeneration: () => 0,
+      readyPollMs: 2_000,
+      readyRetryTotalMs: 4_000,
     }
 
     const handle = createCommandHandler(deps)
@@ -124,6 +133,9 @@ describe('createCommandHandler — activeJobId is stamped BEFORE dslrBooth can f
       updateDisplay: vi.fn(),
       closeDisplay: vi.fn(async () => {}),
       setActiveJobId,
+      getLocalSessionGeneration: () => 0,
+      readyPollMs: 2_000,
+      readyRetryTotalMs: 4_000,
     }
 
     const handle = createCommandHandler(deps)

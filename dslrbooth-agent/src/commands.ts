@@ -34,7 +34,13 @@ export interface CommandDeps {
    * trigger-forwarding path also needs to read the same jobId from.
    */
   setActiveJobId(jobId: string | undefined): void
-  getLastLocalSessionStartAt(): number | null
+  /**
+   * AGT-08: a monotonic count of local `session_start` triggers observed by the
+   * Agent, incremented synchronously the moment one arrives. The handler only
+   * ever compares two readings of it for equality; it never reads a clock to
+   * decide whether a local session happened.
+   */
+  getLocalSessionGeneration(): number
   readyPollMs: number
   readyRetryTotalMs: number
   now?(): number
@@ -63,6 +69,30 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
 
     deps.logger.info(`Command received: start_session (mode=${mode}, jobId=${jobId || 'unknown'})`)
 
+    // AGT-08 (P12-LOCAL-START-EQUALITY): snapshot the local-session generation
+    // HERE, on entry to the validated start_session branch and BEFORE the first
+    // await. Any `session_start` the Agent sees after this line, whenever it
+    // lands, bumps the counter and cancels this command.
+    //
+    // Why a counter and not `>=` on timestamps (12-VERIFICATION.md:105-107
+    // recommends exactly this): `>=` cannot tell "same millisecond BEFORE the
+    // command arrived" from "same millisecond AFTER", so it trades a missed
+    // cancel for a wrongful one; and it does not close the second hole at all,
+    // because the arrival time used to be read AFTER `await closeDisplay()`. A
+    // local session that started while the display window was closing had a
+    // timestamp EARLIER than that reading and slipped past both `>` and `>=`.
+    // Snapshotting before the await is what catches it, so this line must stay
+    // above `closeDisplay()`.
+    const generationAtEntry = deps.getLocalSessionGeneration()
+    const localSessionStartedSince = (): boolean => deps.getLocalSessionGeneration() !== generationAtEntry
+    const abortForLocalSession = (): true => {
+      deps.setActiveJobId(undefined)
+      const errorMessage = 'a local session started while waiting for the start screen'
+      deps.logger.warn(errorMessage)
+      deps.send({ type: 'ack', jobId, ok: false, errorMessage })
+      return true
+    }
+
     await deps.closeDisplay()
 
     // 11-06: stamp the id BEFORE calling the API that can make dslrBooth
@@ -75,19 +105,17 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // session_start it was. Stamping here closes the window at its source;
     // the server-side fallback is defense in depth, not a substitute.
     deps.setActiveJobId(jobId)
+    // `arrivedAt` is now only the origin of the retry deadline below; no
+    // cancellation decision compares two timestamps.
     const arrivedAt = (deps.now ?? Date.now)()
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    // A local session that began while the display window was closing must stop
+    // the command BEFORE it touches the booth, not after one wasted call.
+    if (localSessionStartedSince()) return abortForLocalSession()
     let result = await deps.dslrBooth.startSession(mode)
 
     while (!result.isSuccessful && /not on the start screen/i.test(result.errorMessage ?? '')) {
-      const localStartAt = deps.getLastLocalSessionStartAt()
-      if (localStartAt !== null && localStartAt > arrivedAt) {
-        deps.setActiveJobId(undefined)
-        const errorMessage = 'a local session started while waiting for the start screen'
-        deps.logger.warn(errorMessage)
-        deps.send({ type: 'ack', jobId, ok: false, errorMessage })
-        return true
-      }
+      if (localSessionStartedSince()) return abortForLocalSession()
       if ((deps.now ?? Date.now)() - arrivedAt + deps.readyPollMs > deps.readyRetryTotalMs) break
       await sleep(deps.readyPollMs)
       result = await deps.dslrBooth.startSession(mode)

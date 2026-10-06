@@ -107,7 +107,10 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   let socketState: 'connected' | 'disconnected' = 'disconnected'
   let dslrBoothReachable: 'unknown' | 'reachable' | 'unreachable' = 'unknown'
   let lastEventAt: number | null = null
-  let lastLocalSessionStartAt: number | null = null
+  // AGT-08: counts local `session_start` triggers. Relay bookkeeping for the
+  // command handler, which compares two readings of it for equality; it is NOT
+  // a field of AgentStatus and no window reads it.
+  let localSessionGeneration = 0
   let startedAt: number | null = null
   let reachabilityTimer: ReturnType<typeof setInterval> | null = null
   const statusSubscribers: Array<(status: AgentStatus) => void> = []
@@ -166,7 +169,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     updateDisplay: (patch) => { triggerServer?.updateDisplay(patch) },
     closeDisplay: () => closeDisplayWindow(logger),
     setActiveJobId: (jobId) => { activeJobId = jobId },
-    getLastLocalSessionStartAt: () => lastLocalSessionStartAt,
+    getLocalSessionGeneration: () => localSessionGeneration,
     readyPollMs: config.readyPollMs ?? 2_000,
     readyRetryTotalMs: config.readyRetryTotalMs ?? 45_000,
   })
@@ -201,7 +204,10 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
         port: config.triggerServerPort,
         onEvent: (eventType, params) => {
           lastEventAt = Date.now()
-          if (eventType === 'session_start') lastLocalSessionStartAt = lastEventAt
+          // Incremented synchronously, BEFORE the AGT-11 filter below: a
+          // `session_start` the service does not handle is still a local
+          // session that has started, and a command in flight must see it.
+          if (eventType === 'session_start') localSessionGeneration += 1
           if (eventType === 'session_end') {
             triggerServer?.updateDisplay({ phase: 'idle', guestName: null, endsAt: null })
           }

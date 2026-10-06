@@ -1,14 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createCommandHandler, type CommandDeps } from '../src/commands'
 
+const LOCAL_ABORT = 'a local session started while waiting for the start screen'
+
 function harness(results: Array<{ isSuccessful: boolean; rawResponse?: string; errorMessage?: string }>) {
   let now = 1_000
   let activeJobId: string | undefined
-  let localStartAt: number | null = null
+  // AGT-08: the Agent's count of local session_start triggers. Bumping it does
+  // NOT move `now`: a session_start and a command can share a millisecond.
+  let generation = 0
+  let startCalls = 0
+  const startHooks = new Map<number, () => void>()
+  const stamps: Array<string | undefined> = []
   const send = vi.fn()
-  const startSession = vi.fn(async () => results.shift() ?? {
-    isSuccessful: false,
-    errorMessage: 'The booth is not on the start screen',
+  const startSession = vi.fn(async () => {
+    startCalls += 1
+    startHooks.get(startCalls)?.()
+    return results.shift() ?? {
+      isSuccessful: false,
+      errorMessage: 'The booth is not on the start screen',
+    }
   })
   const deps = {
     dslrBooth: { startSession } as unknown as CommandDeps['dslrBooth'],
@@ -16,17 +27,25 @@ function harness(results: Array<{ isSuccessful: boolean; rawResponse?: string; e
     send,
     updateDisplay: vi.fn(),
     closeDisplay: vi.fn(async () => {}),
-    setActiveJobId: (value: string | undefined) => { activeJobId = value },
-    getLastLocalSessionStartAt: () => localStartAt,
+    setActiveJobId: (value: string | undefined) => { activeJobId = value; stamps.push(value) },
+    getLocalSessionGeneration: () => generation,
     readyPollMs: 2_000,
     readyRetryTotalMs: 4_000,
     now: () => now,
+    // The fake sleep MUST advance `now`. Without it a case run against broken
+    // code loops until the test times out instead of failing an assertion --
+    // `readyRetryTotalMs` never elapses -- and a timeout is not evidence.
     sleep: vi.fn(async (ms: number) => { now += ms }),
   } satisfies CommandDeps
   return {
     handle: createCommandHandler(deps), send, startSession,
     activeJobId: () => activeJobId,
-    startLocalSession: () => { localStartAt = now + 1 },
+    /** Every value passed to setActiveJobId, in order. */
+    stamps: () => stamps,
+    startLocalSession: () => { generation += 1 },
+    advance: (ms: number) => { now += ms },
+    /** Runs `fn` inside the n-th (1-based) dslrBooth.startSession call, before it returns. */
+    onStartSessionCall: (n: number, fn: () => void) => { startHooks.set(n, fn) },
     deps,
   }
 }
@@ -53,13 +72,108 @@ describe('start_session readiness retry', () => {
 
   it('aborts when a walk-up guest starts locally during the wait', async () => {
     const h = harness([busy, busy])
-    h.deps.sleep = vi.fn(async () => { h.startLocalSession() })
+    // A real wait takes time AND a guest presses start during it.
+    h.deps.sleep = vi.fn(async (ms: number) => { h.advance(ms); h.startLocalSession() })
     await h.handle({ type: 'command', action: 'start_session', jobId: 'job-3' })
     expect(h.startSession).toHaveBeenCalledTimes(2)
     expect(h.activeJobId()).toBeUndefined()
     expect(h.send).toHaveBeenLastCalledWith({
       type: 'ack', jobId: 'job-3', ok: false,
-      errorMessage: 'a local session started while waiting for the start screen',
+      errorMessage: LOCAL_ABORT,
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// AGT-08 (P12-LOCAL-START-EQUALITY). The decision to cancel is a generation
+// counter, never a comparison of two millisecond timestamps. Tests 7 and 8 are
+// two different holes; only Test 8 separates the counter from a `>=` patch.
+// ---------------------------------------------------------------------------
+describe('AGT-08 — a local session_start cancels the retry loop however its timestamp compares', () => {
+  const busy = { isSuccessful: false, errorMessage: 'The booth is not on the start screen' }
+
+  it('Test 7 (equal millisecond): a session_start observed after arrival in the SAME millisecond still cancels', async () => {
+    const h = harness([busy, busy, busy])
+    // Fired inside the first booth call: after the command arrived, with the
+    // fake clock still at the arrival millisecond. A timestamp comparison sees
+    // two equal numbers here and cannot call it "later".
+    h.onStartSessionCall(1, () => h.startLocalSession())
+
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-7' })
+
+    expect(h.startSession).toHaveBeenCalledTimes(1)
+    expect(h.deps.sleep).not.toHaveBeenCalled()
+    expect(h.activeJobId()).toBeUndefined()
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.send).toHaveBeenLastCalledWith({ type: 'ack', jobId: 'job-7', ok: false, errorMessage: LOCAL_ABORT })
+  })
+
+  it('Test 8 (the discriminating case): a session_start fired DURING await closeDisplay() means startSession is called exactly 0 times', async () => {
+    const h = harness([busy, busy, busy])
+    // closeDisplay takes real time, and the local session starts inside it. The
+    // arrival timestamp is read AFTER this await, so the session's timestamp
+    // is EARLIER than it: neither `>` nor `>=` can see it. Only a generation
+    // snapshotted before the await can.
+    h.deps.closeDisplay = vi.fn(async () => { h.startLocalSession(); h.advance(50) })
+
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-8' })
+
+    expect(h.startSession).toHaveBeenCalledTimes(0)
+    expect(h.deps.sleep).not.toHaveBeenCalled()
+    expect(h.stamps()).toEqual(['job-8', undefined])
+    expect(h.activeJobId()).toBeUndefined()
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.send).toHaveBeenLastCalledWith({ type: 'ack', jobId: 'job-8', ok: false, errorMessage: LOCAL_ABORT })
+  })
+
+  it('Test 9: a session_start that came BEFORE the command arrived does not cancel it', async () => {
+    const h = harness([busy, { isSuccessful: true, rawResponse: 'ok' }])
+    h.startLocalSession()
+
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-9' })
+
+    expect(h.startSession).toHaveBeenCalledTimes(2)
+    expect(h.activeJobId()).toBe('job-9')
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.send).toHaveBeenCalledWith({ type: 'ack', jobId: 'job-9', ok: true, errorMessage: '' })
+  })
+
+  it('Test 9b (idempotency): the generation is re-snapshotted per command, so an old cancel cannot cancel the next command', async () => {
+    const h = harness([{ isSuccessful: true, rawResponse: 'ok' }])
+    const failingClose = vi.fn(async () => { h.startLocalSession() })
+    h.deps.closeDisplay = failingClose
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-9b' })
+    expect(h.startSession).toHaveBeenCalledTimes(0)
+
+    // The same job is dispatched again; nothing local happens this time.
+    h.deps.closeDisplay = vi.fn(async () => {})
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-9b' })
+
+    expect(h.startSession).toHaveBeenCalledTimes(1)
+    expect(h.activeJobId()).toBe('job-9b')
+    expect(h.send).toHaveBeenLastCalledWith({ type: 'ack', jobId: 'job-9b', ok: true, errorMessage: '' })
+  })
+
+  it('Test 9c (control): a session_start fired by dslrBooth for THIS command, during a successful startSession, is not a cancel', async () => {
+    // 11-06 measured dslrBooth's own session_start reaching the Agent 28ms
+    // before startSession() resolved. The loop only looks again after a busy
+    // answer, so a success is acked as a success.
+    const h = harness([{ isSuccessful: true, rawResponse: 'ok' }])
+    h.onStartSessionCall(1, () => h.startLocalSession())
+
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-9c' })
+
+    expect(h.startSession).toHaveBeenCalledTimes(1)
+    expect(h.activeJobId()).toBe('job-9c')
+    expect(h.send).toHaveBeenCalledWith({ type: 'ack', jobId: 'job-9c', ok: true, errorMessage: '' })
+  })
+
+  it('Test 10: the fake sleep advances now — a never-ready booth ends at the retry deadline with an ack, not at a timeout', async () => {
+    const h = harness([busy, busy, busy, busy, busy, busy])
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-10' })
+    // readyRetryTotalMs is 4000 and readyPollMs 2000: three attempts, two sleeps.
+    expect(h.startSession).toHaveBeenCalledTimes(3)
+    expect(h.deps.sleep).toHaveBeenCalledTimes(2)
+    expect(h.send).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false, errorMessage: 'The booth is not on the start screen' }))
   })
 })
