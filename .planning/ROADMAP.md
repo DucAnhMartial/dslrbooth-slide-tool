@@ -1112,7 +1112,7 @@ Plans:
 - [x] 18-06-PLAN.md — AGT-12: `checkpoint:decision` chọn nhánh (chặn mềm bởi MEA-06) rồi bind loopback kèm cặp probe có đối chứng
 
 **Gap closure** *(sau `18-VERIFICATION.md`, status `gaps_found`; chạy bằng `/gsd-execute-phase 18 --gaps-only`)*
-- [ ] 18-07-PLAN.md — AGT-09 / WR-01 (gap DUY NHẤT): đổi mốc tham chiếu của phép kẹp `session_end` sang đồng hồ booth của `session_start` đã mở attempt đang mở, giữ `booth_state.updated_at` làm đường lui; sáu ca mới và ba mutation `MUT-WR01-*` — wave 1
+- [ ] 18-07-PLAN.md — AGT-09 / WR-01 (gap DUY NHẤT): đổi mốc tham chiếu của phép kẹp `session_end` sang đồng hồ booth của `session_start` đã mở attempt đang mở, giữ `booth_state.updated_at` làm đường lui; sáu ca mới và bốn mutation `MUT-WR01-A/B/C/D` — wave 1
 - [ ] 18-08-PLAN.md — WR-03 (`try`/`catch` quanh `onWriteFailed` trong callback `ws.send`) + WR-04 (kiểm thế hệ giữa `sleep` và lần gọi booth kế tiếp, đổi một assertion có chủ ý) — wave 1, không chia file với 18-07
 - [ ] 18-09-PLAN.md — WR-05 đã đính chính (tiền đề `mở DB production` bị phép đo bác bỏ; khuyết tật thật là store singleton không cô lập) + sổ triage chín finding, WR-02 `deferred` kèm lý do — wave 2
 
