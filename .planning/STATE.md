@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 18-02-PLAN.md
-last_updated: "2026-10-06T03:18:15.505Z"
+stopped_at: Completed 18-04-PLAN.md
+last_updated: "2026-10-06T03:36:30.347Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 execution started
-state_head: dbc664de4771ab6e25351c9c7942dddc9fb06a97
+state_head: 3c4d688f0e5c3cc2b655aa00bc04c31decf7f6da
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 23
-  completed_plans: 14
+  completed_plans: 15
   percent: 0
 ---
 
@@ -592,6 +592,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-01: /health ingestion rule is single: unavailable warns at once, running warns past 10*intervalMs, disabled warns only in production; never-succeeded is graced by uptime; report copies three named fields, never spreads getStatus()
 - [Phase 18]: 18-02: AGT-09 clamps session_end ONLY, by event age (timestamp + 5000ms < booth_state.updated_at), inside onAgentEvent; sessionEnded(): void untouched — updated_at is the current guest's dispatch/ack mark, so timestamp < updated_at is legitimate for a late file_upload (Phase 12 SC2) and for session_start under a slow booth clock; session_end is the only type where a wrong drop degrades softly
 - [Phase 18]: 18-02: AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS = 5000 is [ASSUMED]; booth/host clock skew unmeasured until QUE-06 (UAT A-9) — timestamp is the booth clock, updated_at the server clock; the warn line carries delta_ms so large skew shows in the log
+- [Phase 18]: 18-04: trigger list is a server-owned derived field (forwardedEventTypes), merged at answer time, NOT in SAFE_AGENT_CONFIG_FIELDS/DEFAULT_AGENT_CONFIG; Agent fails open (null/empty/non-array/non-string = forward everything)
+- [Phase 18]: 18-04: refuse branch in cmsAgentRoutes.ts is guarded by tsc only (runtime belt also refuses) — AGT-11 typecheck gate lives in LiveConfig.assignDerived never branch
 
 ## Known Issues
 
@@ -618,8 +620,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-06T03:18:15.173Z
-**Stopped at:** Completed 18-02-PLAN.md
+**Last session:** 2026-10-06T03:36:30.093Z
+**Stopped at:** Completed 18-04-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -651,10 +653,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 17 P05 | 40min | 3 tasks | 6 files |
 | Phase 18 P01 | 10 min | 3 tasks | 7 files |
 | Phase 18 P02 | 12 min | 3 tasks | 5 files |
+| Phase 18 P04 | 14 min | 3 tasks | 10 files |
 
 ## Current Position
 
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 6
 
 Phase: 18 of 20 (Agent Transport & Observability)
