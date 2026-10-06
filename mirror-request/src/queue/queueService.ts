@@ -1294,6 +1294,43 @@ export class QueueService {
     }, countdownMs);
   }
 
+  /**
+   * AGT-10: the late half of a failed command write. dispatchJob() is
+   * synchronous and ws.send's callback never is, so a socket write error cannot
+   * travel back through sendCommand()'s boolean — AgentServer calls this
+   * (via the closure in createQueueService) at a LATER tick, after
+   * dispatchJob() has already run updateJobStatus('dispatched'), setBoothBusy()
+   * and startBusyTimer().
+   *
+   * Two things this does that the synchronous `sent === false` branch does not:
+   *   - clearBusyTimer(): startBusyTimer() already ran, and without this
+   *     handleStall() fires after SESSION_TIMEOUT_MS on a job already requeued
+   *     and spends a retry — the exact defect AGT-10 exists to prevent.
+   *   - the guard: the callback is always asynchronous, so it can arrive AFTER
+   *     the Agent's ack succeeded. Requeueing a guest who is mid-capture is a
+   *     worse bug than the one being fixed, so it acts only while the job is
+   *     still 'dispatched' AND the booth is still bound to that same job.
+   *     A second call for the same job finds neither true any more and is a
+   *     no-op, so requeueNoRetry runs at most once per dispatch.
+   *
+   * The warn lines carry the jobId and err.message, never the command payload.
+   */
+  onCommandWriteFailed(jobId: string, err: Error): void {
+    const job = this.store.getJob(jobId);
+    const boundJobId = this.store.getBoothCurrentJobId();
+    if (!job || job.status !== 'dispatched' || boundJobId !== jobId) {
+      queueLogger.warn(
+        `Command write failure for job ${jobId} arrived late and no longer applies (status=${job?.status ?? 'unknown'}, booth bound to ${boundJobId ?? 'nothing'}): ${err.message}`,
+      );
+      return;
+    }
+    this.clearBusyTimer();
+    queueLogger.warn(`Dispatch for job ${jobId} failed: socket write error (${err.message}); requeued with no retry charged`);
+    this.store.requeueNoRetry(jobId);
+    this.store.setBoothIdle();
+    this.tick();
+  }
+
   private dispatchJob(job: { id: string }): void {
     if (!this.isAgentOnlineCb()) {
       queueLogger.warn(`Skipping dispatch: Agent disconnected during announcement (job ${job.id} stays queued)`);
@@ -1714,7 +1751,14 @@ export function createQueueService(
   const qs = new QueueService();
 
   if (agentServer) {
-    qs.bindSendCommand((cmd) => agentServer.sendCommand({ type: cmd.type, action: cmd.action, jobId: cmd.jobId, mode: cmd.mode }));
+    // AGT-10: the late-failure path. This is the only line that connects a real
+    // ws write error to the queue, and no test can call createQueueService
+    // safely (it takes no store, so new QueueService() inside it opens the
+    // production DB) — it has its own source gate instead.
+    qs.bindSendCommand((cmd) => agentServer.sendCommand(
+      { type: cmd.type, action: cmd.action, jobId: cmd.jobId, mode: cmd.mode },
+      (err) => qs.onCommandWriteFailed(cmd.jobId, err),
+    ));
     agentServer.registerAckHandler((jobId, ok, err) => qs.onAgentAck(jobId, ok, err));
     agentServer.registerEventHandler((eventType, jobId, payload, meta) => qs.onAgentEvent(eventType, jobId, payload, meta));
     qs.bindAnnouncement((data) => agentServer.sendEvent({ type: 'announcement', data }));

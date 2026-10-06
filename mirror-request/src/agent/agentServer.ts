@@ -258,12 +258,28 @@ export class AgentServer {
     return { online: this.agentConn.online, lastHeartbeat: this.agentConn.lastHeartbeat };
   }
 
-  sendCommand(payload: { type: string; action: string; jobId: string; mode?: string }): boolean {
+  /**
+   * AGT-10: `onWriteFailed` is how a socket write error that happens AFTER this
+   * method has returned reaches the queue. Three measured facts (ws 8.21.1,
+   * 18-RESEARCH finding 4) decide the shape:
+   *   - the ws.send callback NEVER runs synchronously, not even on the error
+   *     path, so it cannot change the boolean returned below — a failure is
+   *     reported late or not at all;
+   *   - after socket.destroy() readyState is still OPEN when send() is called,
+   *     so the readyState check above does not catch that case;
+   *   - bufferedAmount right after a normal send is 0, so a "warn when
+   *     bufferedAmount > 0" version would almost never fire.
+   * Out of scope here: a TCP half-open peer. The kernel accepts the bytes, no
+   * callback fires, and the 30-second heartbeat watchdog still owns that case.
+   */
+  sendCommand(payload: { type: string; action: string; jobId: string; mode?: string }, onWriteFailed?: (err: Error) => void): boolean {
     if (!this.agentConn || this.agentConn.ws.readyState !== WebSocket.OPEN) {
       logger.warn('Agent WS: cannot send command — no connection');
       return false;
     }
-    this.agentConn.ws.send(JSON.stringify(payload));
+    this.agentConn.ws.send(JSON.stringify(payload), (err) => {
+      if (err) onWriteFailed?.(err);
+    });
     return true;
   }
 
