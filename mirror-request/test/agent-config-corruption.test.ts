@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { LocalStore } from '../src/state/localStore';
-import { DEFAULT_AGENT_CONFIG, readAgentConfigForAgent } from '../src/agent/agentConfigContract';
+import {
+  DEFAULT_AGENT_CONFIG,
+  FORWARDED_EVENT_TYPES_FIELD,
+  SERVER_HANDLED_EVENT_TYPES,
+  readAgentConfigForAgent,
+} from '../src/agent/agentConfigContract';
 
 // ---------------------------------------------------------------------------
 // Phase 8 code review, WR-07 — a corrupt blob must not eat the good one.
@@ -37,6 +42,14 @@ import { DEFAULT_AGENT_CONFIG, readAgentConfigForAgent } from '../src/agent/agen
 const GOOD_A = { logLevel: 'warn', autoOpenDisplay: false, dslrBoothApiPort: 1500 };
 const GOOD_B = { logLevel: 'debug', autoOpenDisplay: true, dslrBoothApiPort: 1600 };
 const CORRUPT = '{not json at all';
+
+/**
+ * AGT-11: every answer to the Agent now also carries the server-derived trigger
+ * list, merged in at ANSWER time. The stored row never does — the
+ * `store.getAgentConfig()` assertions below are unchanged on purpose, and are
+ * the proof of that.
+ */
+const DERIVED = { [FORWARDED_EVENT_TYPES_FIELD]: [...SERVER_HANDLED_EVENT_TYPES] };
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];
@@ -91,7 +104,8 @@ describe('WR-07: a corrupt agent_config row does not destroy the one step back (
 
     // The Agent still gets a usable answer — a booth asking for its config
     // must never be told nothing.
-    expect(answered).toEqual(DEFAULT_AGENT_CONFIG);
+    // (AGT-11: the answer, not the stored row, carries the derived trigger list.)
+    expect(answered).toEqual({ ...DEFAULT_AGENT_CONFIG, ...DERIVED });
     // And the operator's step back is still there. This is the assertion that
     // fails before the fix: previous_json held CORRUPT, so this returned
     // undefined.
@@ -135,7 +149,8 @@ describe('WR-07: a corrupt agent_config row does not destroy the one step back (
     const { store } = makeStore();
     expect(store.getAgentConfig()).toBeUndefined();
 
-    expect(readAgentConfigForAgent(store)).toEqual(DEFAULT_AGENT_CONFIG);
+    // (AGT-11: the answer carries the derived trigger list; the PERSISTED row below does not.)
+    expect(readAgentConfigForAgent(store)).toEqual({ ...DEFAULT_AGENT_CONFIG, ...DERIVED });
     expect(store.getAgentConfig()).toEqual(DEFAULT_AGENT_CONFIG);
     // A seed is an INSERT, so there is nothing behind it to step back to.
     expect(store.restorePreviousAgentConfig()).toBeUndefined();
@@ -145,6 +160,7 @@ describe('WR-07: a corrupt agent_config row does not destroy the one step back (
     const { store } = makeStore();
     store.saveAgentConfig(GOOD_B);
 
-    expect(readAgentConfigForAgent(store)).toEqual(GOOD_B);
+    // (AGT-11: the answer carries the derived trigger list on top of the stored row.)
+    expect(readAgentConfigForAgent(store)).toEqual({ ...GOOD_B, ...DERIVED });
   });
 });

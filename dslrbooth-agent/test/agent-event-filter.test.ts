@@ -216,6 +216,17 @@ async function pushList(h: Harness, list: unknown, appliedCheck: () => boolean):
   await waitUntil(appliedCheck, 'the Agent to apply the pushed list')
 }
 
+/**
+ * Frames are handled in arrival order, so a harmless `logLevel` frame sent AFTER
+ * the one under test proves the earlier one has already been processed — whether
+ * or not it produced a warning. Waiting for the WARNING instead would turn a
+ * missing warning into a timeout, which is a red for the wrong reason.
+ */
+async function afterPriorFramesProcessed(h: Harness): Promise<void> {
+  h.service.send({ type: 'config', data: { logLevel: 'verbose' } })
+  await waitUntil(() => h.agent.live.logLevel === 'verbose', 'the Agent to process the marker frame')
+}
+
 describe('AGT-11 — the Agent drops trigger types the service does not handle', () => {
   it('Test 1 (tracer): a type outside the pushed list writes no outbox line and sends no event frame', async () => {
     const h = await setup()
@@ -298,6 +309,52 @@ describe('AGT-11 — the Agent drops trigger types the service does not handle',
     expect(idle.endsAt).toBeNull()
 
     // And it was filtered: a sentinel, then nothing for session_end.
+    await h.fire('session_start')
+    await h.service.waitForMessage((m) => m.type === 'event' && m.event === 'session_start')
+    expect(h.outboxEventTypes()).toEqual(['session_start'])
+    expect(h.eventFrames()).toEqual(['session_start'])
+  })
+})
+
+describe('AGT-11 — fail open: a list that cannot be trusted is ignored and the Agent keeps forwarding everything', () => {
+  // An empty list applied literally would make the Agent drop EVERY event and
+  // lose every guest's photo with no error anywhere. Worse than any defect
+  // AGT-11 fixes, so every untrustworthy shape must be ignored with a warning.
+  const BAD_SHAPES: Array<[string, unknown]> = [
+    ['an empty array (Test 9)', []],
+    ['null (Test 10)', null],
+    ['a string, not an array (Test 11)', 'session_start'],
+    ['an array with a non-string element (Test 12)', ['session_start', 42]],
+  ]
+
+  it.each(BAD_SHAPES)('%s is ignored with a warning naming the field, and everything is still forwarded', async (_label, bad) => {
+    const h = await setup()
+    h.service.send({ type: 'config', data: { forwardedEventTypes: bad } })
+    await afterPriorFramesProcessed(h)
+
+    expect(h.agent.live.getForwardedEventTypes()).toBeNull()
+    expect(h.logger.warn.mock.calls.some((call) => String(call[0]).includes('forwardedEventTypes'))).toBe(true)
+
+    // A type that is NOT one of the six — dropped under any applied list.
+    await h.fire('countdown')
+    await h.service.waitForMessage((m) => m.type === 'event' && m.event === 'countdown')
+    expect(h.outboxEventTypes()).toEqual(['countdown'])
+    expect(h.eventFrames()).toEqual(['countdown'])
+  })
+
+  it('Test 13: a bad list arriving AFTER a good one keeps the good one — it does not reset to "forward everything" or to empty', async () => {
+    const h = await setup()
+    await pushList(h, ['session_start'], () => h.agent.live.getForwardedEventTypes() !== null)
+    const warnsBefore = h.logger.warn.mock.calls.length
+
+    h.service.send({ type: 'config', data: { forwardedEventTypes: [] } })
+    await afterPriorFramesProcessed(h)
+
+    expect([...(h.agent.live.getForwardedEventTypes() ?? [])]).toEqual(['session_start'])
+    expect(h.logger.warn.mock.calls.length).toBeGreaterThan(warnsBefore)
+
+    // Still filtering with the good list: countdown dropped, sentinel through.
+    await h.fire('countdown')
     await h.fire('session_start')
     await h.service.waitForMessage((m) => m.type === 'event' && m.event === 'session_start')
     expect(h.outboxEventTypes()).toEqual(['session_start'])

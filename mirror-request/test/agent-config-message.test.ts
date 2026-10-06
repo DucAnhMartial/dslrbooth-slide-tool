@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'http';
+import express from 'express';
+import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
 import { AgentServer } from '../src/agent/agentServer';
+import { createCmsAgentRoutes } from '../src/cms/cmsAgentRoutes';
 import { LocalStore } from '../src/state/localStore';
 import { logger } from '../src/logging/logger';
 // The Agent's own allow-list, imported across the repository boundary. This is
@@ -26,6 +29,7 @@ import {
   SERVER_HANDLED_EVENT_TYPES,
   pickSafeAgentConfig,
   readAgentConfigForAgent,
+  type AgentConfigSource,
 } from '../src/agent/agentConfigContract';
 
 // ---------------------------------------------------------------------------
@@ -370,5 +374,63 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     expect([...AGENT_SERVER_DERIVED_FIELDS].sort()).toEqual([FORWARDED_EVENT_TYPES_FIELD]);
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes(FORWARDED_EVENT_TYPES_FIELD)).toBe(false);
     expect((AGENT_SAFE_FIELDS as readonly string[]).includes(FORWARDED_EVENT_TYPES_FIELD)).toBe(false);
+  });
+
+  it('AGT-11 Test 14: all THREE answer paths carry the trigger list, and the unreadable-row path still writes nothing', () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const fake = (opts: { stored?: Record<string, unknown>; hasRow: boolean }): AgentConfigSource => ({
+      getAgentConfig: () => opts.stored,
+      hasAgentConfigRow: () => opts.hasRow,
+      saveAgentConfig: (next) => { saved.push(next); },
+    });
+    const expected = [...SERVER_HANDLED_EVENT_TYPES];
+
+    // (1) a good row
+    const good = readAgentConfigForAgent(fake({ stored: { logLevel: 'warn' }, hasRow: true }));
+    expect(good[FORWARDED_EVENT_TYPES_FIELD]).toEqual(expected);
+    expect(saved).toHaveLength(0);
+
+    // (2) a row that exists but cannot be read: answered with defaults, NOT written
+    //     (WR-07 — seeding over a corrupt row destroys D-18's one step back).
+    const unreadable = readAgentConfigForAgent(fake({ stored: undefined, hasRow: true }));
+    expect(unreadable[FORWARDED_EVENT_TYPES_FIELD]).toEqual(expected);
+    expect(saved).toHaveLength(0);
+
+    // (3) no row at all: seeded, and what is SEEDED has no derived key.
+    const seeded = readAgentConfigForAgent(fake({ stored: undefined, hasRow: false }));
+    expect(seeded[FORWARDED_EVENT_TYPES_FIELD]).toEqual(expected);
+    expect(saved).toEqual([DEFAULT_AGENT_CONFIG]);
+    expect(saved[0]).not.toHaveProperty(FORWARDED_EVENT_TYPES_FIELD);
+  });
+
+  it('AGT-11 Test 15: POST /cms/api/agent carrying the trigger list is refused with 400 and nothing is saved', async () => {
+    const store = makeStore();
+    store.saveAgentConfig({ logLevel: 'info', autoOpenDisplay: true, dslrBoothApiPort: 1500 });
+    const before = store.getAgentConfig();
+    const sent: Array<unknown> = [];
+    // The router is mounted directly: session and IP gating are applied by the
+    // caller (cms-agent-config.test.ts covers them) and are not what is under
+    // test here. The property is that the ROUTE refuses the key, with no line
+    // of cmsAgentRoutes.ts written for it.
+    const app = express();
+    app.use('/cms', express.json(), createCmsAgentRoutes(store, {
+      isAgentOnline: () => true,
+      sendEvent: (payload) => { sent.push(payload); return true; },
+    }));
+
+    const res = await request(app)
+      .post('/cms/api/agent')
+      .send({ logLevel: 'debug', [FORWARDED_EVENT_TYPES_FIELD]: ['countdown'] });
+
+    expect(res.status).toBe(400);
+    // All-or-nothing: the valid logLevel riding along was refused too, and no
+    // reload_config was sent to the Agent.
+    expect(store.getAgentConfig()).toEqual(before);
+    expect(sent).toEqual([]);
+
+    // Control: the SAME valid logLevel on its own is accepted, so the 400 above
+    // is caused by the trigger-list key and by nothing else in the body.
+    const control = await request(app).post('/cms/api/agent').send({ logLevel: 'debug' });
+    expect(control.status).toBe(200);
   });
 });

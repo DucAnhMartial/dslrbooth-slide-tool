@@ -42,7 +42,7 @@ import { AgentServer } from '../src/agent/agentServer';
 import { DisplayServer } from '../src/display/displayServer';
 import { createQueueService, type QueueService } from '../src/queue/queueService';
 import { createNotificationService } from '../src/notifications/notificationService';
-import { SAFE_AGENT_CONFIG_FIELDS } from '../src/agent/agentConfigContract';
+import { FORWARDED_EVENT_TYPES_FIELD, SAFE_AGENT_CONFIG_FIELDS } from '../src/agent/agentConfigContract';
 import { STORED_ASSET_URL_RE } from '../src/cms/uploadHandler';
 import type { DisplaySnapshot, EnvConfig } from '../src/types';
 
@@ -517,8 +517,12 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // Every key answered is allow-listed. This is the security property, and
     // it is the one stated as a subset rather than an equality on purpose —
     // see the next assertion for why an equality would have been wrong.
+    // AGT-11: the answer also carries the server-derived trigger list, which is
+    // deliberately NOT in the allow-list — so the permitted set is the
+    // allow-list plus that one named, constant key, not "anything goes".
+    const permitted: readonly string[] = [...SAFE_AGENT_CONFIG_FIELDS, FORWARDED_EVENT_TYPES_FIELD];
     for (const key of Object.keys(payload)) {
-      expect(SAFE_AGENT_CONFIG_FIELDS as readonly string[]).toContain(key);
+      expect(permitted).toContain(key);
     }
     expect(payload).not.toHaveProperty('extensionServiceWsUrl');
     expect(payload).not.toHaveProperty('extensionServiceWsToken');
@@ -532,7 +536,8 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // equality against all four would have documented a contract this service
     // does not have — and would have gone red on exactly the fresh database a
     // cutover starts from.
-    expect(Object.keys(payload).sort()).toEqual(['autoOpenDisplay', 'dslrBoothApiPort', 'logLevel']);
+    // (AGT-11: plus the server-derived trigger list.)
+    expect(Object.keys(payload).sort()).toEqual(['autoOpenDisplay', 'dslrBoothApiPort', FORWARDED_EVENT_TYPES_FIELD, 'logLevel']);
 
     // ...and once an operator sets one in the CMS, all four travel. This is
     // the "four allow-listed fields" claim, measured where it is true.
@@ -548,7 +553,8 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
 
     expect(answers).toHaveLength(1);
     const full = answers[0].data as Record<string, unknown>;
-    expect(Object.keys(full).sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS].sort());
+    // (AGT-11: the four allow-listed fields plus the server-derived trigger list.)
+    expect(Object.keys(full).sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS, FORWARDED_EVENT_TYPES_FIELD].sort());
     expect(full.dslrBoothPassword).toBe('booth-local-secret');
   });
 
