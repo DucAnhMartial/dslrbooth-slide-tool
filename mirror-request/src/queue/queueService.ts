@@ -35,6 +35,26 @@ export const PENDING_PRINT_EXPIRY_MS = 600_000;
 export const PENDING_PRINT_EXPIRY_FLOOR_MS = 307_000;
 
 /**
+ * AGT-09 / M1: how far BEHIND `booth_state.updated_at` a `session_end`'s own
+ * `timestamp` may be before it is treated as a stale replay and dropped.
+ *
+ * Non-zero on purpose: `timestamp` is the BOOTH clock and `updated_at` is the
+ * SERVER clock, and two machines never agree exactly. Zero tolerance would
+ * drop a legitimate `session_end` on a few hundred ms of skew. Not large
+ * either: the real gap between guest A's `session_end` and guest B's
+ * dispatch/ack mark (`updated_at`) is at least the retake grace window plus
+ * the next-guest countdown (`RETAKE_GRACE_MS` + `NEXT_GUEST_COUNTDOWN_MS`,
+ * tens of seconds as configured), so a few seconds of tolerance gives up no
+ * protection but absorbs small skew. Too large a value would let some old
+ * replays through.
+ *
+ * [ASSUMED] 5000 ms: there is no clock-skew measurement anywhere in the repo
+ * (18-RESEARCH Open Question 3, Assumption A5). The measurement is a UAT line
+ * (heartbeat `timestamp` vs the host clock) that cannot run until QUE-06.
+ */
+export const AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+/**
  * D-03/D-09: how long an unbound `in_progress` job must sit before the tick
  * sweep closes it as `no_photo`.
  *
@@ -1015,7 +1035,7 @@ export class QueueService {
     );
   }
 
-  onAgentEvent(eventType: string, jobId?: string, payload?: Record<string, unknown>): void {
+  onAgentEvent(eventType: string, jobId?: string, payload?: Record<string, unknown>, meta?: { timestamp?: number }): void {
     // FIRST statement, above the branch chain, and that placement is what
     // makes D-12's "one line, unconditionally" true. A line emitted inside
     // each branch would miss every early return the handlers take — the
@@ -1024,6 +1044,47 @@ export class QueueService {
     this.logAgentEvent(eventType, jobId, payload);
 
     if (eventType === 'session_end') {
+      // AGT-09 / M1: drop a REPLAYED session_end that is older than the
+      // current guest's dispatch/ack mark. The `attemptNo === 0` guard inside
+      // sessionEnded() covers a replay that lands BEFORE guest B starts; this
+      // covers one that lands AFTER B has opened attempt 1 (or a retake).
+      //
+      // (a) ONLY session_end is clamped, and the reason is not style.
+      // `booth_state.updated_at` is written by setBoothCurrentJob() and NOT by
+      // openBoothAttempt(), so it is the current guest's dispatch/ack mark —
+      // and `timestamp < updated_at` is therefore a LEGITIMATE condition for a
+      // late `file_upload` (guest A's photo arriving after the booth moved to
+      // B; Phase 12 SC2 built that path on purpose). Clamping file_upload,
+      // printing or processing_start would lose real customer photos.
+      // Clamping session_start would break every session whenever the booth
+      // clock runs behind the server. session_end is the one type where a
+      // wrong drop degrades softly (the job falls through to the `printing`
+      // door or the busy timer) instead of failing outright.
+      //
+      // Keyed on event AGE, not jobId: dslrBooth's session_end payload is `{}`
+      // and the Agent stamps the OLD jobId on it — the same reason Phase 11's
+      // D-06 stopped trusting the jobId here.
+      //
+      // (b) The store is read ONLY after `eventAt` is confirmed a finite
+      // number. 8 of the 19 test files that call onAgentEvent build the store
+      // as a plain object with no getBoothStateDetailed; an unconditional read
+      // would throw a TypeError in all of them, and `tsc` cannot see it
+      // because tsconfig only includes the src tree, not test/.
+      //
+      // (c) The warn carries `delta_ms` so a large clock skew shows itself in
+      // the log without a separate measurement. It deliberately does NOT carry
+      // `payload`: mask() only hides runs of 7+ digits, so a name or email
+      // would go to the log file verbatim (ASVS V7).
+      const eventAt = meta?.timestamp;
+      if (typeof eventAt === 'number' && Number.isFinite(eventAt)) {
+        const boothAt = Date.parse(this.store.getBoothStateDetailed().updated_at);
+        if (Number.isFinite(boothAt) && eventAt + AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS < boothAt) {
+          queueLogger.warn(
+            `session_end dropped as stale replay: job=${jobId ?? 'none'} delta_ms=${boothAt - eventAt}`,
+          );
+          return;
+        }
+      }
       this.sessionEnded();
     } else if (eventType === 'session_start') {
       // 11-06: the booth binding is the authority here for the same reason
@@ -1655,7 +1716,7 @@ export function createQueueService(
   if (agentServer) {
     qs.bindSendCommand((cmd) => agentServer.sendCommand({ type: cmd.type, action: cmd.action, jobId: cmd.jobId, mode: cmd.mode }));
     agentServer.registerAckHandler((jobId, ok, err) => qs.onAgentAck(jobId, ok, err));
-    agentServer.registerEventHandler((eventType, jobId, payload) => qs.onAgentEvent(eventType, jobId, payload));
+    agentServer.registerEventHandler((eventType, jobId, payload, meta) => qs.onAgentEvent(eventType, jobId, payload, meta));
     qs.bindAnnouncement((data) => agentServer.sendEvent({ type: 'announcement', data }));
     qs.bindIsAgentOnline(() => agentServer.isAgentOnline());
     agentServer.registerDisconnectHandler(() => qs.onAgentDisconnected());

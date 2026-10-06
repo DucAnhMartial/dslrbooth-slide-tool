@@ -27,7 +27,20 @@ const REPLAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 const REPLAY_RETENTION_MS = 48 * 60 * 60 * 1000;
 
 type AgentAckHandler = (jobId: string, ok: boolean, errorMessage?: string) => void;
-type AgentEventHandler = (eventType: string, jobId?: string, payload?: Record<string, unknown>) => void;
+/**
+ * `meta` is the FOURTH argument, optional and last, so every existing
+ * `registerEventHandler` callback is unchanged and an Agent built before
+ * AGT-09 (which sends no `timestamp`, or sends one nobody reads) keeps its
+ * behaviour — the server-first, backward-compatible half of D-01.
+ * `meta.timestamp` is the BOOTH clock (`Date.now()` on the Agent machine), not
+ * the server's, and is untrusted wire data like every other frame field.
+ */
+type AgentEventHandler = (
+  eventType: string,
+  jobId?: string,
+  payload?: Record<string, unknown>,
+  meta?: { timestamp?: number },
+) => void;
 /**
  * Answers "what configuration should this booth be running?" — and takes no
  * arguments, deliberately (D-17, T-08-19). The inbound `config_request` is a
@@ -178,7 +191,8 @@ export class AgentServer {
             this.eventHandler(
               String(msg.event ?? ''),
               typeof msg.jobId === 'string' ? msg.jobId : undefined,
-              msg.payload as Record<string, unknown> | undefined
+              msg.payload as Record<string, unknown> | undefined,
+              { timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined },
             );
             if (eventId) {
               if (this.store && !this.store.markAgentEventSeen(eventId)) {
