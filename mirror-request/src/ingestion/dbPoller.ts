@@ -9,6 +9,22 @@ export interface DBPollerDbConfig {
   password: string;
 }
 
+/**
+ * The three states the poller can be in, as an enum and nothing else: this
+ * value crosses into the /health body, and that surface carries no host, user,
+ * password or error text (see the header of src/ops/healthRoute.ts).
+ */
+export type DBPollerState = 'disabled' | 'unavailable' | 'running';
+
+export interface DBPollerStatus {
+  state: DBPollerState;
+  /** Epoch ms of the last poll that COMPLETED without throwing, or null. */
+  lastSuccessAt: number | null;
+  /** Consecutive cycles that threw since the last success. */
+  consecutiveFailures: number;
+  intervalMs: number;
+}
+
 export class DBPoller {
   private intervalMs: number;
   private batchSize: number;
@@ -17,6 +33,15 @@ export class DBPoller {
   private pool: any;
   private store: ReturnType<typeof getStore>;
   private dbConfig: DBPollerDbConfig;
+  // OBS-04 (audit H6): the poller's OWN health, kept apart from the stored
+  // poll cursor on purpose. The cursor moves only when a NEW registration row
+  // arrives (setCursor below runs only for records.length > 0), so "the cursor
+  // is old" is the NORMAL state outside event hours and must never be read as
+  // "ingestion is dead". `lastSuccessAt` is stamped by every poll that
+  // completes - rows or no rows - and is the only thing /health reads.
+  private lastSuccessAt: number | null = null;
+  private consecutiveFailures = 0;
+  private pollerState: DBPollerState = 'running';
 
   constructor(
     intervalMs: number,
@@ -36,6 +61,9 @@ export class DBPoller {
     this.running = true;
 
     if (!this.dbConfig.user) {
+      // `running` is already true here, so it cannot tell /health that polling
+      // is off; this state can (OBS-04, audit H6).
+      this.pollerState = 'disabled';
       logger.warn('DB poller skipped: DB_USER not configured');
       return;
     }
@@ -59,9 +87,16 @@ export class DBPoller {
       // branches must not report at different severities.
       logger.warn('DB poller: mysql2 not available, skipping. Install mysql2 to enable DB polling.');
       this.running = false;
+      this.pollerState = 'unavailable';
       return;
     }
 
+    // OBS-04: the success stamp is NOT taken here. doPoll() catches every error
+    // itself (its try/catch/finally), so the promise it returns never rejects:
+    // this .then() runs even when the first cycle FAILED, and the .catch below
+    // is dead code. A stamp placed in this callback would report a healthy
+    // poller at the exact moment MySQL is down. The stamp lives inside doPoll(),
+    // at the two points where a cycle actually completes.
     this.doPoll()
       .then(() => {
         logger.info(`DB poller connected: ${this.dbConfig.host}:${this.dbConfig.port}/${this.dbConfig.database}`);
@@ -89,6 +124,25 @@ export class DBPoller {
     }
   }
 
+  /**
+   * Snapshot for /health. A fresh literal of exactly four scalar keys every
+   * call: no err.message (mysql2 messages can carry the host and user), no
+   * dbConfig field, and no reference to anything mutable inside the poller.
+   */
+  getStatus(): DBPollerStatus {
+    return {
+      state: this.pollerState,
+      lastSuccessAt: this.lastSuccessAt,
+      consecutiveFailures: this.consecutiveFailures,
+      intervalMs: this.intervalMs,
+    };
+  }
+
+  private recordPollOk(): void {
+    this.lastSuccessAt = Date.now();
+    this.consecutiveFailures = 0;
+  }
+
   private async doPoll(): Promise<void> {
     if (!this.running || !this.pool) return;
     let conn;
@@ -103,7 +157,13 @@ export class DBPoller {
       );
 
       const records = rows as Array<{ id: string; name: string; email: string; phone: string; mode: string; registered_at: string }>;
-      if (records.length === 0) return;
+      if (records.length === 0) {
+        // Success stamp 1 of 2. A cycle that finds no new rows is the NORMAL
+        // outcome outside event hours; if only the end of the try body stamped,
+        // /health would read "no success" all night and report degraded.
+        this.recordPollOk();
+        return;
+      }
 
       for (const row of records) {
         if (!row.id || !row.name) {
@@ -141,7 +201,11 @@ export class DBPoller {
       if (lastRow) {
         this.store.setCursor('registrations', lastRow.registered_at);
       }
+      // Success stamp 2 of 2: the cycle that did find rows and ingested them.
+      this.recordPollOk();
     } catch (err) {
+      // A failed cycle is counted and never stamped as a success.
+      this.consecutiveFailures += 1;
       // D-05: warn and retry on the next scheduled cycle; never crash the
       // process. Only err.message is logged — never the caught error object,
       // this.dbConfig, or a connection string — so credentials never reach

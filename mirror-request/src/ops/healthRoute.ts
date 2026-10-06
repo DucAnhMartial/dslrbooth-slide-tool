@@ -58,6 +58,21 @@ const log = labelLogger('health');
  * loopback case (a cron job, a monitoring agent) impossible to use.
  */
 
+/**
+ * What /health needs to know about ingestion (OBS-04, audit H6). Structural, so
+ * DBPoller satisfies it without this file importing it. Four scalar fields and
+ * nothing else on purpose: the report below carries no host, user, password or
+ * error text, and a status shape that cannot hold them cannot leak them.
+ */
+export interface IngestionStatusSource {
+  getStatus(): {
+    state: 'disabled' | 'unavailable' | 'running';
+    lastSuccessAt: number | null;
+    consecutiveFailures: number;
+    intervalMs: number;
+  };
+}
+
 export interface HealthDeps {
   store: {
     getBoothState(): string;
@@ -101,9 +116,33 @@ export interface HealthDeps {
    * ordinary guest never trips it.
    */
   inFlightWarnMs?: number;
+  /**
+   * OBS-04: the DB poller's own status. OPTIONAL, deliberately: absent means
+   * "no ingestion information", which is NOT a warning. Every existing fixture
+   * omits it and four assertions of the form `expect(report.warnings).toEqual([])`
+   * in health-endpoint.test.ts mean "nothing is wrong" only while that holds.
+   * Production cannot omit it - ServiceDeps.poller is required, so `tsc` refuses
+   * a src/index.ts that forgets to pass it.
+   */
+  ingestion?: IngestionStatusSource;
+  /**
+   * How many poll intervals without a completed poll before the report calls
+   * ingestion stalled. Defaults to DEFAULT_INGESTION_STALE_CYCLES.
+   *
+   * Ten cycles, which is about 30 seconds at the shipped DB_POLL_INTERVAL_MS of
+   * 3000 (config.ts). Wide enough that one slow or retried MySQL round trip does
+   * not raise an alarm on a page that is meant to be quiet; narrow enough that a
+   * dead ingestion is reported within half a minute rather than at the next
+   * morning check. The number is [ASSUMED]: there is no measurement of real poll
+   * latency on this host, so it is a named constant behind this seam rather than
+   * a literal inside the expression - it can be tuned without touching the logic.
+   * Too small gives false alarms when MySQL is merely slow; too large detects late.
+   */
+  ingestionStaleCycles?: number;
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
+const DEFAULT_INGESTION_STALE_CYCLES = 10;
 
 export interface HealthReport {
   status: 'ok' | 'degraded';
@@ -115,6 +154,12 @@ export interface HealthReport {
   agentOnline: boolean;
   queue: Record<string, number>;
   notifications: Record<string, number>;
+  /**
+   * OBS-04. Present only when the poller was supplied. `ageMs` is time since the
+   * last COMPLETED poll (null before the first one) - never time since the stored
+   * cursor moved, which is old by design outside event hours.
+   */
+  ingestion?: { state: string; ageMs: number | null; consecutiveFailures: number };
   warnings: string[];
 }
 
@@ -282,6 +327,56 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     );
   }
 
+  // OBS-04 (audit H6): ingestion can die for good and the service looks fine -
+  // two branches in DBPoller.start() turn polling off and only write a log
+  // line. One rule, no per-state special case:
+  //   - 'unavailable' (the driver or pool could not be created)   -> warn now
+  //   - 'running' and the last COMPLETED poll is older than
+  //     cycles * intervalMs                                         -> warn
+  //   - 'disabled' (no DB_USER)                                     -> warn only in
+  //     production: DB_USER defaults to a real account there, so empty means
+  //     something is wrong; a webhook-only setup elsewhere would otherwise read
+  //     'degraded' for ever, and a page that is always red is not read.
+  // The age is measured from the poll that completed, never from the stored
+  // cursor (it only moves when a new row arrives, so it is old all night), and a
+  // poller that has never succeeded is graced by this process's uptime instead
+  // of a new startedAt field. The age reuses the `nowMs` read above (the one
+  // clock in this file is `(deps.now ?? Date.now)()`), so the poll age and the
+  // in-flight age describe the same instant.
+  //
+  // The push sits HERE, above the `return`, for the same reason as the OBS-03
+  // branch: `status` is computed from `warnings.length` INSIDE the return block,
+  // and a push placed after it would add a line and leave `status` at 'ok'.
+  //
+  // Constant text plus counts. Nothing from the poller's error, host, user or
+  // password can reach this string: the status shape has no field to carry them.
+  let ingestionReport: HealthReport['ingestion'];
+  if (deps.ingestion) {
+    const ing = deps.ingestion.getStatus();
+    const uptimeMs = Math.floor((deps.uptimeSeconds ?? (() => process.uptime()))()) * 1000;
+    const ageMs = ing.lastSuccessAt === null ? null : Math.max(0, nowMs - ing.lastSuccessAt);
+    ingestionReport = { state: ing.state, ageMs, consecutiveFailures: ing.consecutiveFailures };
+    const staleAfterMs = (deps.ingestionStaleCycles ?? DEFAULT_INGESTION_STALE_CYCLES) * ing.intervalMs;
+    const effectiveAgeMs = ageMs ?? uptimeMs;
+    if (ing.state === 'unavailable') {
+      warnings.push(
+        `Database ingestion is unavailable: the poller could not start (${ing.consecutiveFailures} failed cycle(s)). ` +
+          'New registrations from the backend database are NOT entering the queue.',
+      );
+    } else if (ing.state === 'running' && effectiveAgeMs > staleAfterMs) {
+      warnings.push(
+        `Database ingestion has not completed a poll for ${Math.round(effectiveAgeMs / 1000)}s ` +
+          `(${ing.consecutiveFailures} consecutive failed cycle(s)): new registrations from the backend ` +
+          'database are NOT entering the queue.',
+      );
+    } else if (ing.state === 'disabled' && mode === 'production') {
+      warnings.push(
+        'Database ingestion is disabled (no DB_USER configured) in production: new registrations from the ' +
+          'backend database are NOT entering the queue.',
+      );
+    }
+  }
+
   return {
     // 'degraded', never 'error': every warning above describes a service that
     // is still serving. A monitor should page on this differently from a
@@ -312,6 +407,7 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     agentOnline: deps.agent.isAgentOnline(),
     queue,
     notifications,
+    ...(ingestionReport ? { ingestion: ingestionReport } : {}),
     warnings,
   };
 }

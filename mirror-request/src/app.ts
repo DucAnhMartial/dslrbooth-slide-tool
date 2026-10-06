@@ -11,7 +11,7 @@ import { readAgentConfigForAgent } from './agent/agentConfigContract';
 import { renderDisplayPage } from './display/displayPage';
 import { renderSlidesPage, safeInsetFromQuery } from './display/slidesPage';
 import { createStatusRouter } from './status/statusRoute';
-import { createHealthRouter } from './ops/healthRoute';
+import { createHealthRouter, type IngestionStatusSource } from './ops/healthRoute';
 import { createCmsIpGate } from './cms/cmsIpGate';
 import { createCmsRouter } from './cms/cmsRouter';
 import { serveUploadedAsset } from './cms/uploadHandler';
@@ -24,6 +24,10 @@ export interface ServiceDeps {
   store: LocalStore;
   queue: QueueService;
   agentServer: AgentServer;
+  // OBS-04: REQUIRED, so `tsc` (which covers src/**, not test/) refuses an
+  // index.ts that builds the app without the DB poller - the one wiring step no
+  // unit test of buildHealthReport() can see go missing.
+  poller: IngestionStatusSource;
 }
 
 /**
@@ -53,6 +57,10 @@ export interface ServiceDeps {
  */
 export function createApp(deps: ServiceDeps): express.Express {
   const { config, store, queue, agentServer } = deps;
+  // Typed nullable although ServiceDeps.poller is required: four createApp calls
+  // in test/ are not typechecked and still run without it, and a missing poller
+  // must mean "no ingestion information" (no warning), not a TypeError.
+  const ingestion: IngestionStatusSource | undefined = deps.poller;
   const app = express();
 
   // D-15/T-08-07: the asset-upload body parser, mounted BEFORE the global one
@@ -229,7 +237,7 @@ export function createApp(deps: ServiceDeps): express.Express {
   // ∪ CMS list) — see src/ops/healthRoute.ts for why that union and not either
   // list alone. Mounting it under '/cms' instead would have inherited the
   // session requirement and made the loopback case unusable.
-  app.use(createHealthRouter({ store, agent: agentServer, config }));
+  app.use(createHealthRouter({ store, agent: agentServer, config, ingestion }));
 
   // D-13's two layers, in the ONE order that makes them two layers: the IP
   // allow-list gate is mounted BEFORE the router, so a non-whitelisted peer is
