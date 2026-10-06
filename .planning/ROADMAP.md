@@ -885,7 +885,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
-| 18. Agent Transport & Observability | 4/6 | Not started |  |
+| 18. Agent Transport & Observability | 5/6 | Not started |  |
 | 19. Docs, Runbook & Cleanup | 0/TBD | Not started | - |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
 
@@ -1096,7 +1096,7 @@ Ghi chú cho plan: (1) AGT-06 dùng `crypto.randomUUID()` — không cần persi
   4. Từ một máy khác trong LAN, `curl 'http://<booth-ip>:3001/dslrbooth-event?event_type=file_upload&param3=print&param2=<url>'` bị từ chối kết nối, trong khi dslrBooth cục bộ vẫn gọi được; nếu MEA-06 thấy có máy khác mở `/display` thì cổng được tách — trigger chỉ loopback, `/display` giữ allow-list — và máy đó vẫn thấy màn hình (AGT-12).
   5. `/health` có "lần poll DB thành công gần nhất" và cảnh báo khi nó quá X lần `DB_POLL_INTERVAL_MS`: chặn MySQL (hoặc làm `require('mysql2')` lỗi) thì `/health` chuyển `degraded` với một warning ingestion thay vì `ok` như hôm nay; ngoài giờ sự kiện, khi cursor đứng yên nhưng poll vẫn thành công, `/health` không báo (OBS-04).
 
-**Plans:** 4/6 plans executed (wave 1: 18-01, 18-02, 18-04 song song; wave 2: 18-03, 18-05; wave 3: 18-06)
+**Plans:** 5/6 plans executed (wave 1: 18-01, 18-02, 18-04 song song; wave 2: 18-03, 18-05; wave 3: 18-06)
 
 Plans:
 **Wave 1**
@@ -1106,7 +1106,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [x] 18-03-PLAN.md — AGT-10: `sendCommand(payload, onWriteFailed?)` dùng callback của `ws.send`, đường requeue báo-muộn có guard và `clearBusyTimer()`
-- [ ] 18-05-PLAN.md — AGT-06 (`randomUUID()` thay `${timestamp}-${seq}`) + AGT-08 (bộ đếm thế hệ thay `>`); **đính chính D-01: AGT-08 là nửa Agent**
+- [x] 18-05-PLAN.md — AGT-06 (`randomUUID()` thay `${timestamp}-${seq}`) + AGT-08 (bộ đếm thế hệ thay `>`); **đính chính D-01: AGT-08 là nửa Agent**
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 18-06-PLAN.md — AGT-12: `checkpoint:decision` chọn nhánh (chặn mềm bởi MEA-06) rồi bind loopback kèm cặp probe có đối chứng

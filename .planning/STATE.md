@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 18-03-PLAN.md
-last_updated: "2026-10-06T03:51:14.727Z"
+stopped_at: Completed 18-05-PLAN.md
+last_updated: "2026-10-06T04:06:31.282Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 execution started
-state_head: a6c13ee16c6f2157aef886753e4105a991dcb0a9
+state_head: 7fb96df7ebf6f41a8b0040a84f82f5837c364dea
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 23
-  completed_plans: 16
+  completed_plans: 17
   percent: 0
 ---
 
@@ -595,6 +595,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-04: trigger list is a server-owned derived field (forwardedEventTypes), merged at answer time, NOT in SAFE_AGENT_CONFIG_FIELDS/DEFAULT_AGENT_CONFIG; Agent fails open (null/empty/non-array/non-string = forward everything)
 - [Phase 18]: 18-04: refuse branch in cmsAgentRoutes.ts is guarded by tsc only (runtime belt also refuses) — AGT-11 typecheck gate lives in LiveConfig.assignDerived never branch
 - [Phase 18]: AGT-10: báo-muộn (ws.send callback -> QueueService.onCommandWriteFailed) thay vì dispatchJob async; guard hai điều kiện + clearBusyTimer; bác bufferedAmount; TCP half-open vẫn do heartbeat 30s
+- [Phase 18]: 18-05: AGT-08 dùng bộ đếm thế hệ chụp trước await closeDisplay(), không dùng >= — đo được >= xanh ở ca bằng-ms nhưng đỏ ở ca closeDisplay và ca thế hệ-có-trước-lệnh
+- [Phase 18]: 18-05: đính chính D-01 — AGT-08 là nửa Agent (commands.ts:83-84), không phải queueService.ts; ghi ở 18-05-MEASUREMENTS.md, CONTEXT.md giữ chữ cũ
+- [Phase 18]: 18-05: event_id là crypto.randomUUID() mint một lần trước outbox.append; không còn sắp xếp theo id, thứ tự nằm ở timestamp và thứ tự dòng outbox
 
 ## Known Issues
 
@@ -621,8 +624,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-06T03:51:14.408Z
-**Stopped at:** Completed 18-03-PLAN.md
+**Last session:** 2026-10-06T04:06:31.000Z
+**Stopped at:** Completed 18-05-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -656,10 +659,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 18 P02 | 12 min | 3 tasks | 5 files |
 | Phase 18 P04 | 14 min | 3 tasks | 10 files |
 | Phase 18 P03 | 8 min | 3 tasks | 4 files |
+| Phase 18 P05 | 11 min | 3 tasks | 8 files |
 
 ## Current Position
 
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 6
 
 Phase: 18 of 20 (Agent Transport & Observability)
