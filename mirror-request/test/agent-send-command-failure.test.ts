@@ -235,6 +235,123 @@ describe('QueueService.onCommandWriteFailed — late-failure requeue (AGT-10 que
 
     service.stop();
   });
+
+  it('Test 6: a callback that arrives AFTER a successful ack does nothing to the guest who is now capturing', () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const { service, requeueNoRetry, requeueWithRetry, getBooth, getCurrent, jobStatus } = dispatchOne();
+    service.onAgentAck('job-a', true); // the Agent acked; the job is in_progress now
+
+    service.onCommandWriteFailed('job-a', new Error('write failed late'));
+
+    expect(requeueNoRetry).not.toHaveBeenCalled();
+    expect(requeueWithRetry).not.toHaveBeenCalled();
+    expect(getBooth()).toBe('BUSY');
+    expect(getCurrent()).toBe('job-a');
+    expect(jobStatus('job-a')).toBe('in_progress');
+    const lines = warnSpy.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('job-a') && l.includes('arrived late'))).toBe(true);
+
+    service.stop();
+  });
+
+  it('Test 7: when the booth is already bound to a different job, neither job is touched', () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const { service, store, requeueNoRetry, getBooth, getCurrent, jobStatus } = dispatchOne(['job-a', 'job-b']);
+    store.setBoothCurrentJob('job-b'); // job-a is still 'dispatched', but the booth no longer points at it
+
+    service.onCommandWriteFailed('job-a', new Error('write failed late'));
+
+    expect(requeueNoRetry).not.toHaveBeenCalled();
+    expect(getBooth()).toBe('BUSY');
+    expect(getCurrent()).toBe('job-b');
+    expect(jobStatus('job-a')).toBe('dispatched');
+    expect(jobStatus('job-b')).toBe('queued');
+    const lines = warnSpy.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('job-a') && l.includes('arrived late'))).toBe(true);
+
+    service.stop();
+  });
+
+  it('Test 8: reporting the same failure twice requeues once and spends no retry either time', () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const { service, requeueNoRetry, requeueWithRetry, goOffline } = dispatchOne();
+    goOffline();
+
+    service.onCommandWriteFailed('job-a', new Error('first'));
+    const warnsAfterFirst = warnSpy.mock.calls.length;
+    service.onCommandWriteFailed('job-a', new Error('second'));
+
+    expect(requeueNoRetry).toHaveBeenCalledTimes(1);
+    expect(requeueWithRetry).not.toHaveBeenCalled();
+    expect(warnSpy.mock.calls.length).toBeGreaterThan(warnsAfterFirst); // the second call logged why it did nothing
+
+    service.stop();
+  });
+
+  it('Test 9: a jobId that was never dispatched does not throw and does nothing', () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const { service, requeueNoRetry, getBooth, getCurrent } = dispatchOne();
+
+    expect(() => service.onCommandWriteFailed('job-never', new Error('no such job'))).not.toThrow();
+
+    expect(requeueNoRetry).not.toHaveBeenCalled();
+    expect(getBooth()).toBe('BUSY');
+    expect(getCurrent()).toBe('job-a');
+    expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('job-never'))).toBe(true);
+
+    service.stop();
+  });
+
+  // D11-09: no silent return. Every case in which the method declines to act
+  // must leave a line, and that line carries the jobId and never the payload.
+  it.each([
+    ['after an ack', (d: ReturnType<typeof dispatchOne>) => { d.service.onAgentAck('job-a', true); return 'job-a'; }],
+    ['booth bound elsewhere', (d: ReturnType<typeof dispatchOne>) => { d.store.setBoothCurrentJob('job-b'); return 'job-a'; }],
+    ['second report', (d: ReturnType<typeof dispatchOne>) => { d.goOffline(); d.service.onCommandWriteFailed('job-a', new Error('first')); return 'job-a'; }],
+    ['unknown job', () => 'job-never'],
+  ])('Test 10: declining to act is never silent (%s)', (_label, arrange) => {
+    vi.useFakeTimers();
+    const d = dispatchOne(['job-a', 'job-b']);
+    const target = arrange(d);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const infoSpy = vi.spyOn(queueLogger, 'info');
+    const errorSpy = vi.spyOn(queueLogger, 'error');
+    const requeuesBefore = d.requeueNoRetry.mock.calls.length;
+
+    d.service.onCommandWriteFailed(target, new Error('write failed late'));
+
+    expect(d.requeueNoRetry.mock.calls.length).toBe(requeuesBefore); // it declined
+    const lines = [...warnSpy.mock.calls, ...infoSpy.mock.calls, ...errorSpy.mock.calls].map((c) => String(c[0]));
+    const mine = lines.filter((l) => l.includes(target));
+    expect(mine.length).toBeGreaterThanOrEqual(1);
+    expect(mine.every((l) => !l.includes('start_session'))).toBe(true); // jobId and err.message only, never the payload
+
+    d.service.stop();
+  });
+
+  it('Test 11: a normal dispatch is untouched — no error is reported and the busy timer still runs its watchdog', () => {
+    vi.useFakeTimers();
+    const { service, requeueNoRetry, requeueWithRetry, setBoothTimeout, jobStatus, getBooth } = dispatchOne();
+
+    // Nothing reports a failure. The job is dispatched and the booth is busy.
+    expect(jobStatus('job-a')).toBe('dispatched');
+    expect(getBooth()).toBe('BUSY');
+    expect(requeueNoRetry).not.toHaveBeenCalled();
+
+    // The opposite direction of Test 5: with no late failure the watchdog MUST
+    // still fire, or a misplaced clearBusyTimer() has silently disarmed it.
+    vi.advanceTimersByTime(CONFIG.SESSION_TIMEOUT_MS + 1);
+
+    expect(setBoothTimeout).toHaveBeenCalledTimes(1);
+    expect(requeueWithRetry).toHaveBeenCalledTimes(1);
+    expect(requeueWithRetry).toHaveBeenCalledWith('job-a');
+
+    service.stop();
+  });
 });
 
 describe('closure composed exactly as the store-less factory in queueService.ts wires it — real ws write failure to requeueNoRetry (AGT-10 end to end)', () => {
