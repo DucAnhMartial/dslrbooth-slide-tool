@@ -5,17 +5,17 @@ milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
 current_plan: 6
-status: executing
-stopped_at: Completed 18-05-PLAN.md
-last_updated: "2026-10-06T04:06:31.282Z"
+status: verifying
+stopped_at: Completed 18-06-PLAN.md
+last_updated: "2026-10-06T15:22:03.493Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 execution started
-state_head: 7fb96df7ebf6f41a8b0040a84f82f5837c364dea
+state_head: d776d70149322a9f2ca06b21d595a8ff72ad316d
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 23
-  completed_plans: 17
+  completed_plans: 18
   percent: 0
 ---
 
@@ -598,6 +598,7 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-05: AGT-08 dùng bộ đếm thế hệ chụp trước await closeDisplay(), không dùng >= — đo được >= xanh ở ca bằng-ms nhưng đỏ ở ca closeDisplay và ca thế hệ-có-trước-lệnh
 - [Phase 18]: 18-05: đính chính D-01 — AGT-08 là nửa Agent (commands.ts:83-84), không phải queueService.ts; ghi ở 18-05-MEASUREMENTS.md, CONTEXT.md giữ chữ cũ
 - [Phase 18]: 18-05: event_id là crypto.randomUUID() mint một lần trước outbox.append; không còn sắp xếp theo id, thứ tự nằm ở timestamp và thứ tự dòng outbox
+- [Phase 18]: 18-06 AGT-12: nhánh A (bind 127.0.0.1) do người dùng chọn ở checkpoint blocking-human khi MEA-06 chưa có kết quả; chi phí đã chấp nhận: mất /display từ máy khác, rủi ro ::1 chưa kiểm phía .NET (đóng bằng UAT A-12(a)), tiến trình cục bộ vẫn bơm được event giả. Không bind thêm ::1; không sửa ROADMAP tiêu chí 4.
 
 ## Known Issues
 
@@ -624,8 +625,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-06T04:06:31.000Z
-**Stopped at:** Completed 18-05-PLAN.md
+**Last session:** 2026-10-06T15:22:03.190Z
+**Stopped at:** Completed 18-06-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -660,6 +661,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 18 P04 | 14 min | 3 tasks | 10 files |
 | Phase 18 P03 | 8 min | 3 tasks | 4 files |
 | Phase 18 P05 | 11 min | 3 tasks | 8 files |
+| Phase 18 P06 | 6 min | 3 tasks | 4 files |
 
 ## Current Position
 
@@ -667,7 +669,7 @@ Current Plan: 6
 Total Plans in Phase: 6
 
 Phase: 18 of 20 (Agent Transport & Observability)
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-10-06 — Phase 18 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
