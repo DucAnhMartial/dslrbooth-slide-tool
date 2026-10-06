@@ -83,7 +83,22 @@ export function createTriggerServer(config: TriggerServerConfig, logger: Logger)
     res.sendStatus(200)
   })
 
-  const server = app.listen(config.port, '0.0.0.0', () => {
+  // Loopback only (AGT-12, audit M12). /dslrbooth-event above authenticates
+  // nothing, so WHERE this server listens is the only access check there is:
+  // on every interface, any machine on the booth LAN could curl a forged
+  // file_upload into a real guest's pipeline. dslrBooth runs on this same PC
+  // and its documented trigger URL is already http://127.0.0.1:<port>/…
+  // (README), and display/launcher.ts opens http://127.0.0.1:<port>/display, so
+  // neither local caller is affected. What IS lost is opening /display from
+  // ANOTHER machine — exactly what MEA-06 asks whether anyone does. It also
+  // stops /display-state handing guestName and upNext[].name to the whole LAN.
+  // A port already held on every interface (the old pkg exe, the Windows
+  // service) still makes this bind fail with EADDRINUSE — measured, and pinned
+  // by test/trigger-bind.test.ts and agent-lifecycle.test.ts — so onError keeps
+  // working. Do NOT add an await between listen() and server.on('error') below:
+  // Node emits that error in the same tick sequence as the listen() call, and a
+  // handler registered a turn later never sees it.
+  const server = app.listen(config.port, '127.0.0.1', () => {
     logger.info(`Trigger HTTP server listening on port ${config.port}`)
   })
 
