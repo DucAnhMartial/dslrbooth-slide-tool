@@ -191,3 +191,119 @@ describe('OBS-04: through the shipped createApp()', () => {
     expect(ingestionWarnings(res.body.warnings)).toHaveLength(1);
   });
 });
+
+describe('OBS-04: thresholds, grace and state rules', () => {
+  const LIMIT_MS = 10 * INTERVAL_MS;
+
+  it('Test 8: one millisecond inside ten cycles is quiet', () => {
+    const report = buildHealthReport(
+      makeDeps({ ingestion: ingestionWith({ lastSuccessAt: NOW - (LIMIT_MS - 1) }) }),
+    );
+    expect(report.status).toBe('ok');
+    expect(ingestionWarnings(report.warnings)).toEqual([]);
+  });
+
+  it('Test 9: one millisecond past ten cycles warns once and goes degraded', () => {
+    const report = buildHealthReport(
+      makeDeps({ ingestion: ingestionWith({ lastSuccessAt: NOW - (LIMIT_MS + 1) }) }),
+    );
+    expect(report.status).toBe('degraded');
+    expect(ingestionWarnings(report.warnings)).toHaveLength(1);
+  });
+
+  it('Test 10: the threshold is read from the seam, not hard-coded in the expression', () => {
+    // Same age as Test 8 (quiet at the default of ten cycles).
+    const age = LIMIT_MS - 1;
+    const quiet = buildHealthReport(makeDeps({ ingestion: ingestionWith({ lastSuccessAt: NOW - age }) }));
+    expect(ingestionWarnings(quiet.warnings)).toEqual([]);
+    const loud = buildHealthReport(
+      makeDeps({ ingestion: ingestionWith({ lastSuccessAt: NOW - age }), ingestionStaleCycles: 1 }),
+    );
+    expect(loud.status).toBe('degraded');
+    expect(ingestionWarnings(loud.warnings)).toHaveLength(1);
+  });
+
+  it('Test 11: a poller that has never succeeded is graced by uptime, then reported', () => {
+    const fresh = buildHealthReport(
+      makeDeps({ ingestion: ingestionWith({ lastSuccessAt: null }), uptimeSeconds: () => 1 }),
+    );
+    expect(fresh.status).toBe('ok');
+    expect(ingestionWarnings(fresh.warnings)).toEqual([]);
+    expect(fresh.ingestion?.ageMs).toBeNull();
+
+    const old = buildHealthReport(
+      makeDeps({ ingestion: ingestionWith({ lastSuccessAt: null }), uptimeSeconds: () => 600 }),
+    );
+    expect(old.status).toBe('degraded');
+    expect(ingestionWarnings(old.warnings)).toHaveLength(1);
+  });
+
+  it('Test 12: unavailable is reported at once, with no start-up grace', () => {
+    const report = buildHealthReport(
+      makeDeps({
+        ingestion: ingestionWith({ state: 'unavailable', lastSuccessAt: null }),
+        uptimeSeconds: () => 1,
+      }),
+    );
+    expect(report.status).toBe('degraded');
+    expect(ingestionWarnings(report.warnings)).toHaveLength(1);
+    expect(report.ingestion?.state).toBe('unavailable');
+  });
+
+  it('Test 13: disabled is a warning in production and only reported state elsewhere', () => {
+    const disabled = ingestionWith({ state: 'disabled', lastSuccessAt: null });
+
+    const prod = buildHealthReport(makeDeps({ ingestion: disabled, nodeEnv: 'production', uptimeSeconds: () => 1 }));
+    expect(prod.status).toBe('degraded');
+    expect(ingestionWarnings(prod.warnings)).toHaveLength(1);
+    expect(prod.ingestion?.state).toBe('disabled');
+
+    // development carries its own, unrelated "not production" warning, so the
+    // assertion is on the ingestion warnings specifically.
+    const dev = buildHealthReport(makeDeps({ ingestion: disabled, nodeEnv: 'development', uptimeSeconds: () => 1 }));
+    expect(ingestionWarnings(dev.warnings)).toEqual([]);
+    expect(dev.ingestion?.state).toBe('disabled');
+  });
+
+  it('Test 14: one line, never one per symptom, and it carries the failure count', () => {
+    const report = buildHealthReport(
+      makeDeps({
+        ingestion: ingestionWith({ lastSuccessAt: NOW - 120_000, consecutiveFailures: 7 }),
+      }),
+    );
+    const lines = ingestionWarnings(report.warnings);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('7');
+  });
+
+  it('Test 15 (control): no case leaks a host, user, address or error text', () => {
+    const leak = (over: Partial<IngestionStatus>): IngestionStatusSource =>
+      ({
+        getStatus: () => ({
+          state: 'running',
+          lastSuccessAt: NOW - 120_000,
+          consecutiveFailures: 3,
+          intervalMs: INTERVAL_MS,
+          ...over,
+          host: 'db.fotoshare.internal',
+          user: 'extension_service_ro',
+          lastError: "ER_ACCESS_DENIED_ERROR: Access denied for user 'extension_service_ro'@'10.0.0.5'",
+        }),
+      }) as unknown as IngestionStatusSource;
+
+    const cases: HealthDeps[] = [
+      makeDeps({ ingestion: leak({}) }),
+      makeDeps({ ingestion: leak({ state: 'unavailable', lastSuccessAt: null }) }),
+      makeDeps({ ingestion: leak({ state: 'disabled', lastSuccessAt: null }), uptimeSeconds: () => 1 }),
+      makeDeps({ ingestion: leak({ lastSuccessAt: null }), uptimeSeconds: () => 600 }),
+    ];
+    for (const deps of cases) {
+      const raw = JSON.stringify(buildHealthReport(deps));
+      expect(raw).not.toContain('@');
+      expect(raw).not.toContain('fotoshare');
+      expect(raw).not.toContain('extension_service_ro');
+      expect(raw).not.toContain('ER_ACCESS_DENIED');
+      expect(raw).not.toContain('10.0.0.5');
+    }
+  });
+});
