@@ -9,6 +9,7 @@ import { probeTcp } from './health/reachability'
 import type { Config } from './config'
 import type { Logger } from './logging/logger'
 import path from 'path'
+import { randomUUID } from 'crypto'
 import { EventOutbox, type OutboxEvent } from './outbox'
 
 /**
@@ -69,7 +70,6 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   const reachabilityProbe = options.reachabilityProbe ?? probeTcp
   const dslrBooth = new DslrBoothClient(config.dslrBoothApiPort, config.dslrBoothPassword)
   const outbox = new EventOutbox(path.join(config.logDir, 'event-outbox.jsonl'), logger)
-  let eventSequence = 0
 
   // The four remotely-tunable values (UI-02, D-16), seeded from boot config so
   // an Agent that never hears from the CMS behaves exactly as it did before
@@ -220,9 +220,29 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
           }
           const photoUrl = params.photoUrl ?? params.photo_url ?? params.url
           const timestamp = Date.now()
+          // AGT-06 (P12-EVENT-ID-RESTART): the id is a UUID, minted HERE, once.
+          // It used to be `${timestamp}-${n}` with `n` restarting at 0 in every
+          // createAgent(), so a restarted process whose first event landed in
+          // the same millisecond as the previous process's first event produced
+          // the SAME durable key. `agent_event_replay.event_id` is a PRIMARY
+          // KEY on the server, which acked the new event and dropped it as a
+          // duplicate -- lost silently, both sides believing it was done.
+          //
+          // UUID rather than epoch-plus-persisted-sequence (audit H5): nothing
+          // has to be persisted and two processes cannot race. Minted here and
+          // not at send time because `outbox.pending()` replays the STORED
+          // object on reconnect; an id regenerated there would make the server
+          // apply the same event a second time. Order is carried by `timestamp`
+          // and by line position in the outbox file, never by this id.
+          //
+          // Log legibility: the server's `mask()` redacts any run of 7 or more
+          // digits. The old id always lost 13 digits to it; a UUID loses part
+          // of itself only about 15% of the time, so matching an id between
+          // this outbox and the server log is easier but still not certain.
+          // The database stores the unmasked value.
           const message: OutboxEvent = {
             type: 'event',
-            event_id: `${timestamp}-${eventSequence++}`,
+            event_id: randomUUID(),
             event: eventType,
             jobId: activeJobId,
             payload: { ...params, ...(photoUrl ? { photoUrl } : {}) },
