@@ -42,6 +42,28 @@ export const READ_ONLY_AGENT_CONFIG_FIELDS = [
 
 export type ReadOnlyAgentConfigField = (typeof READ_ONLY_AGENT_CONFIG_FIELDS)[number]
 
+/**
+ * Fields the service DERIVES and pushes, as opposed to ones an operator edits.
+ *
+ * AGT-11: the list of trigger types worth forwarding. It is deliberately NOT in
+ * `SAFE_AGENT_CONFIG_FIELDS` and NOT in `SafeAgentConfig` — those mean "the
+ * CMS can edit this", `snapshot()` reports exactly those four, and the
+ * service's own copy of the allow-list is pinned equal to this repository's by
+ * a cross-repo test. The service side keeps this key out of the allow-list on
+ * purpose, so that a stale stored row can never override the code that decides
+ * which events exist.
+ *
+ * Everything the Agent does with the list is membership-testing a `Set` it was
+ * handed: "all business logic lives in the service, the Agent is a dumb relay".
+ */
+export const SERVER_DERIVED_AGENT_CONFIG_FIELDS = ['forwardedEventTypes'] as const
+
+export type ServerDerivedAgentConfigField = (typeof SERVER_DERIVED_AGENT_CONFIG_FIELDS)[number]
+
+export function isServerDerivedAgentConfigField(key: string): key is ServerDerivedAgentConfigField {
+  return (SERVER_DERIVED_AGENT_CONFIG_FIELDS as readonly string[]).includes(key)
+}
+
 /** Winston's npm levels — the only values `logLevel` may take. */
 export const LOG_LEVELS = ['error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly'] as const
 
@@ -84,6 +106,11 @@ function isReadOnlyAgentConfigField(key: string): boolean {
  */
 export class LiveConfig {
   private values: SafeAgentConfig
+  // `null` means "no list received yet", and that MEANS forward everything: an
+  // Agent that never hears from the service, or that connects to an older
+  // service that does not send this key, behaves exactly as it did before
+  // AGT-11. It is never reset to `null` once a valid list has been applied.
+  private forwardedEventTypes: ReadonlySet<string> | null = null
 
   constructor(
     boot: Config,
@@ -102,6 +129,14 @@ export class LiveConfig {
   get autoOpenDisplay(): boolean { return this.values.autoOpenDisplay }
   get dslrBoothApiPort(): number { return this.values.dslrBoothApiPort }
   get dslrBoothPassword(): string { return this.values.dslrBoothPassword }
+
+  /**
+   * The trigger types the service wants forwarded, or `null` for "all of them".
+   * Read at call time by `onEvent`, never captured at construction — a consumer
+   * that copied it once at startup would ignore every later update, silently
+   * (08-RESEARCH Pitfall 4, in a new place).
+   */
+  getForwardedEventTypes(): ReadonlySet<string> | null { return this.forwardedEventTypes }
 
   snapshot(): SafeAgentConfig {
     return { ...this.values }
@@ -128,6 +163,13 @@ export class LiveConfig {
     const before = { ...this.values }
 
     for (const [key, value] of Object.entries(partial)) {
+      if (isServerDerivedAgentConfigField(key)) {
+        // Server-derived, not operator-editable: it never joins `applied`
+        // (that array is the SafeAgentConfigField keys), but a successful
+        // apply is logged on its own line.
+        this.assignDerived(key, value)
+        continue
+      }
       if (!isSafeAgentConfigField(key)) {
         const why = isReadOnlyAgentConfigField(key)
           ? 'it is read-only and must be edited on the booth machine'
@@ -190,6 +232,39 @@ export class LiveConfig {
         }
         this.values.dslrBoothPassword = value
         return true
+      }
+    }
+  }
+
+  /**
+   * Applies a server-derived field. The `switch` has no `default` and ends in
+   * `const unhandled: never = key`, the same idiom as the CMS save route:
+   * adding a member to `SERVER_DERIVED_AGENT_CONFIG_FIELDS` without adding its
+   * `case` makes `tsc` fail on that line, and this file is part of the compiled
+   * source tree, so the gate is real rather than decorative.
+   *
+   * FAIL OPEN. A list is applied only when it is a non-empty array of strings;
+   * anything else is warned about and ignored, and the Agent keeps whatever it
+   * had (initially: forward everything). An EMPTY list applied literally would
+   * make the Agent drop every event and silently lose every guest's photo —
+   * worse than any defect AGT-11 fixes. A bad frame arriving AFTER a good one
+   * therefore leaves the good list in place rather than resetting it.
+   */
+  private assignDerived(key: ServerDerivedAgentConfigField, value: unknown): boolean {
+    switch (key) {
+      case 'forwardedEventTypes': {
+        if (!Array.isArray(value) || value.length === 0 || !value.every((item) => typeof item === 'string')) {
+          this.logger.warn('Ignored config field "forwardedEventTypes": expected a non-empty array of strings; forwarding every event type')
+          return false
+        }
+        this.forwardedEventTypes = new Set(value as string[])
+        this.logger.info(`Applied forwardedEventTypes from Extension Service: ${[...this.forwardedEventTypes].join(', ')}`)
+        return true
+      }
+      default: {
+        const unhandled: never = key
+        this.logger.warn(`Ignored server-derived config field "${String(unhandled)}": no handler`)
+        return false
       }
     }
   }

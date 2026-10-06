@@ -16,11 +16,14 @@ import { logger } from '../src/logging/logger';
 import {
   SAFE_AGENT_CONFIG_FIELDS as AGENT_SAFE_FIELDS,
   READ_ONLY_AGENT_CONFIG_FIELDS as AGENT_READ_ONLY_FIELDS,
+  SERVER_DERIVED_AGENT_CONFIG_FIELDS as AGENT_SERVER_DERIVED_FIELDS,
 } from '../../dslrbooth-agent/src/liveConfig';
 import {
   SAFE_AGENT_CONFIG_FIELDS,
   READ_ONLY_AGENT_CONFIG_FIELDS,
   DEFAULT_AGENT_CONFIG,
+  FORWARDED_EVENT_TYPES_FIELD,
+  SERVER_HANDLED_EVENT_TYPES,
   pickSafeAgentConfig,
   readAgentConfigForAgent,
 } from '../src/agent/agentConfigContract';
@@ -129,7 +132,10 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     expect(seen).toHaveLength(1);
     expect(seen[0].type).toBe('config');
     const data = seen[0].data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS].sort());
+    // AGT-11: the answer carries the four allow-listed keys PLUS the
+    // server-derived trigger list. The allow-list itself is still four.
+    expect(Object.keys(data).sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS, FORWARDED_EVENT_TYPES_FIELD].sort());
+    expect(data[FORWARDED_EVENT_TYPES_FIELD]).toEqual([...SERVER_HANDLED_EVENT_TYPES]);
     expect(data.dslrBoothApiPort).toBe(1600);
     expect(data.logLevel).toBe('debug');
     expect(data.autoOpenDisplay).toBe(false);
@@ -172,7 +178,9 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
 
     const answered = readAgentConfigForAgent(store);
 
-    expect(answered).toEqual(DEFAULT_AGENT_CONFIG);
+    // AGT-11: the ANSWER carries the derived trigger list; the PERSISTED row
+    // (next line, unchanged) does not — the list is never written to agent_config.
+    expect(answered).toEqual({ ...DEFAULT_AGENT_CONFIG, [FORWARDED_EVENT_TYPES_FIELD]: [...SERVER_HANDLED_EVENT_TYPES] });
     expect(store.getAgentConfig()).toEqual(DEFAULT_AGENT_CONFIG);
     // The seed is an INSERT, not a save-over — there is nothing to step back to.
     expect(store.restorePreviousAgentConfig()).toBeUndefined();
@@ -184,7 +192,8 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
 
     const answered = readAgentConfigForAgent(store);
 
-    expect(Object.keys(answered).sort()).toEqual(['autoOpenDisplay', 'dslrBoothApiPort', 'logLevel']);
+    // AGT-11: the server-derived trigger list is the one key the service adds itself.
+    expect(Object.keys(answered).sort()).toEqual(['autoOpenDisplay', 'dslrBoothApiPort', FORWARDED_EVENT_TYPES_FIELD, 'logLevel']);
     expect(answered).not.toHaveProperty('dslrBoothPassword');
   });
 
@@ -288,7 +297,9 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     await settle();
 
     const data = seen[0].data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(['dslrBoothApiPort', 'logLevel']);
+    // AGT-11: the polluted row's forbidden keys are still gone; the answer now
+    // also carries the server-derived trigger list.
+    expect(Object.keys(data).sort()).toEqual(['dslrBoothApiPort', FORWARDED_EVENT_TYPES_FIELD, 'logLevel']);
     for (const forbidden of READ_ONLY_AGENT_CONFIG_FIELDS) {
       expect(data).not.toHaveProperty(forbidden);
     }
@@ -310,5 +321,54 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     // silent in production and red here.
     expect([...AGENT_SAFE_FIELDS].sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS].sort());
     expect([...AGENT_READ_ONLY_FIELDS].sort()).toEqual([...READ_ONLY_AGENT_CONFIG_FIELDS].sort());
+  });
+
+  // -------------------------------------------------------------------------
+  // AGT-11 — the server-derived trigger list. NOT part of the allow-list, so
+  // none of the four-field assertions above had to change for it.
+  // -------------------------------------------------------------------------
+
+  it('AGT-11 Test 6: the answer for a stored row carries the trigger list, equal to SERVER_HANDLED_EVENT_TYPES', () => {
+    const store = makeStore();
+    store.saveAgentConfig({ logLevel: 'warn', autoOpenDisplay: true, dslrBoothApiPort: 1500 });
+
+    const answered = readAgentConfigForAgent(store);
+
+    expect(answered[FORWARDED_EVENT_TYPES_FIELD]).toEqual([...SERVER_HANDLED_EVENT_TYPES]);
+    // A copy, not the constant itself — a consumer mutating the answer must not edit the constant.
+    expect(answered[FORWARDED_EVENT_TYPES_FIELD]).not.toBe(SERVER_HANDLED_EVENT_TYPES);
+  });
+
+  it('AGT-11 Test 7: the trigger list is added at ANSWER time and never persisted — the stored row stays three keys after the seed', () => {
+    const store = makeStore();
+    expect(store.getAgentConfig()).toBeUndefined();
+
+    readAgentConfigForAgent(store);
+
+    expect(store.getAgentConfig()).toEqual(DEFAULT_AGENT_CONFIG);
+    expect(store.getAgentConfig()).not.toHaveProperty(FORWARDED_EVENT_TYPES_FIELD);
+  });
+
+  it('AGT-11 Test 7b (Pitfall A11-3): a stale list carried by a polluted stored row never overrides the code', () => {
+    const store = makeStore();
+    store.saveAgentConfig({
+      logLevel: 'info',
+      dslrBoothApiPort: 1500,
+      [FORWARDED_EVENT_TYPES_FIELD]: ['stale_type_from_an_old_row'],
+    });
+
+    const answered = readAgentConfigForAgent(store);
+
+    expect(answered[FORWARDED_EVENT_TYPES_FIELD]).toEqual([...SERVER_HANDLED_EVENT_TYPES]);
+    expect(JSON.stringify(answered)).not.toContain('stale_type_from_an_old_row');
+  });
+
+  it('AGT-11 Test 8: the service and the Agent name the SAME server-derived field, and it is in neither allow-list', () => {
+    // The cross-repo pin for the derived field, same idiom as the allow-list
+    // pair above. It pins the FIELD NAME only: the six event TYPES are pinned
+    // against queueService.ts by test/agent-event-types-contract.test.ts.
+    expect([...AGENT_SERVER_DERIVED_FIELDS].sort()).toEqual([FORWARDED_EVENT_TYPES_FIELD]);
+    expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes(FORWARDED_EVENT_TYPES_FIELD)).toBe(false);
+    expect((AGENT_SAFE_FIELDS as readonly string[]).includes(FORWARDED_EVENT_TYPES_FIELD)).toBe(false);
   });
 });

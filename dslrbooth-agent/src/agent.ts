@@ -205,6 +205,19 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
           if (eventType === 'session_end') {
             triggerServer?.updateDisplay({ phase: 'idle', guestName: null, endsAt: null })
           }
+          // AGT-11: drop the trigger types the service said it does not handle,
+          // BEFORE they reach the outbox, the wire and `agent_event_replay`.
+          // `null` means no list has been received yet — forward everything, so
+          // an Agent talking to an older service behaves exactly as before.
+          // This sits AFTER the bookkeeping above on purpose: a filtered
+          // `session_end` must still reset the display to idle, or the booth
+          // screen hangs on "busy" after every session. Local diagnostics are
+          // untouched — the trigger server already logged `Trigger received:`.
+          const forwarded = live.getForwardedEventTypes()
+          if (forwarded !== null && !forwarded.has(eventType)) {
+            logger.debug(`Trigger ${eventType} not forwarded: the service does not handle it`)
+            return
+          }
           const photoUrl = params.photoUrl ?? params.photo_url ?? params.url
           const timestamp = Date.now()
           const message: OutboxEvent = {

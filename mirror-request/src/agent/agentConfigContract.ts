@@ -72,6 +72,46 @@ export const DEFAULT_AGENT_CONFIG: Record<string, unknown> = {
   dslrBoothApiPort: 1500,
 };
 
+/**
+ * The trigger types this service actually HANDLES — AGT-11 (audit M11).
+ *
+ * These six strings are the `eventType === '<x>'` branches of
+ * `QueueService.onAgentEvent`, and a drift gate
+ * (`test/agent-event-types-contract.test.ts`) pins the two sets equal, so a
+ * seventh branch added there without a matching entry here is a red test rather
+ * than an event type the Agent silently stops forwarding. dslrBooth fires ten
+ * types and has no switch to turn individual ones off; the other four
+ * (`countdown`, `countdown_start`, `file_download`, `sharing_screen`) land in
+ * the deliberately-empty `else`, so the Agent is told this list and drops them
+ * before they reach its outbox, the wire and `agent_event_replay`.
+ *
+ * The list lives HERE, not in the Agent: "all business logic lives here, the
+ * Agent is a dumb relay" (mirror-request/CLAUDE.md, Hard rule 3). The Agent
+ * holds only a Set it was given.
+ */
+export const SERVER_HANDLED_EVENT_TYPES = [
+  'capture_start',
+  'file_upload',
+  'printing',
+  'processing_start',
+  'session_end',
+  'session_start',
+] as const;
+
+/**
+ * The name this list travels under in the `config` frame.
+ *
+ * Deliberately NOT a member of `SAFE_AGENT_CONFIG_FIELDS`, and not a key of
+ * `DEFAULT_AGENT_CONFIG`. It is a server-OWNED derived field, not an operator
+ * knob, and that placement is what makes the failure modes structural:
+ * `pickSafeAgentConfig` drops it with a warning if a polluted `agent_config`
+ * row ever carries it, so a stale stored list can never override the code
+ * (Pitfall A11-3); `validateAgentConfigSubmission` refuses a CMS save that
+ * carries it, so no operator surface can set it; and the allow-list keeps
+ * meaning "editable in the CMS".
+ */
+export const FORWARDED_EVENT_TYPES_FIELD = 'forwardedEventTypes';
+
 export function isSafeAgentConfigField(key: string): key is SafeAgentConfigField {
   return (SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes(key);
 }
@@ -136,7 +176,7 @@ export interface AgentConfigSource {
  * re-save from the CMS, which overwrites the corrupt current in the normal way
  * (Phase 8 code review, WR-07).
  */
-export function readAgentConfigForAgent(store: AgentConfigSource): Record<string, unknown> {
+function readStoredAgentConfig(store: AgentConfigSource): Record<string, unknown> {
   const stored = store.getAgentConfig();
   if (stored) return pickSafeAgentConfig(stored);
 
@@ -149,4 +189,20 @@ export function readAgentConfigForAgent(store: AgentConfigSource): Record<string
   store.saveAgentConfig(seeded);
   log.info('Seeded agent_config with the shipped defaults on first Agent request');
   return seeded;
+}
+
+/**
+ * The public answer: the stored (or seeded, or default) configuration plus the
+ * server-derived trigger list, merged in at exactly ONE point.
+ *
+ * The merge happens at ANSWER time and never before the save. Merging first
+ * would let the `agent_config` row keep an old list that overrides the code on
+ * the next read (Pitfall A11-3), and a single merge point is the way to be sure
+ * none of `readStoredAgentConfig`'s three `return` paths is missed.
+ */
+export function readAgentConfigForAgent(store: AgentConfigSource): Record<string, unknown> {
+  return {
+    ...readStoredAgentConfig(store),
+    [FORWARDED_EVENT_TYPES_FIELD]: [...SERVER_HANDLED_EVENT_TYPES],
+  };
 }
