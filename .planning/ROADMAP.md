@@ -1096,7 +1096,7 @@ Ghi chú cho plan: (1) AGT-06 dùng `crypto.randomUUID()` — không cần persi
   4. Từ một máy khác trong LAN, `curl 'http://<booth-ip>:3001/dslrbooth-event?event_type=file_upload&param3=print&param2=<url>'` bị từ chối kết nối, trong khi dslrBooth cục bộ vẫn gọi được; nếu MEA-06 thấy có máy khác mở `/display` thì cổng được tách — trigger chỉ loopback, `/display` giữ allow-list — và máy đó vẫn thấy màn hình (AGT-12).
   5. `/health` có "lần poll DB thành công gần nhất" và cảnh báo khi nó quá X lần `DB_POLL_INTERVAL_MS`: chặn MySQL (hoặc làm `require('mysql2')` lỗi) thì `/health` chuyển `degraded` với một warning ingestion thay vì `ok` như hôm nay; ngoài giờ sự kiện, khi cursor đứng yên nhưng poll vẫn thành công, `/health` không báo (OBS-04).
 
-**Plans:** 6/6 plans executed (wave 1: 18-01, 18-02, 18-04 song song; wave 2: 18-03, 18-05; wave 3: 18-06)
+**Plans:** 9 plans (6/6 đã thực thi; 3 plan gap-closure sau `18-VERIFICATION.md` — wave 1: 18-07, 18-08 song song; wave 2: 18-09)
 
 Plans:
 **Wave 1**
@@ -1110,6 +1110,11 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 18-06-PLAN.md — AGT-12: `checkpoint:decision` chọn nhánh (chặn mềm bởi MEA-06) rồi bind loopback kèm cặp probe có đối chứng
+
+**Gap closure** *(sau `18-VERIFICATION.md`, status `gaps_found`; chạy bằng `/gsd-execute-phase 18 --gaps-only`)*
+- [ ] 18-07-PLAN.md — AGT-09 / WR-01 (gap DUY NHẤT): đổi mốc tham chiếu của phép kẹp `session_end` sang đồng hồ booth của `session_start` đã mở attempt đang mở, giữ `booth_state.updated_at` làm đường lui; sáu ca mới và ba mutation `MUT-WR01-*` — wave 1
+- [ ] 18-08-PLAN.md — WR-03 (`try`/`catch` quanh `onWriteFailed` trong callback `ws.send`) + WR-04 (kiểm thế hệ giữa `sleep` và lần gọi booth kế tiếp, đổi một assertion có chủ ý) — wave 1, không chia file với 18-07
+- [ ] 18-09-PLAN.md — WR-05 đã đính chính (tiền đề `mở DB production` bị phép đo bác bỏ; khuyết tật thật là store singleton không cô lập) + sổ triage chín finding, WR-02 `deferred` kèm lý do — wave 2
 
 **Đính chính bảng D-01 (ghi tại 18-05):** AGT-08 nằm ở `dslrbooth-agent/src/commands.ts`, **không** ở `mirror-request/src/queue/queueService.ts`. Nửa server thật sự là AGT-09, AGT-10, OBS-04 và nửa server của AGT-11.
 
