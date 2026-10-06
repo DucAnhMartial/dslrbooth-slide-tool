@@ -20,6 +20,7 @@ Phase 13 dừng ở đây. Chi tiết đầy đủ: `.planning/phases/13-operato
 | A-6 | MEA-05 — `/api/share/email` ngay sau một phiên | như trên | không REQ v1.1 nào tiêu thụ |
 | A-7 | OPS-01 — reboot thật host production, Agent TẮT | `sudo` trên host; Agent tắt mọi booth | OPS-01 |
 | A-8 | Cài lại Agent sau khi build installer mới | từng máy booth | AGT-06, AGT-08, AGT-11, AGT-12 |
+| A-9 | AGT-09 — đo lệch đồng hồ máy booth so với host: đọc `timestamp` của frame `heartbeat` mà Agent gửi 15 giây một lần (`dslrbooth-agent/src/websocket/connection.ts:158`), so với giờ host lúc nhận, ghi độ lệch bằng giây, rồi đối chiếu với `AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS` (5000 ms, `[ASSUMED]`, `mirror-request/src/queue/queueService.ts`). **Chưa đo được hôm nay:** service phải DOWN tới QUE-06 (Phase 16) và Agent không được nối production trước đó. Nếu độ lệch (booth chậm hơn host) lớn hơn dung sai thì AGT-09 đang bỏ những `session_end` HỢP LỆ — đếm số dòng `warn` `session_end dropped as stale replay … delta_ms=` trong log để biết | Agent đang chạy và nối vào một service đã qua QUE-06; đọc được giờ máy booth | AGT-09 |
 
 **Ràng buộc Agent bật/tắt — khác nhau theo plan, đừng áp một luật chung:**
 

@@ -173,4 +173,11 @@ Vệ sinh bộ test (hygiene): Test 1 still green (vẫn xanh) dưới MUT-A09-i
 
 Hậu quả nếu sai: đồng hồ booth chậm hơn server quá dung sai thì mọi `session_end` hợp lệ bị bỏ, job chỉ chốt qua cửa `printing` hoặc busy-timer, và busy-timer TIÊU một retry. Giảm thiểu đã có: chỉ kẹp `session_end`, có dung sai, và dòng `warn` mang `delta_ms` để lệch lớn tự lộ ra trong log. Cách đo: `timestamp` của frame `heartbeat` (15 giây một lần, `dslrbooth-agent/src/websocket/connection.ts:158`) — chỉ làm được khi service sống và Agent nối vào, tức sau QUE-06. Đã thêm dòng UAT ở `.planning/UAT-PENDING-v1.1.md` § A.
 
-<!-- gsd:write-continue -->
+## Quan sát ngoài phạm vi (18-02)
+
+Phát hiện của 18-RESEARCH Open Question 8, đã đối chiếu lại với mã ngày 2026-10-06:
+
+- `dslrbooth-agent/src/commands.ts:86` gửi `ack` với `ok: false` và `errorMessage = 'a local session started while waiting for the start screen'` khi một phiên cục bộ (người đi ngang bấm start trên màn hình booth) bắt đầu trong lúc Agent chờ màn hình start.
+- `QueueService.onAgentAck` (`mirror-request/src/queue/queueService.ts:818`) chỉ phân loại "booth bận" bằng `/not on the start screen/i`. Chuỗi trên KHÔNG khớp regex đó (nó chứa `waiting for the start screen`, không chứa `not on the start screen`), nên rơi vào nhánh `else`: `this.handleStall(jobId, 'agent_nak', reason)`.
+- Hệ quả: một khách bị huỷ vì người khác bấm start trên booth **bị tính một retry** (`handleStall`), trong khi cũng là một dạng "booth bận" mà nhánh `requeueNoRetry` + backoff được xây để KHÔNG tính retry.
+- Phát hiện này KHÔNG thuộc AGT-08 (đó là so sánh `>` thay vì `>=` ở `commands.ts`, 18-05), KHÔNG thuộc AGT-09, và plan 18-02 KHÔNG sửa nó. Ghi lại để người dùng quyết có nhận nó vào một plan hay vào Backlog.
