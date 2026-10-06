@@ -120,28 +120,32 @@ describe('AGT-11 drift gate — the pushed trigger list equals the branches of o
   });
 
   it('Test 19: a comment that mentions an unhandled type does not poison the extracted set', () => {
+    // The fake carries the same branches as the constant and, in COMMENTS, two
+    // made-up types. Made-up on purpose: this case tests the comment filter, so
+    // it must not share a name with any real type and so cannot be moved by a
+    // change to the constant.
     const poisoned = fakeSource(
-      ['capture_start', 'file_upload', 'printing', 'processing_start', 'session_end', 'session_start'],
+      [...SERVER_HANDLED_EVENT_TYPES],
       [
-        "    // an old note: eventType === 'countdown' used to be handled here",
-        "    /* eventType === 'sharing_screen' */",
+        "    // an old note: eventType === 'zz_commented_line' used to be handled here",
+        "    /* eventType === 'zz_commented_block' */",
       ].join('\n'),
     );
 
     const extracted = extractHandledEventTypes(poisoned);
 
-    expect(extracted).not.toContain('countdown');
-    expect(extracted).not.toContain('sharing_screen');
+    expect(extracted).not.toContain('zz_commented_line');
+    expect(extracted).not.toContain('zz_commented_block');
     expect(() => assertNoDrift(extracted)).not.toThrow();
 
-    // Control: the same two mentions as REAL code do add to the set, so the
+    // Control: the same two names as REAL code do add to the set, so the
     // comment filter above is what kept them out and not a blind extractor.
-    const real = fakeSource(['countdown', 'sharing_screen']);
-    expect(extractHandledEventTypes(real).sort()).toEqual(['countdown', 'sharing_screen']);
+    const real = fakeSource(['zz_commented_line', 'zz_commented_block']);
+    expect(extractHandledEventTypes(real).sort()).toEqual(['zz_commented_block', 'zz_commented_line']);
   });
 
   it('a seventh branch fails the SIZE assertion (7 !== 6), which is how a new handler is forced to update the constant', () => {
-    const seven = fakeSource([...SERVER_HANDLED_EVENT_TYPES, 'countdown']);
+    const seven = fakeSource([...SERVER_HANDLED_EVENT_TYPES, 'zz_extra_type']);
     const extracted = extractHandledEventTypes(seven);
 
     expect(extracted).toHaveLength(7);
@@ -149,10 +153,10 @@ describe('AGT-11 drift gate — the pushed trigger list equals the branches of o
   });
 
   it('six branches with one DIFFERENT type fails the SET comparison — equal size is not enough', () => {
-    const swapped = fakeSource([...SERVER_HANDLED_EVENT_TYPES.slice(0, 5), 'countdown']);
+    const swapped = fakeSource([...SERVER_HANDLED_EVENT_TYPES.slice(0, 5), 'zz_swapped_type']);
     const extracted = extractHandledEventTypes(swapped);
 
     expect(extracted).toHaveLength(6);
-    expect(() => assertNoDrift(extracted)).toThrow(/countdown|deeply equal/);
+    expect(() => assertNoDrift(extracted)).toThrow(/deeply equal/);
   });
 });
