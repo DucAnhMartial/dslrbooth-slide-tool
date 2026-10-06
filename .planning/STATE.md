@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
-current_plan: 0
-status: planned
-stopped_at: Planned 18 (6 plans, 3 waves)
-last_updated: "2026-10-05T10:21:58.119Z"
-last_activity: 2026-10-05
-last_activity_desc: Phase 18 đã lập plan — 6 plan / 3 wave, 8/8 REQ, checker PASSED
-state_head: 3191bd10ec4b4bd69dc43e8a48d05160a47df4ce
+current_plan: 2
+status: executing
+stopped_at: Completed 18-01-PLAN.md
+last_updated: "2026-10-06T03:05:15.098Z"
+last_activity: 2026-10-06
+last_activity_desc: Phase 18 execution started
+state_head: a81c3921a042ea977f1f5791b4e3267dca9e7356
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 23
-  completed_plans: 12
+  completed_plans: 13
   percent: 0
 ---
 
@@ -26,7 +26,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-10-02)
 
 **Core value:** Mỗi khách đăng ký đều được phục vụ đúng thứ tự, không bỏ lỡ đăng ký nào, và nhận được ảnh kết quả tự động.
-**Current focus:** Milestone v1.1 — Production Hardening & Audit Closure, Phase 13 (Operator Gate)
+**Current focus:** Phase 18 — Agent Transport & Observability
 
 ## Milestone v1.1 — roadmap created (2026-10-02)
 
@@ -587,6 +587,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 17]: 17-05: POST resend tách 404/409 bằng sự tồn tại của registration (getJobRegistration), không bằng danh sách failed, vì dòng delivered không nằm trong danh sách đó mà phải trả 409
 - [Phase 17]: 17-05: trang xác nhận dùng XMLHttpRequest thay fetch vì cổng tĩnh khớp fetch( trong chuỗi template trình duyệt (false positive); cổng không bị sửa
 - [Phase 17]: 17-05: CMS-08 chưa đánh dấu hoàn thành — nút chưa được người bấm trên production (service DOWN tới QUE-06) và production có NOTIFY_WEBHOOK_URL rỗng; việc đó là của UAT
+- [Phase 18]: 18-01: poller success stamp lives inside doPoll() at two points (0-row branch and end of try), never in start()'s .then(), because doPoll() swallows every error and its promise never rejects
+- [Phase 18]: 18-01: HealthDeps.ingestion optional (absent = no warning) while ServiceDeps.poller is required so tsc forces index.ts to pass it; createApp-level test is the only guard for the optional hop (MUT-OBS-v: tsc rc 0)
+- [Phase 18]: 18-01: /health ingestion rule is single: unavailable warns at once, running warns past 10*intervalMs, disabled warns only in production; never-succeeded is graced by uptime; report copies three named fields, never spreads getStatus()
 
 ## Known Issues
 
@@ -613,8 +616,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-05T06:41:59.321Z
-**Stopped at:** Completed 17-05-PLAN.md
+**Last session:** 2026-10-06T03:05:14.843Z
+**Stopped at:** Completed 18-01-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -644,15 +647,16 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 17 P03 | 25min | 2 tasks | 3 files |
 | Phase 17 P04 | 15 min | 3 tasks | 4 files |
 | Phase 17 P05 | 40min | 3 tasks | 6 files |
+| Phase 18 P01 | 10 min | 3 tasks | 7 files |
 
 ## Current Position
 
-Current Plan: 0
+Current Plan: 2
 Total Plans in Phase: 6
 
 Phase: 18 of 20 (Agent Transport & Observability)
-Status: Ready to execute — 6/6 plan đã lập, plan-checker PASSED; 0/6 đã chạy. Phase 17 vẫn chờ UAT của CMS-08 (sau QUE-06).
-Last activity: 2026-10-05 — 17-05 (CMS-08) xong: 111 file / 1296 test xanh
+Status: Ready to execute
+Last activity: 2026-10-06 — Phase 18 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 
