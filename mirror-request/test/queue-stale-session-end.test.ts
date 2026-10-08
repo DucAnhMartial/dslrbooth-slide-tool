@@ -123,7 +123,11 @@ describe('AGT-09 — stale session_end over the real WebSocket transport', () =>
     expect(store.getBoothCurrentJobId()).toBe(JOB_ID);
     expect(store.getBoothState()).toBe('BUSY');
     expect(warnSpy).toHaveBeenCalledWith(
-      `session_end dropped as stale replay: job=${JOB_ID} delta_ms=60000`,
+      // Intentional 18-07 change: the warn now ends with a `ref=` token.
+      // startGuest() sends session_start WITHOUT meta, so no booth-clock mark
+      // exists and the clamp used its updated_at fall-back. The behaviour and
+      // delta_ms are unchanged; this is not a loosened gate.
+      `session_end dropped as stale replay: job=${JOB_ID} delta_ms=60000 ref=booth_updated_at`,
     );
     expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('Grace opened'));
   });
@@ -150,6 +154,47 @@ describe('AGT-09 — stale session_end over the real WebSocket transport', () =>
     expect(detailSpy).not.toHaveBeenCalled();
     expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 1 });
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('dropped as stale replay'));
+  });
+
+  it('Test 12 (WR-01, the gap): the SAME guest\'s replayed session_start + session_end, both 2 minutes old, still closes the attempt', async () => {
+    // The outbox path: the Agent lost its link (or the service restarted)
+    // mid-session and now replays BOTH frames with their original booth-clock
+    // timestamps. The replayed session_start pushes booth_state.updated_at to
+    // "now" (sessionAcked -> setBoothCurrentJob), so a clamp measured against
+    // updated_at would call this guest's own session_end a stale replay.
+    store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
+    store.setBoothBusy(JOB_ID);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const infoSpy = vi.spyOn(queueLogger, 'info');
+    const now = Date.now();
+
+    await sendEvent({ event: 'session_start', jobId: JOB_ID, payload: {}, timestamp: now - 120_000 });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+    await sendEvent({ event: 'session_end', jobId: JOB_ID, payload: {}, timestamp: now - 90_000 });
+
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 1 });
+    expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining(`Grace opened for job ${JOB_ID}`));
+    expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('dropped as stale replay'));
+  });
+
+  it('Test 13 (M1 stays closed on the new reference): another guest\'s stale session_end after the attempt opened is still dropped', async () => {
+    store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
+    store.setBoothBusy(JOB_ID);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const startedAt = Date.now();
+
+    await sendEvent({ event: 'session_start', jobId: JOB_ID, payload: {}, timestamp: startedAt });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+
+    // A replayed session_end from the PREVIOUS guest: different jobId, and
+    // 2 minutes older than the session_start that opened the current attempt.
+    await sendEvent({ event: 'session_end', jobId: 'PREVIOUS-GUEST', payload: {}, timestamp: startedAt - 120_000 });
+
+    // BEHAVIOURAL assertion: the clamp genuinely stopped the close.
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+    // TOKEN assertion: it ran against the attempt_start reference.
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('dropped as stale replay'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ref=attempt_start'));
   });
 });
 
@@ -199,7 +244,9 @@ describe('AGT-09 — the clamp is narrow, bounded by a tolerance, and its premis
 
     expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
     expect(warnSpy).toHaveBeenCalledWith(
-      `session_end dropped as stale replay: job=${JOB_ID} delta_ms=${SKEW + 1}`,
+      // Same intentional 18-07 suffix as Test 1: no meta on session_start, so
+      // the fall-back reference (booth_updated_at) is the one that ran.
+      `session_end dropped as stale replay: job=${JOB_ID} delta_ms=${SKEW + 1} ref=booth_updated_at`,
     );
   });
 

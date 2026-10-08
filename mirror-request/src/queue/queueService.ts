@@ -181,6 +181,24 @@ export class QueueService {
   private captureCounts = new Map<string, number>();
   private busyNakCounts = new Map<string, number>();
   private dispatchHoldUntil = 0;
+  /**
+   * AGT-09 reference point (18-07 / WR-01): the BOOTH-clock `timestamp` of the
+   * session_start that opened the attempt currently being counted, or
+   * undefined when there is no such reading.
+   *
+   * It has exactly ONE writer and ONE reader, both inside onAgentEvent: the
+   * session_start branch writes it, the session_end branch reads it. That is
+   * true because the only two openBoothAttempt() calls in this file live in
+   * sessionAckedFromEvent(), and that method is called from the session_start
+   * branch alone (onAgentAck() reaches sessionAcked() but never opens an
+   * attempt). A later change that opens an attempt anywhere else breaks the
+   * invariant and the mark would describe the wrong attempt.
+   *
+   * It lives in RAM, so a restart clears it. That is why the clamp keeps a
+   * fall-back to booth_state.updated_at: an empty mark means "behave as
+   * before", never "do not clamp".
+   */
+  private attemptOpenedBoothAt: number | undefined;
   private pendingPrintExpiryMs: number;
   private noPhotoCloseDelayMs: number;
   private resolveImageUrl: (shareUrl: string) => Promise<string | undefined> =
@@ -1075,12 +1093,35 @@ export class QueueService {
       // the log without a separate measurement. It deliberately does NOT carry
       // `payload`: mask() only hides runs of 7+ digits, so a name or email
       // would go to the log file verbatim (ASVS V7).
+      //
+      // (d) WHICH reference the event is aged against (18-07 / WR-01).
+      // booth_state.updated_at alone is the wrong mark for the guest's OWN
+      // replay: replaying that guest's session_start runs sessionAcked() ->
+      // setBoothCurrentJob(), which moves updated_at to "now", so the same
+      // guest's session_end (carrying its original, older timestamp) would be
+      // called stale and the attempt would never close. So when this process
+      // saw the session_start that opened the current attempt, age the event
+      // against THAT session_start's booth-clock reading instead — two
+      // readings of one clock. A different guest's older session_end is still
+      // older than it, so M1 stays closed. The mark never involves jobId.
+      // With no mark (fresh process, or a session_start without a timestamp)
+      // fall back to updated_at, which is exactly the pre-18-07 behaviour.
+      //
+      // (e) The `ref=` token on the warn is load-bearing for UAT A-9. A
+      // delta_ms taken against attempt_start is the age of an event measured
+      // on one clock, NOT clock skew; only a booth_updated_at line compares
+      // two different clocks and can measure skew. Mixing the two kinds in one
+      // count would corrupt the A-9 measurement.
       const eventAt = meta?.timestamp;
       if (typeof eventAt === 'number' && Number.isFinite(eventAt)) {
-        const boothAt = Date.parse(this.store.getBoothStateDetailed().updated_at);
+        const openedAt = this.attemptOpenedBoothAt;
+        const boothAt = openedAt !== undefined
+          ? openedAt
+          : Date.parse(this.store.getBoothStateDetailed().updated_at);
+        const ref = openedAt !== undefined ? 'attempt_start' : 'booth_updated_at';
         if (Number.isFinite(boothAt) && eventAt + AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS < boothAt) {
           queueLogger.warn(
-            `session_end dropped as stale replay: job=${jobId ?? 'none'} delta_ms=${boothAt - eventAt}`,
+            `session_end dropped as stale replay: job=${jobId ?? 'none'} delta_ms=${boothAt - eventAt} ref=${ref}`,
           );
           return;
         }
@@ -1112,7 +1153,37 @@ export class QueueService {
         // ever substitutes the booth's OWN binding, never invents one.
         queueLogger.warn('session_start ignored: no jobId and no booth binding');
       } else {
-        this.sessionAckedFromEvent(effectiveJobId);
+        // Record the booth-clock mark for the attempt this session_start may
+        // open (see attemptOpenedBoothAt). Whether an attempt opened is read
+        // from attempt_no before and after: openBoothAttempt() always
+        // increments it and no branch of sessionAckedFromEvent resets it, so a
+        // change means "an attempt just opened". The signature of
+        // sessionAckedFromEvent is deliberately left alone — the
+        // queue-ignored-branches test pins it verbatim, and widening that
+        // assertion to fit new code is the D-05 failure this phase paid for.
+        //
+        // A session_start that was IGNORED (terminal job, other guest's
+        // binding) opens nothing, so it must not move the mark, or a stale
+        // replay could drag the reference forward and re-open M1.
+        //
+        // With no usable timestamp the mark is CLEARED rather than kept: an
+        // attempt that opened without a clock reading would otherwise be
+        // described by the previous attempt's reading. undefined sends the
+        // clamp to its updated_at fall-back. This path adds no store read —
+        // many tests hand onAgentEvent a plain-object store.
+        const startAt = typeof meta?.timestamp === 'number' && Number.isFinite(meta.timestamp)
+          ? meta.timestamp
+          : undefined;
+        if (startAt === undefined) {
+          this.attemptOpenedBoothAt = undefined;
+          this.sessionAckedFromEvent(effectiveJobId);
+        } else {
+          const attemptNoBefore = this.store.getBoothAttempt().attemptNo;
+          this.sessionAckedFromEvent(effectiveJobId);
+          if (this.store.getBoothAttempt().attemptNo !== attemptNoBefore) {
+            this.attemptOpenedBoothAt = startAt;
+          }
+        }
       }
     } else if (eventType === 'file_upload' && payload) {
       if (jobId) {
