@@ -8,7 +8,7 @@ import { createApp } from '../src/app';
 import { getConfig } from '../src/config';
 import { LocalStore } from '../src/state/localStore';
 import { AgentServer } from '../src/agent/agentServer';
-import { createQueueService } from '../src/queue/queueService';
+import { QueueService } from '../src/queue/queueService';
 
 // ---------------------------------------------------------------------------
 // OBS-04 (audit H6): /health must say so when ingestion is dead.
@@ -130,18 +130,33 @@ describe('OBS-04: through the shipped createApp()', () => {
   let dir: string;
   let store: LocalStore;
   let agentServer: AgentServer;
+  let queue: QueueService;
 
   afterEach(() => {
+    queue?.stop();
     agentServer?.stop();
     store?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  // The queue is built on THIS file's temporary store, not through
+  // createQueueService(). That factory takes no store, so it builds its
+  // QueueService on the getStore() singleton. Under vitest.config.ts the
+  // singleton points at ./data/test-extension-service.sqlite, a TEST database
+  // (src/config.ts only falls back to ./data/extension-service.sqlite when that
+  // key is absent), so the production database was never at risk here. The real
+  // defect was smaller: createApp received a `store` and a `queue` that named
+  // two different databases, and the singleton was never closed.
+  //
+  // The mtime drift on data/extension-service.sqlite-shm is not from this suite
+  // either: it is the OPS-04 backup cron (`*/15`, db:backup). And
+  // test/global-teardown.ts matches the `test-` prefix with startsWith on the
+  // basename, so the production file can never match it.
   function build(poller: IngestionStatusSource | undefined) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-ingestion-'));
     store = new LocalStore(path.join(dir, 'test.sqlite'));
     agentServer = new AgentServer({ store });
-    const queue = createQueueService(agentServer);
+    queue = new QueueService(store);
     // `poller` is required by ServiceDeps; the cast stands in for the four
     // un-typechecked test/ callers that still omit it.
     return createApp({ config: getConfig(), store, queue, agentServer, poller: poller as IngestionStatusSource });
