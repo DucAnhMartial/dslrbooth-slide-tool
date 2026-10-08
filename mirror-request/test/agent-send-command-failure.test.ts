@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { WebSocket } from 'ws';
 import { AgentServer } from '../src/agent/agentServer';
+import logger from '../src/logging/logger';
 import { QueueService, queueLogger } from '../src/queue/queueService';
 import { LocalStore } from '../src/state/localStore';
 import { createPendingPrintRegistry } from './helpers/pendingPrintRegistry';
@@ -52,6 +53,7 @@ describe('AgentServer.sendCommand — real ws write failure (AGT-10 transport)',
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     client?.close();
     agentServer?.stop();
     await new Promise<void>((resolve) => server?.close(() => resolve()));
@@ -115,6 +117,38 @@ describe('AgentServer.sendCommand — real ws write failure (AGT-10 transport)',
 
     await new Promise((r) => setImmediate(r));
     await vi.waitFor(() => expect(spy).toHaveBeenCalled(), { timeout: 2000 });
+  });
+
+  // WR-03 (18-08). onWriteFailed runs INSIDE the ws.send callback and the real
+  // handler (QueueService.onCommandWriteFailed) writes SQLite via
+  // requeueNoRetry. Nothing under src has an uncaughtException handler, so a
+  // throw here kills the service. Measured on the pre-fix code: vitest prints
+  // `Unhandled Errors` / `Uncaught Exception` and exits rc 1 WHILE the summary
+  // still reads `Tests 1 passed` -- so asserting only that the handler ran
+  // would be green with the command red. The logger.error assertion is what
+  // turns the swallowed-or-not question into a failing test.
+  // Non-claim: the thrown Error only SIMULATES a SQLITE_BUSY message; this
+  // proves "a throw from the handler is contained", not that better-sqlite3
+  // throws exactly that in that situation.
+  it('Test 12: a throw from onWriteFailed is contained and logged with the jobId, never left uncaught', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => logger);
+    const handler = vi.fn(() => { throw new Error('SQLITE_BUSY: database is locked'); });
+    serverSideSocket().destroy();
+
+    agentServer.sendCommand(PAYLOAD, handler);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalled(), { timeout: 2000 });
+    await vi.waitFor(() => expect(errorSpy).toHaveBeenCalled(), { timeout: 2000 });
+    await new Promise((r) => setTimeout(r, 50)); // room for a wrongful second call
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const line = String(errorSpy.mock.calls[0][0]);
+    expect(line).toContain('write-failure handler threw');
+    expect(line).toContain(PAYLOAD.jobId);
+    expect(line).toContain('SQLITE_BUSY: database is locked');
+    // ASVS V7: the command payload and the raw socket error stay out of the line.
+    expect(line).not.toContain('ERR_STREAM_DESTROYED');
+    expect(line).not.toContain('start_session');
   });
 });
 

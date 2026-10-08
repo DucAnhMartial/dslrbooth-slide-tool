@@ -271,6 +271,15 @@ export class AgentServer {
    *     bufferedAmount > 0" version would almost never fire.
    * Out of scope here: a TCP half-open peer. The kernel accepts the bytes, no
    * callback fires, and the 30-second heartbeat watchdog still owns that case.
+   *
+   * WR-03 (18-08): the callback runs a tick later, outside any caller's stack,
+   * and the real handler (QueueService.onCommandWriteFailed) writes SQLite via
+   * requeueNoRetry inside it. mirror-request has no uncaughtException handler
+   * (measured: grep over the service source finds none), so a throw there would
+   * take the whole service down; the try/catch below is the only net. It does
+   * NOT swallow silently: it logs one error line carrying the jobId so the
+   * incident stays traceable. The line deliberately omits the command payload
+   * and the raw socket error.
    */
   sendCommand(payload: { type: string; action: string; jobId: string; mode?: string }, onWriteFailed?: (err: Error) => void): boolean {
     if (!this.agentConn || this.agentConn.ws.readyState !== WebSocket.OPEN) {
@@ -278,7 +287,13 @@ export class AgentServer {
       return false;
     }
     this.agentConn.ws.send(JSON.stringify(payload), (err) => {
-      if (err) onWriteFailed?.(err);
+      if (!err) return;
+      try {
+        onWriteFailed?.(err);
+      } catch (handlerErr) {
+        const reason = handlerErr instanceof Error ? handlerErr.message : String(handlerErr);
+        logger.error(`Agent WS: write-failure handler threw for job ${payload.jobId}: ${reason}`);
+      }
     });
     return true;
   }
