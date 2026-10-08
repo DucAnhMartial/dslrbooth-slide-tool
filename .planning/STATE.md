@@ -6,16 +6,16 @@ current_phase: 18
 current_phase_name: Agent Transport & Observability
 current_plan: 9
 status: executing
-stopped_at: Completed 18-08-PLAN.md
-last_updated: "2026-10-08T04:02:26.140Z"
+stopped_at: Completed 18-09-PLAN.md
+last_updated: "2026-10-08T04:12:49.464Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 gap closure đã lập plan — 18-07..18-09, checker PASSED vòng 3
-state_head: f61e44377c941bf5d65b1cb7a3d544e8373261b1
+state_head: 88681474a632edd562d4e7f6717e11d76c2e8fb5
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 26
-  completed_plans: 20
+  completed_plans: 21
   percent: 0
 ---
 
@@ -602,6 +602,7 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-07: AGT-09 clamp ages session_end against attemptOpenedBoothAt (booth-clock mark of the attempt-opening session_start), falling back to booth_state.updated_at; no jobId read; M1 stays closed (MUT-WR01-D)
 - [Phase 18]: 18-08: WR-03 contained by local try/catch in AgentServer.sendCommand that logs one error line (jobId + handler message only); no process-level uncaughtException handler added
 - [Phase 18]: 18-08: WR-04 re-checks the AGT-08 generation counter after await sleep in the readiness loop; the single deliberate assertion change is startSession 2 -> 1 in command-retry-until-ready.test.ts
+- [Phase 18]: 18-09: WR-05 fixed with its premise corrected — the factory opened a TEST db (vitest.config.ts pins LOCAL_STORE_PATH), -shm drift is the OPS-04 cron; WR-02 deferred (needs the A-13 measurement)
 
 ## Known Issues
 
@@ -628,8 +629,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-08T04:02:25.907Z
-**Stopped at:** Completed 18-08-PLAN.md
+**Last session:** 2026-10-08T04:12:49.236Z
+**Stopped at:** Completed 18-09-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -667,6 +668,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 18 P06 | 6 min | 3 tasks | 4 files |
 | Phase 18 P07 | 9 min | 3 tasks | 4 files |
 | Phase 18 P08 | 12 min | 3 tasks | 5 files |
+| Phase 18 P09 | 10 min | 2 tasks | 4 files |
 
 ## Current Position
 
@@ -674,7 +676,7 @@ Current Plan: 9
 Total Plans in Phase: 9
 
 Phase: 18 of 20 (Agent Transport & Observability)
-Status: Ready to execute — 8/9 plan xong (18-07 đóng WR-01; 18-08 đóng WR-03 và WR-04); 18-09 đã lập và qua checker, chưa chạy
+Status: 9/9 plan xong (18-07 đóng WR-01; 18-08 đóng WR-03 và WR-04; 18-09 đính chính WR-05, ghi sổ triage chín finding và hàng A-13) — chờ verify phase
 Last activity: 2026-10-06 — Phase 18 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
