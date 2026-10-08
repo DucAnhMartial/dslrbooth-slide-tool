@@ -75,7 +75,14 @@ describe('start_session readiness retry', () => {
     // A real wait takes time AND a guest presses start during it.
     h.deps.sleep = vi.fn(async (ms: number) => { h.advance(ms); h.startLocalSession() })
     await h.handle({ type: 'command', action: 'start_session', jobId: 'job-3' })
-    expect(h.startSession).toHaveBeenCalledTimes(2)
+    // WR-04 (18-08): the old assertion here said two calls, which pinned the very
+    // behaviour WR-04 describes as wrong (one extra booth call after the guest
+    // had already started). Changing a passing assertion is the deliberate
+    // exception and is named in the SUMMARY. The sleep assertion is what tells
+    // "window closed" from "loop disabled", and what separates this case from
+    // Test 7, where sleep is never called.
+    expect(h.startSession).toHaveBeenCalledTimes(1)
+    expect(h.deps.sleep).toHaveBeenCalledTimes(1)
     expect(h.activeJobId()).toBeUndefined()
     expect(h.send).toHaveBeenLastCalledWith({
       type: 'ack', jobId: 'job-3', ok: false,

@@ -118,6 +118,12 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
       if (localSessionStartedSince()) return abortForLocalSession()
       if ((deps.now ?? Date.now)() - arrivedAt + deps.readyPollMs > deps.readyRetryTotalMs) break
       await sleep(deps.readyPollMs)
+      // WR-04: the sleep is the longest window in this loop. The check at the top
+      // of the iteration only sees what happened BEFORE the wait, so without this
+      // one a walk-up guest who presses start during the wait still earns one
+      // more command to the booth. It reads the same generation counter AGT-08
+      // builds in agent.ts, so it is not a second mechanism.
+      if (localSessionStartedSince()) return abortForLocalSession()
       result = await deps.dslrBooth.startSession(mode)
     }
 
