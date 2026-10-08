@@ -329,6 +329,92 @@ describe('AGT-09 — the clamp is narrow, bounded by a tolerance, and its premis
     expect(store.getBoothStateDetailed().updated_at).toBe('2026-10-06T10:01:00.000Z');
     expect(store.getBoothStateDetailed().updated_at).not.toBe(afterBusy);
   });
+
+  it('Test 14 (retake): an old copy of attempt 1\'s session_end does not close attempt 2', () => {
+    // This is the case a jobId exemption would let through: attempt 1's
+    // session_end carries the SAME jobId as the job now bound, and attempt 2 is
+    // open. Only the booth-clock mark (attempt 2's session_start is newer than
+    // that copy) tells them apart.
+    store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
+    store.setBoothBusy(JOB_ID);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const t0 = Date.now();
+
+    service.onAgentEvent('session_start', JOB_ID, {}, { timestamp: t0 });
+    service.onAgentEvent('session_end', JOB_ID, {}, { timestamp: t0 + 30_000 });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 1 });
+
+    service.onAgentEvent('session_start', JOB_ID, {}, { timestamp: t0 + 60_000 });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 2 });
+
+    service.onAgentEvent('session_end', JOB_ID, {}, { timestamp: t0 + 30_000 });
+
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 2 });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ref=attempt_start'));
+  });
+
+  it('Test 15 (no mark): the updated_at fall-back applies a fresh session_end and drops a stale one', () => {
+    const updatedAtMs = startGuest(service, store); // session_start WITHOUT meta: no mark
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+    service.onAgentEvent('session_end', JOB_ID, {}, { timestamp: updatedAtMs + 30_000 });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 1 });
+    expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('dropped as stale replay'));
+
+    // Sibling case on the same store: reopen the attempt, then a stale one.
+    store.openBoothAttempt();
+    service.onAgentEvent('session_end', JOB_ID, {}, { timestamp: updatedAtMs - 60_000 });
+    expect(store.getBoothAttempt().attemptOpen).toBe(true);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ref=booth_updated_at'));
+  });
+
+  it('Test 16: an IGNORED session_start does not move the mark, so a stale session_end is still dropped', () => {
+    store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
+    store.setBoothBusy(JOB_ID);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const now = Date.now();
+
+    service.onAgentEvent('session_start', JOB_ID, {}, { timestamp: now });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+
+    // Another guest's session_start, 10 minutes old, refused by the binding.
+    service.onAgentEvent('session_start', 'OTHER-GUEST', {}, { timestamp: now - 600_000 });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('booth is bound to'));
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+
+    // If the ignored session_start had dragged the mark back to now-10min,
+    // this 5-minute-old session_end would be newer than the mark and close
+    // the current guest: M1 re-opened.
+    service.onAgentEvent('session_end', 'OTHER-GUEST', {}, { timestamp: now - 300_000 });
+
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('dropped as stale replay'));
+  });
+
+  it('Test 17: a session_start WITHOUT a timestamp clears the mark left by the previous guest', () => {
+    store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
+    store.setBoothBusy(JOB_ID);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const t0 = Date.now() - 600_000;
+
+    service.onAgentEvent('session_start', JOB_ID, {}, { timestamp: t0 }); // sets the mark to t0
+    service.onAgentEvent('session_end', JOB_ID, {}, { timestamp: t0 + 30_000 });
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 1 });
+
+    // The booth is released and a second guest is dispatched.
+    store.setBoothIdle();
+    store.enqueueJob({ id: 'STALE0002', queued_at: Date.now() });
+    store.setBoothBusy('STALE0002');
+    service.onAgentEvent('session_start', 'STALE0002', {}); // no meta: must clear the mark
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+    const updatedAtMs = Date.parse(store.getBoothStateDetailed().updated_at);
+
+    service.onAgentEvent('session_end', 'STALE0002', {}, { timestamp: updatedAtMs - 60_000 });
+
+    // A surviving mark (t0, ten minutes ago) would make this look fresh.
+    expect(store.getBoothAttempt()).toEqual({ attemptOpen: true, attemptNo: 1 });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ref=booth_updated_at'));
+  });
 });
 
 // A plain-object store with NO getBoothStateDetailed — the shape 8 of the 19
