@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 18
 current_phase_name: Agent Transport & Observability
-current_plan: 7
+current_plan: 8
 status: executing
-stopped_at: Completed 18-06-PLAN.md
-last_updated: "2026-10-06T17:21:04.488Z"
+stopped_at: Completed 18-07-PLAN.md
+last_updated: "2026-10-08T03:55:24.146Z"
 last_activity: 2026-10-06
 last_activity_desc: Phase 18 gap closure đã lập plan — 18-07..18-09, checker PASSED vòng 3
-state_head: 5a2a437c694bd3334192a4424338d64a4b8f7235
+state_head: 89d5fa64b3a89f189793b71dac65175d84c6a5db
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 26
-  completed_plans: 18
+  completed_plans: 19
   percent: 0
 ---
 
@@ -599,6 +599,7 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-05: đính chính D-01 — AGT-08 là nửa Agent (commands.ts:83-84), không phải queueService.ts; ghi ở 18-05-MEASUREMENTS.md, CONTEXT.md giữ chữ cũ
 - [Phase 18]: 18-05: event_id là crypto.randomUUID() mint một lần trước outbox.append; không còn sắp xếp theo id, thứ tự nằm ở timestamp và thứ tự dòng outbox
 - [Phase 18]: 18-06 AGT-12: nhánh A (bind 127.0.0.1) do người dùng chọn ở checkpoint blocking-human khi MEA-06 chưa có kết quả; chi phí đã chấp nhận: mất /display từ máy khác, rủi ro ::1 chưa kiểm phía .NET (đóng bằng UAT A-12(a)), tiến trình cục bộ vẫn bơm được event giả. Không bind thêm ::1; không sửa ROADMAP tiêu chí 4.
+- [Phase 18]: 18-07: AGT-09 clamp ages session_end against attemptOpenedBoothAt (booth-clock mark of the attempt-opening session_start), falling back to booth_state.updated_at; no jobId read; M1 stays closed (MUT-WR01-D)
 
 ## Known Issues
 
@@ -625,8 +626,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-06T15:22:03.190Z
-**Stopped at:** Completed 18-06-PLAN.md
+**Last session:** 2026-10-08T03:55:23.913Z
+**Stopped at:** Completed 18-07-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -662,14 +663,15 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 18 P03 | 8 min | 3 tasks | 4 files |
 | Phase 18 P05 | 11 min | 3 tasks | 8 files |
 | Phase 18 P06 | 6 min | 3 tasks | 4 files |
+| Phase 18 P07 | 9 min | 3 tasks | 4 files |
 
 ## Current Position
 
-Current Plan: 7
+Current Plan: 8
 Total Plans in Phase: 9
 
 Phase: 18 of 20 (Agent Transport & Observability)
-Status: Ready to execute — 6/9 plan xong; 3 plan gap-closure (18-07..18-09) đã lập và qua checker, chưa chạy
+Status: Ready to execute — 7/9 plan xong (18-07 đóng gap WR-01); 18-08, 18-09 đã lập và qua checker, chưa chạy
 Last activity: 2026-10-06 — Phase 18 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
