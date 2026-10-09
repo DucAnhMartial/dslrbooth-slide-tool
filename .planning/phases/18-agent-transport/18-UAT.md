@@ -1,29 +1,22 @@
 ---
-status: testing
+status: partial
 phase: 18-agent-transport
 source: [18-VERIFICATION.md]
 started: 2026-10-08
-updated: 2026-10-08
+updated: 2026-10-09
 ---
 
 ## Current Test
 
-number: 1
-name: A-10 — SC3: bốn loại trigger không ai dùng không còn sinh dòng nào trên đường ống bền
-expected: |
-  Trong một lượt chụp thật, `countdown`, `countdown_start`, `file_download` và
-  `sharing_screen` không sinh dòng nào trong `event-outbox.jsonl` và `agent_event_replay`;
-  sáu loại server xử lý (`session_start`, `capture_start`, `processing_start`, `printing`,
-  `file_upload`, `session_end`) vẫn tới đủ. Đo baseline `wc -l event-outbox.jsonl` cộng
-  `SELECT COUNT(*) FROM agent_event_replay` trên một instance server **rời**, chụp một
-  lượt, đo lại — độ tăng đúng bằng số event thuộc sáu loại.
-awaiting: user response
+[testing paused — 5 items outstanding]
 
 ## Tests
 
 ### 1. A-10 — SC3: bốn loại trigger vô dụng không còn chảy xuống đĩa
 expected: Không dòng `countdown`/`countdown_start`/`file_download`/`sharing_screen` nào trong `event-outbox.jsonl` và `agent_event_replay`; sáu loại kia tới đủ
-result: [pending]
+result: blocked
+blocked_by: physical-device
+reason: "tạm thời gác lại toàn bộ UAT. tập trung vào hoàn thiện sản phẩm đã nhé. Tôi sẽ UAT sau"
 why_human: Cần Agent bản mới cài trên booth + dslrBooth + máy ảnh. Bằng chứng mã/đơn vị đã mạnh (4 ca đỏ khi phá bộ lọc, drift gate assert size 6), nhưng "lượt chụp thật" không chạy được trên host này. Agent không được nối production trước QUE-06 nên cần instance server rời hoặc stub.
 
 ### 2. A-12 — SC4: trigger không với được từ LAN
@@ -32,7 +25,9 @@ expected: |
   (b) xác nhận không ai cần `/display` từ máy khác;
   (c) `curl` từ một máy khác trong LAN → `ECONNREFUSED` (không phải 403, không phải 200);
   (d) chụp thật cục bộ vẫn sinh event.
-result: [pending]
+result: blocked
+blocked_by: physical-device
+reason: "tạm thời gác lại toàn bộ UAT. tập trung vào hoàn thiện sản phẩm đã nhé. Tôi sẽ UAT sau"
 why_human: `trigger-bind.test.ts` chứng minh được **bind** (`127.0.0.1`, có đối chứng `0.0.0.0`, đỏ khi phá) chứ không chứng minh **topology**. Rủi ro `localhost` → `::1` phía .NET vẫn `[ASSUMED]` — nếu URL là `localhost` thì trigger có thể mất hẳn giữa sự kiện. Nhánh A được chọn khi MEA-06 chưa có kết quả.
 
 ### 3. A-11 — build:exe và AGT-06 trên booth thật
@@ -41,17 +36,23 @@ expected: |
   (b) cài lại Agent;
   (c) hai lifetime Agent sinh hai `event_id` khác nhau, cả hai nằm trong `agent_event_replay` của instance server rời, không đụng PRIMARY KEY;
   (d) `start_session` khi booth không ở màn start rồi bấm start tại booth → ack `a local session started while waiting for the start screen`, vòng retry huỷ đúng.
-result: [pending]
+result: blocked
+blocked_by: release-build
+reason: "tạm thời gác lại toàn bộ UAT. tập trung vào hoàn thiện sản phẩm đã nhé. Tôi sẽ UAT sau"
 why_human: `build:exe` cố ý không chạy trên host này (`npm run build` không gọi `pkg`). `crypto.randomUUID` dưới target `pkg node18` vẫn `[ASSUMED]` từ 18-05.
 
 ### 4. A-9 — đo lệch đồng hồ booth/host
 expected: Lệch nhỏ hơn `AGENT_EVENT_CLOCK_SKEW_TOLERANCE_MS` (5000 ms, `[ASSUMED]`). Đọc `timestamp` của heartbeat Agent; đếm dòng warn `session_end dropped as stale replay … delta_ms=`.
-result: [pending]
+result: blocked
+blocked_by: server
+reason: "tạm thời gác lại toàn bộ UAT. tập trung vào hoàn thiện sản phẩm đã nhé. Tôi sẽ UAT sau"
 why_human: Cần service sống (sau QUE-06) và Agent nối vào. **Chỉ đếm các dòng `ref=booth_updated_at`** — một `delta_ms` đo theo mốc `ref=attempt_start` là tuổi event trên **cùng một đồng hồ**, không phải lệch đồng hồ, nên gộp hai loại sẽ làm sai phép đo (18-07 ghi điều này).
 
 ### 5. A-13 — cửa sổ kích hoạt của WR-02
 expected: Đo xem một callback lỗi `ws.send` có thể tới **sau** một lần re-dispatch của cùng `jobId` hay không. Nếu có, WR-02 (token theo lần dispatch, so `dispatched_at`) cần một plan; nếu không, đóng lại là `rejected`.
-result: [pending]
+result: blocked
+blocked_by: other
+reason: "tạm thời gác lại toàn bộ UAT. tập trung vào hoàn thiện sản phẩm đã nhé. Tôi sẽ UAT sau"
 why_human: WR-02 hoãn vì **thiếu thông tin**, không vì khó. Bản sửa phải xuyên một token qua seam `bindSendCommand` mà 18-03 vừa dựng, và cửa sổ kích hoạt chưa bao giờ được đo. Header của `agentServer.ts` còn khai ca TCP half-open ngoài phạm vi và giao cho heartbeat watchdog 30 giây.
 
 ## Summary
@@ -59,9 +60,9 @@ why_human: WR-02 hoãn vì **thiếu thông tin**, không vì khó. Bản sửa 
 total: 5
 passed: 0
 issues: 0
-pending: 5
+pending: 0
 skipped: 0
-blocked: 0
+blocked: 5
 
 ## Gaps
 
