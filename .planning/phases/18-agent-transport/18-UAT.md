@@ -88,3 +88,39 @@ khi outbox gửi lại) **đã đóng** ở 18-07 và verifier tự chạy lại
 5. **Quyết định chờ người dùng**: ack `a local session started while waiting for the start screen` không khớp
    `/not on the start screen/i` nên rơi vào `handleStall(…, 'agent_nak')` (`queueService.ts:836` → `:851`) và
    khách bị người đi ngang huỷ **vẫn bị tính một retry**. AGT-08 và WR-04 đều làm nó nổ thường hơn. Plan hay Backlog?
+
+---
+
+## Trạng thái sau lượt dọn 2026-10-09
+
+Bốn trong năm mục trên đã đóng; mục 5 đã thành Backlog theo quyết định của người dùng.
+
+| # | Mục | Trạng thái |
+|---|-----|-----------|
+| 1 | Comment sai tiền đề ở `queueService.ts` | ✅ đã sửa (`0b7c22c`). Bản trong `test/health-ingestion.test.ts:141-154` **đã đúng từ 18-09**, không phải sửa |
+| 2 | Tiêu chí 4 ROADMAP ("`/display` giữ allow-list") | ✅ đã đính chính (`34768ac`) — allow-list đó không tồn tại trong Agent (`grep` rc 1); `DISPLAY_IP_WHITELIST` là của service |
+| 3 | REQUIREMENTS.md AGT-07 + AGT-06/11/12 | ✅ đã sửa (`34768ac`). AGT-07 → `[x]` (`37efbab` là ancestor của HEAD). AGT-06/11/12 giữ `[ ]` nhưng mô tả nay đúng: mã đã sửa, chờ A-11/A-10/A-12 |
+| 4 | WR-06 — `README.md:129` còn `0.0.0.0:3001` | ⏭ **Phase 19** sở hữu (DOC-02/DOC-04) |
+| 5 | Ack walk-up bị tính một retry | ✅ đã thành **Phase 999.3** trong `## Backlog` của ROADMAP (`34768ac`), kèm số đo: `commands.ts:90` phát *"waiting for the start screen"*, `queueService.ts:836` so `/not on the start screen/i` → không khớp → `:851` `handleStall(…, 'agent_nak')` |
+
+**Hai cổng `verify:post` đã đóng:**
+
+- `18-VALIDATION.md` → `status: validated`, 8/8 REQ COVERED, 0 gap, `nyquist_compliant: false` **có chủ ý** (PARTIAL — sáu hàng Manual-Only còn `[ASSUMED]`). Commit `e3ae02b`.
+- `18-SECURITY.md` → `status: verified`, **29 threat, `threats_open: 0`** (27 mitigate + 2 accept), ASVS L1. Commit `1de1cd3`.
+- `ui-review`: skipped — 0 file frontend trong phase, không có `18-UI-SPEC.md`.
+
+### ⚠ Việc còn nợ: verification đang `stale`
+
+Commit `0b7c22c` chạm `mirror-request/src/queue/queueService.ts` (**chỉ comment** — `git diff`
+không có dòng mã nào đổi, `typecheck` rc 0, suite server 116/1367 xanh sau đó), nhưng digest của
+`18-VERIFICATION.md` phủ file đó nên `gsd_run query verification.status` nay trả `stale`.
+
+Đây là cái giá đã biết trước khi sửa, **không** phải một hồi quy. Cách đóng đúng (#4682) là chạy
+lại VERIFIER — `18-VERIFICATION.md` chỉ được verifier ghi, không ai sửa digest bằng tay:
+
+```
+/gsd-execute-phase 18      # resume ở verification gate, chạy lại gsd-verifier, sinh lại digest
+```
+
+Kết quả mong đợi không đổi: `human_needed`, 4/6 must-have, 0 FAILED — nội dung mã không đổi,
+chỉ digest cần làm mới. Làm việc này **sau khi** Phase 19 xong để verifier chỉ phải chạy một lần.
