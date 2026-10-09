@@ -1093,7 +1093,7 @@ Ghi chú cho plan: (1) AGT-06 dùng `crypto.randomUUID()` — không cần persi
   1. Hai lifetime Agent khởi động cùng một millisecond sinh `event_id` khác nhau, không đụng PRIMARY KEY của `agent_event_replay.event_id` (AGT-06); một event mà handler ném lỗi **không** được `event_ack` và vẫn replay được (AGT-07) — kiểm chứng được bằng `git status` sạch cho ba file nói trên và có mặt trong suite đã commit hai test `leaves an identified event replayable when application fails` và `does not ack when replay marker persistence fails`.
   2. Ba lỗ ở thứ tự và replay đóng lại: một `session_start` cục bộ cùng millisecond với lúc nhận lệnh vẫn huỷ vòng retry readiness (AGT-08); một `session_end` replay cũ hơn `booth_state.updated_at`, tới khi khách mới đã mở attempt 1, không mở grace và không đụng `attempt_open` (AGT-09); `sendCommand()` với `ws.send` trả lỗi báo thất bại và `dispatchJob()` đi đúng đường requeue không tiêu retry — hôm nay nó trả `true` ngay sau `ws.send()` (AGT-10).
   3. Trong một lượt chụp thật, `countdown`, `countdown_start`, `file_download` và `sharing_screen` không còn sinh dòng nào trong `event-outbox.jsonl` và `agent_event_replay` (hôm nay cả bốn đi hết đường ống bền, và `countdown` bắn nhiều lần mỗi lượt chụp); sáu loại server xử lý (`session_start`, `capture_start`, `processing_start`, `printing`, `file_upload`, `session_end`) vẫn tới đủ; danh sách do server đẩy xuống (AGT-11).
-  4. Từ một máy khác trong LAN, `curl 'http://<booth-ip>:3001/dslrbooth-event?event_type=file_upload&param3=print&param2=<url>'` bị từ chối kết nối, trong khi dslrBooth cục bộ vẫn gọi được; nếu MEA-06 thấy có máy khác mở `/display` thì cổng được tách — trigger chỉ loopback, `/display` giữ allow-list — và máy đó vẫn thấy màn hình (AGT-12).
+  4. Từ một máy khác trong LAN, `curl 'http://<booth-ip>:3001/dslrbooth-event?event_type=file_upload&param3=print&param2=<url>'` bị từ chối kết nối, trong khi dslrBooth cục bộ vẫn gọi được (AGT-12). **Đính chính 2026-10-09:** mệnh đề cũ của tiêu chí này — "nếu MEA-06 thấy có máy khác mở `/display` thì cổng được tách — trigger chỉ loopback, `/display` giữ allow-list" — mô tả một allow-list IP **không tồn tại** trong Agent: `grep -rniE "whitelist|allowlist|remoteAddress|req\.ip" dslrbooth-agent/src` trả rc 1, và `DISPLAY_IP_WHITELIST` là của service (`mirror-request/src/types.ts:275`), không của Agent. Mệnh đề đó cũng đã hết hiệu lực: checkpoint quyết định của 18-06 chọn `branch-a-loopback`, nên cổng **không** được tách — một dòng `app.listen(config.port, '127.0.0.1', …)` (`dslrbooth-agent/src/triggers/server.ts:101`) đóng cả `/dslrbooth-event` và `/display-state` với LAN cùng lúc. Rủi ro dư còn lại, đã ghi ở `18-SECURITY.md` RR-18-01: mọi tiến trình **cục bộ** trên máy booth vẫn gọi được `127.0.0.1:3001`; không phương án nào của AGT-12 đóng ca đó.
   5. `/health` có "lần poll DB thành công gần nhất" và cảnh báo khi nó quá X lần `DB_POLL_INTERVAL_MS`: chặn MySQL (hoặc làm `require('mysql2')` lỗi) thì `/health` chuyển `degraded` với một warning ingestion thay vì `ok` như hôm nay; ngoài giờ sự kiện, khi cursor đứng yên nhưng poll vẫn thành công, `/health` không báo (OBS-04).
 
 **Plans:** 9/9 plans executed (6/6 đã thực thi; 3 plan gap-closure sau `18-VERIFICATION.md` — wave 1: 18-07, 18-08 song song; wave 2: 18-09)
@@ -1297,3 +1297,47 @@ hostname as of 2026-08-20, so a disabled caption must never be delivered to a vi
 
 Plans:
 - [ ] TBD (promote with /gsd-review-backlog when ready)
+
+### Phase 999.3: Ack walk-up không nên bị tính một retry (BACKLOG)
+
+**Goal:** Một khách bị người đi ngang bấm start tại booth không bị tính một retry trong
+ngân sách retry của chính họ. Hôm nay họ bị.
+
+**Nguồn:** Phase 18 — ghi trong `18-UAT.md` § "Dọn khi đóng phase" mục 5 và
+`18-REVIEW-DISPOSITION.md`. Quyết định của người dùng 2026-10-09: **Backlog**, không chặn v1.1.
+
+**Khuyết tật, đã đo:** AGT-08/WR-04 làm Agent huỷ vòng retry readiness khi một
+`session_start` **cục bộ** tới, và nó ack bằng chuỗi
+`'a local session started while waiting for the start screen'`
+(`dslrbooth-agent/src/commands.ts:90`). Phía server, `QueueService` phân loại ack lỗi bằng
+`/not on the start screen/i` (`mirror-request/src/queue/queueService.ts:836`). Chuỗi của Agent
+chứa *"waiting for the start screen"* chứ **không** chứa *"not on the start screen"*, nên nó
+không khớp, rơi xuống nhánh `else` (`:851`) và đi vào `handleStall(jobId, 'agent_nak', reason)`
+— đường **tiêu một retry**. Nhánh khớp regex (`:837-850`) thì dùng
+`requeueNoRetry` + `busyNakCounts` + dispatch hold, tức là **không** tiêu retry; đó mới là
+cách xử lý đúng cho ca này, vì nguyên nhân không phải lỗi của khách.
+
+**Vì sao nó sẽ nổ thường hơn sau phase 18:** trước 18-05 thì phép so `localStartAt > arrivedAt`
+bỏ sót ca cùng millisecond và ca `session_start` bắn trong lúc `await closeDisplay()`, nên
+đường huỷ này ít chạy. Bộ đếm thế hệ của AGT-08 cộng phép kiểm WR-04 sau `sleep`
+(`commands.ts:126`) làm nó chạy **đúng** và do đó chạy **nhiều hơn** — mỗi lần là một retry
+bị tính oan.
+
+**Phạm vi gợi ý (chưa plan):** phân loại ack theo **mã** chứ không theo khớp chuỗi tự nhiên.
+Chuỗi tự do đi qua hai repo là chỗ khuyết tật này sinh ra, nên vá bằng cách nối thêm một
+regex sẽ để lại đúng cái bẫy đó cho lần sau. Cần một field phân loại trên frame `ack`
+(ví dụ `reasonCode: 'booth_busy' | 'local_session' | …`), Agent đặt, server đọc, và một
+đường tương thích ngược cho Agent bản cũ chưa gửi field đó.
+
+**Success Criteria** (what must be TRUE):
+  1. Một ack `local_session` làm job được requeue **không tiêu retry**: `total_retries` của job
+     không đổi, và job không đi qua `handleStall(…, 'agent_nak')`.
+  2. Một ack `booth_busy` giữ nguyên hành vi hôm nay: `requeueNoRetry` + `busyNakCounts` tăng +
+     dispatch hold luỹ thừa, fail ở lần thứ 8 với `booth_busy_timeout`.
+  3. Một ack lỗi **thật** (password sai, `ECONNREFUSED`, `Cannot GET /api/start`) vẫn đi vào
+     `handleStall(…, 'agent_nak')` và vẫn tiêu một retry — bản sửa không được làm mất đường đó.
+  4. Agent bản cũ không gửi field phân loại vẫn được xử lý như hôm nay (không regression trên
+     đường tương thích ngược).
+
+**Plans:**
+- [ ] TBD (promote với /gsd-review-backlog khi cần)

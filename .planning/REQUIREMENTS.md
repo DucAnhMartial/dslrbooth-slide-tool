@@ -218,13 +218,13 @@ chốt được phương án mà chưa có số đo.
 
 ## Agent transport
 
-- [ ] **AGT-06**: `event_id` của Agent là duy nhất qua các lần restart — H5 = gap `P12-EVENT-ID-RESTART` (blocker, chưa sửa)
-- [ ] **AGT-07**: Một event chỉ được `event_ack` sau khi đã áp dụng thành công — gap `P12-EVENT-APPLY-ACK`; bản sửa **đã có trong working tree**, cần commit
+- [ ] **AGT-06**: `event_id` của Agent là duy nhất qua các lần restart — H5 = gap `P12-EVENT-ID-RESTART`. Mã **đã sửa** ở 18-05: `crypto.randomUUID()` mint đúng một lần (`dslrbooth-agent/src/agent.ts:251`), 6 test xanh, cổng nguồn assert đúng một lời gọi. Còn `[ ]` vì `crypto.randomUUID` dưới target `pkg node18-win-x64` vẫn `[ASSUMED]` — chờ UAT **A-11** trên booth
+- [x] **AGT-07**: Một event chỉ được `event_ack` sau khi đã áp dụng thành công — gap `P12-EVENT-APPLY-ACK`. **Đã commit** ở `37efbab` (`git merge-base --is-ancestor 37efbab HEAD` thành công; 3 file, +61/−9); xác minh lại ở 18-02 theo D-02: `agentServer.ts:191` áp dụng → `:198` `markAgentEventSeen` → `:201` `event_ack`, 4 test của `agent-event-replay.test.ts` xanh, mutation `MUT-AGT07` đỏ đúng chiều. (Dòng cũ ghi "bản sửa đã có trong working tree, cần commit" — sai, đính chính 2026-10-09.)
 - [x] **AGT-08**: Một `session_start` cục bộ xảy ra cùng millisecond với lúc nhận lệnh vẫn huỷ được vòng retry readiness — gap `P12-LOCAL-START-EQUALITY`
 - [x] **AGT-09**: Một event replay cũ hơn `booth_state.updated_at` không tác động lên khách đang chụp — M1; kẹp theo **tuổi event**, không theo jobId (vì D-06 đúng khi không tin jobId)
 - [x] **AGT-10**: `sendCommand()` báo thất bại khi socket không thực sự nhận lệnh — M5
-- [ ] **AGT-11**: Agent chỉ gửi những loại trigger mà server thật sự xử lý; danh sách do **server đẩy xuống** qua `config`, không hardcode trong Agent — M11; `countdown`/`countdown_start`/`file_download`/`sharing_screen` hiện đi hết đường ống bền mà không ai dùng
-- [ ] **AGT-12**: Trigger server của Agent chỉ nghe trên loopback, hoặc tách thành hai cổng nếu MEA-06 cho thấy có máy khác đang dùng `/display` — M12; hiện bind `0.0.0.0` và `/dslrbooth-event` **không xác thực gì**
+- [ ] **AGT-11**: Agent chỉ gửi những loại trigger mà server thật sự xử lý; danh sách do **server đẩy xuống** qua `config`, không hardcode trong Agent — M11. Mã **đã sửa** ở 18-04 xuyên hai repo: một nguồn chân lý sáu loại, `LiveConfig.assignDerived` fail-open (`liveConfig.ts:256`), cổng chống lệch assert size = 6 **trước**. Còn `[ ]` vì tiêu chí 3 đòi một **lượt chụp thật** — chờ UAT **A-10**
+- [ ] **AGT-12**: Trigger server của Agent chỉ nghe trên loopback — M12. Checkpoint quyết định của 18-06 chọn `branch-a-loopback`, nên **không** tách cổng: một dòng `app.listen(config.port, '127.0.0.1', …)` (`dslrbooth-agent/src/triggers/server.ts:101`) đóng cả `/dslrbooth-event` và `/display-state` với LAN. 3 test `trigger-bind.test.ts` hỏi OS và assert `ECONNREFUSED` có đối chứng `0.0.0.0`. Còn `[ ]` vì test chứng minh **bind**, không chứng minh **topology** — chờ UAT **A-12**
 
 ## Docs and runbook
 
