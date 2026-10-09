@@ -1823,9 +1823,22 @@ export function createQueueService(
 
   if (agentServer) {
     // AGT-10: the late-failure path. This is the only line that connects a real
-    // ws write error to the queue, and no test can call createQueueService
-    // safely (it takes no store, so new QueueService() inside it opens the
-    // production DB) — it has its own source gate instead.
+    // ws write error to the queue, so it has its own source gate (GATE-WR05)
+    // rather than a behavioural test.
+    //
+    // An earlier version of this comment claimed no test could call
+    // createQueueService safely because new QueueService() inside it opens the
+    // production database. That was measured and found false (18-09): under
+    // vitest.config.ts the LOCAL_STORE_PATH key is pinned to
+    // ./data/test-extension-service.sqlite, a TEST database, and config.ts only
+    // falls back to ./data/extension-service.sqlite when that key is absent.
+    // Three test files call this factory today — cms-upload-boundary,
+    // cms-upload-ip-order and phase8-cutover-readiness — and all three set
+    // LOCAL_STORE_PATH themselves. The real hazard is narrower and still worth
+    // knowing: the factory takes no store, so a caller that also builds its own
+    // store ends up with two handles naming two different databases, and the
+    // getStore() singleton never gets closed. That is why a caller wanting
+    // isolation should use new QueueService(store) instead.
     qs.bindSendCommand((cmd) => agentServer.sendCommand(
       { type: cmd.type, action: cmd.action, jobId: cmd.jobId, mode: cmd.mode },
       (err) => qs.onCommandWriteFailed(cmd.jobId, err),
