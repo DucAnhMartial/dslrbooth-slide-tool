@@ -232,7 +232,7 @@ chốt được phương án mà chưa có số đo.
 - [ ] **DOC-02**: Bảng retention `OPS-RUNBOOK` §2 có đủ `agent_event_replay`, `pending_print`, `event_photo` — M3; ba bảng này đang tăng không giới hạn mà không có trong bảng
 - [ ] **DOC-03**: Runbook ghi rõ mô hình attempt **chỉ hoạt động khi nút Retake BẬT**, rằng hành vi đó **không được vendor tài liệu hoá**, và phiên bản dslrBooth được pin — REFERENCE §7.2/§7.3
 - [ ] **DOC-04**: Runbook ghi **ba** chuỗi lỗi `/api/start` có trong tài liệu vendor (`not on the start screen`, `not an enabled booth mode`, `The booth is locked`) cộng **bốn** chuỗi đo được ở production (`not on the start screen` ×30 — trùng tài liệu; `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1 — không có trong tài liệu), và cách đọc từng chuỗi — REFERENCE §1.2
-- [ ] **DOC-05**: `npm start` của `web-slide` không chạy được bằng tay: in cảnh báo và `exit 1` — L3
+- [x] **DOC-05**: `npm start` của `web-slide` không chạy được bằng tay: in cảnh báo và `exit 1` — L3
 
 ## Live-booth validation
 

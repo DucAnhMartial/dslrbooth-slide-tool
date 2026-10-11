@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 19
 current_phase_name: Docs, Runbook & Cleanup
-current_plan: 0
-status: planned
-stopped_at: Phase 19 đã lập plan — 5 plan, 4 wave, checker PASSED ở vòng 3
-last_updated: "2026-10-11T06:31:02.103Z"
+current_plan: 2
+status: executing
+stopped_at: Completed 19-01-PLAN.md
+last_updated: "2026-10-11T11:58:39.456Z"
 last_activity: 2026-10-11
-last_activity_desc: Phase 19 đã lập plan — 5 plan, 4 wave, 15 task; vòng kiểm 10 → 2 → 0 issue
-state_head: 6e57c653cb09280e0fb88342d5d12fa0b92ecb5b
+last_activity_desc: Phase 19 execution started
+state_head: d252dbca749681d358f9d0c512e7a4000788e9ce
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 31
-  completed_plans: 21
+  completed_plans: 22
   percent: 0
 ---
 
@@ -26,7 +26,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-10-02)
 
 **Core value:** Mỗi khách đăng ký đều được phục vụ đúng thứ tự, không bỏ lỡ đăng ký nào, và nhận được ảnh kết quả tự động.
-**Current focus:** Phase 18 — Agent Transport & Observability
+**Current focus:** Phase 19 — Docs, Runbook & Cleanup
 
 ## Milestone v1.1 — roadmap created (2026-10-02)
 
@@ -603,6 +603,7 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 18]: 18-08: WR-03 contained by local try/catch in AgentServer.sendCommand that logs one error line (jobId + handler message only); no process-level uncaughtException handler added
 - [Phase 18]: 18-08: WR-04 re-checks the AGT-08 generation counter after await sleep in the readiness loop; the single deliberate assertion change is startSession 2 -> 1 in command-retry-until-ready.test.ts
 - [Phase 18]: 18-09: WR-05 fixed with its premise corrected — the factory opened a TEST db (vitest.config.ts pins LOCAL_STORE_PATH), -shm drift is the OPS-04 cron; WR-02 deferred (needs the A-13 measurement)
+- [Phase 19]: 19-01: guard npm start only (retired.js, exit 1); node server.js left unguarded and stated in OPS-RUNBOOK section 12
 
 ## Known Issues
 
@@ -629,8 +630,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-08T04:12:49.236Z
-**Stopped at:** Completed 18-09-PLAN.md
+**Last session:** 2026-10-11T11:58:39.230Z
+**Stopped at:** Completed 19-01-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -669,15 +670,16 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 18 P07 | 9 min | 3 tasks | 4 files |
 | Phase 18 P08 | 12 min | 3 tasks | 5 files |
 | Phase 18 P09 | 10 min | 2 tasks | 4 files |
+| Phase 19 P01 | 4 min | 3 tasks | 7 files |
 
 ## Current Position
 
-Current Plan: 0
+Current Plan: 2
 Total Plans in Phase: 5
 
-Phase: 19 of 20 (Docs, Runbook & Cleanup)
-Status: Phase 19 đã lập plan (5 plan / 4 wave / 15 task; vòng kiểm 10 → 2 → 0 issue) — chờ /gsd-execute-phase 19. Phase 18 đã executed và đóng hai cổng verify:post (18-VALIDATION validated PARTIAL, 18-SECURITY verified threats_open 0), còn nợ: 18-VERIFICATION đang stale (cần chạy lại verifier sau Phase 19) và 5 mục UAT A-9..A-13 chờ chuyến booth
-Last activity: 2026-10-11 — Phase 19 planning complete
+Phase: 19 (Docs, Runbook & Cleanup) — EXECUTING
+Status: Ready to execute
+Last activity: 2026-10-11 — Phase 19 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 
