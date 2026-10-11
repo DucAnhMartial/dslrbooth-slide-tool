@@ -2565,6 +2565,37 @@ regression test, `07-EVIDENCE-dslrbooth-triggers.md` sequence C, in
 §7d does: run one session and do not press print — the Agent log for that
 session must carry no `printing` line at all.
 
+### The vendor behaviour this whole section rests on
+
+**The Retake button must be ON, on every booth.** It is a dslrBooth setting (Settings, Sharing Settings, Sharing Screen, the page the vendor's own help article `support.lumasoft.co/en/articles/12831659` describes), and nothing in this codebase can read or enforce it, exactly as for auto-print above. The multi-attempt part of this section's model (more than one attempt per job, the `grace` door, the retake branch of the session-start handling) was designed against, and measured only with, the button ON. With it OFF the model degrades to a single attempt per job; see "With Retake OFF" at the end of this subsection, which is an unmeasured case.
+
+**The vendor does not promise any of it.** A retake is not an event, a command or a flag in anything the vendor publishes. What this system calls a retake is an observed sequence, a `session_end` followed by a new `session_start`, measured on the real booth on 2026-08-18 with gaps of 3.3 s and 12.3 s (`07-EVIDENCE-dslrbooth-triggers.md` §C and §D). It is undocumented behaviour, so no vendor release is obliged to keep it. The evidence for that silence was read on 2026-10-02 (`.planning/REFERENCE-dslrbooth-lumabooth-2026-10-02.md` §7.1) and those pages have not been re-read for this runbook; only the release notes below were, on 2026-10-11:
+
+- The vendor's triggers article (`support.lumasoft.co/en/articles/12831651-triggers-webhooks-and-api`) lists ten trigger types and mentions neither retake nor cancel.
+- The official API collection (Postman, `documenter.getpostman.com/view/5516194/UVRBnmJ5`) documents no retake command and no cancel command.
+- The only vendor documentation of Retake at all is the on/off toggle in the help article named above.
+
+**What is unfavourable, stated as facts.**
+
+- **No runtime assertion exists for a missing retake signal.** If a dslrBooth update stopped emitting a new `session_start` for a retake, nothing in this service would notice: the log, `/health` and the test suite would all stay quiet, because the suite replays recorded sequences and not a booth. The assertion is OBS-05, Phase 20 work, and it does not exist yet. By the analysis in the reference document's §7.2 (an analysis, not an observation), the failure it would catch is the `grace` door sending an attempt the guest had just rejected.
+- **The five-scenario retake gate has never run on a booth.** It is defined in `.planning/milestones/v1.0-phases/11-retake-approval-anchor/11-VALIDATION.md`, whose status is still `draft` and which is not Nyquist-compliant.
+- **The booth's dslrBooth version and its auto-update state are unknown.** Nobody has read them off the booth. That reading is MEA-01, and Phase 13, which would take it, has not been executed.
+- **The vendor has changed retake-adjacent behaviour in three releases.** Taken from the vendor's per-version pages under `https://dslrbooth.com/releases/lumabooth_windows/<version>/` on 2026-10-11:
+
+| Version | Date | What the vendor says |
+|---|---|---|
+| v8.1.28 | 2026-05-26 | the release notes: "Replaced the separate photo, print, and GIF thumbnails on the sharing screen with a single, polished Session Gallery button…" |
+| v8.2.0 | 2026-06-09 | the release notes: "The cancel button now appears during photo review even when a custom 'Say Cheese' image is loaded, so guests can retake their photos." |
+| v8.3.1 | 2026-08-12 | the release notes: "Resolved an issue where the camera could no longer be triggered after pressing Cancel or Retake on the last photo of a session, affecting both DSLR cameras and webcams." |
+
+**The pin.** The version of dslrBooth the booth runs is a MEA-01 measurement, and nobody has taken it, so the pin is the deferred marker and not a number. The newest vendor release and any version named elsewhere in the repository are not that measurement and are deliberately not written here.
+
+Pinned dslrBooth version: CHƯA ĐO (MEA-01)
+
+That line is a placeholder for a measurement and **not a measurement**. UAT row `A-14` in `.planning/UAT-PENDING-v1.1.md` tracks writing the real value back, and `.planning/phases/19-docs-runbook-cleanup/19-05-PLAN.md` does it once MEA-01 has one. The upgrade policy follows from the facts above: a dslrBooth upgrade is a change that re-runs the five gate scenarios, not a button anyone may press.
+
+**With Retake OFF, the behaviour is unmeasured.** Nobody has run that configuration on a booth. What the code does follows from reading it: with no retake each job has a single attempt, so the attempt model degrades to one attempt per job. The code does not release the booth any faster for it. It opens `RETAKE_GRACE_MS` (§3, 20000 ms by default) on every unapproved `session_end` and cannot know whether the button is off, so a guest who leaves without printing still holds the booth for the whole window, and an operator who turns Retake off has to lower that value deliberately; it is read at startup. What is not known is whether dslrBooth then stops emitting a new `session_start` after a `session_end`: that has not been measured. This section neither recommends the configuration nor vouches for it. Whether guests losing the retake is acceptable is a commercial question that is still open, and Phase 11's code stays whichever way it is answered.
+
 ### The five new log tokens
 
 All five are `info` or `warn`, never `debug` — an operator does not need to
