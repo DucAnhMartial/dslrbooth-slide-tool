@@ -86,4 +86,61 @@ compared with `cmp` against a `git show HEAD:<path>` copy.
   Verbatim red: `THE stall_reason TABLE STILL CLAIMS A CLOSED VOCABULARY OF THREE: the failure path after repeated busy refusals writes a fourth value today, and an operator who trusts the closed set reads a real value as corrupt data`
   RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
 
+## Task 2: runbook section 14, the vendor behaviour this whole section rests on
+
+Task 2 content committed first (ad920e7), so each restore reads a real HEAD copy.
+
+### The pin line, verbatim
+
+The only line in the runbook carrying the S4 anchor prefix (slot S4 of `19-01-PLAN.md` `<marker_convention>`):
+
+```
+Pinned dslrBooth version: CHƯA ĐO (MEA-01)
+```
+
+Measured on the committed file: the token appears exactly once in `mirror-request/docs/OPS-RUNBOOK.md`, the prefix on exactly
+one line, the file still has 14 `^## ` headings and no `####` heading. `13-MEASUREMENTS.md` line 20 still reads
+`- Phiên bản dslrBooth: CHƯA ĐO` (read only, not edited), which is why the pin is the marker and not a version.
+
+### Version citations and their release-notes attribution
+
+Re-read from the network on 2026-10-11; each per-version page returned HTTP 200 at its own URL
+(`https://dslrbooth.com/releases/lumabooth_windows/<version>/`, no redirect) and printed its own date. Re-attributed
+versions come from plan 19-02's dated correction (`REFERENCE` section 7.4, "Đính chính 2026-10-11" item 4), and the
+original attribution of the cancel-button sentence is not cited anywhere in section 14.
+
+| Version | Date printed by the page | Sentence quoted in the runbook (each runbook line also says `release notes`) |
+|---|---|---|
+| v8.1.28 | May 26, 2026 | "Replaced the separate photo, print, and GIF thumbnails on the sharing screen with a single, polished Session Gallery button..." (truncated in the runbook with an ellipsis; the page continues "that opens a full preview of every item captured in the session") |
+| v8.2.0 | June 9, 2026 | "The cancel button now appears during photo review even when a custom "Say Cheese" image is loaded, so guests can retake their photos." (inner double quotes became single quotes in the runbook cell) |
+| v8.3.1 | August 12, 2026 | "Resolved an issue where the camera could no longer be triggered after pressing Cancel or Retake on the last photo of a session, affecting both DSLR cameras and webcams." |
+
+The other facts in the subsection that rest on pages (triggers article lists ten trigger types and mentions neither
+retake nor cancel; the API collection documents no retake or cancel command; Retake is documented only as a UI toggle)
+were NOT re-read in this plan. They come from `REFERENCE` section 7.1, read 2026-10-02, and the runbook says so.
+
+### Task 2 mutation ledger
+
+- MUT-D03-i: the pin line value changed from the deferred marker to `8.4.0` (a well-formed, plausible, newest-release-shaped number).
+  Verbatim red (the DOC-03 pin gate): `THE PINNED VERSION 8.4.0 IS NOT THE ONE 13-MEASUREMENTS.md RECORDS: a version in the runbook that is not in the measurement file is a guess by definition`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+- MUT-D03-ii: the unmeasured hedge removed from the Retake OFF paragraph (the sentence "Nobody has run that configuration on a booth.", the sentence "What is not known is whether dslrBooth then stops emitting a new `session_start` ... that has not been measured." and the word "unmeasured" in its lead-in).
+  The plan's own content gate (`DOC-03 CONTENT OK`) stayed GREEN on this mutant, because its admission pattern is tested against the whole subsection and `never run on a booth` (five-scenario gate) and `unmeasured` (the precondition paragraph) still match elsewhere. So the gate as written cannot red for the reason MUT-D03-ii names. See deviation 1 below.
+  The paragraph-scoped supplementary gate (scratchpad `p04/auto3b.js`) reds: `THE RETAKE OFF PARAGRAPH CARRIES NO ADMISSION THAT THE CONFIGURATION IS UNMEASURED: another line of the subsection saying so does not excuse this one, because this is the paragraph a reader acts on`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+
+After both restores the pin gate, the content gate and the supplementary gate were re-run green.
+
+### Deviations found while running Task 2 gates
+
+1. **[Rule 1 - Bug in a probe] The DOC-03 content gate cannot red on a missing Retake-OFF hedge.** Described above. Fix applied
+   only to the verification, not the document: a supplementary paragraph-scoped probe was used to prove MUT-D03-ii. The
+   plan's gate text was left as written.
+2. **[Rule 1 - Bug in a probe] The DOC-03 pin gate reads the wrong line of `13-MEASUREMENTS.md`.** Its pattern
+   `/Phiên bản dslrBooth[^\n]*/` matches the section HEADING on line 14 (`## MEA-01 — Phiên bản dslrBooth và trạng thái auto-update`)
+   before the field line 20, and the heading never contains the marker, so the gate reports `THE PIN LINE IS STILL THE DEFERRED MARKER BUT 13-MEASUREMENTS.md NOW RECORDS A MEASURED VERSION` on a correct document.
+   The gate was run with the pattern narrowed to `/Phiên bản dslrBooth:[^\n]*/` (which matches only line 20); the
+   document was not edited to satisfy the original pattern. `19-05-PLAN.md` carries the same pattern twice and will hit the
+   same wrong-line match when it runs; logged in `deferred-items.md` for whoever executes that plan.
+
 <!-- gsd:write-continue -->
