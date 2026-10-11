@@ -1134,7 +1134,7 @@ Hai claim lệch nhau cần giải bằng số đo chứ không bằng việc ch
   3. Runbook nói bằng lời thẳng: mô hình attempt chỉ hoạt động khi nút Retake bật, hành vi đó không được vendor tài liệu hoá, và phiên bản dslrBooth đã pin là bao nhiêu (DOC-03); và có một bảng các chuỗi lỗi `/api/start` — các chuỗi chính thức ở REFERENCE §1.2 cộng bốn chuỗi đo được ở production (`not on the start screen` ×30, `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1) — kèm cách đọc từng chuỗi (DOC-04).
   4. `cd web-slide && npm start` in một cảnh báo và thoát với mã 1 (`echo $?` → `1`); source vẫn ở trong git làm tham chiếu layout (D-08) (DOC-05).
 
-**Plans:** 3/5 plans executed (4 chạy trong phase này, `19-05` hoãn có chủ ý — chờ MEA-01)
+**Plans:** 4/5 plans executed (4 chạy trong phase này, `19-05` hoãn có chủ ý — chờ MEA-01)
 
 Plans:
 **Wave 1**
@@ -1145,7 +1145,7 @@ Plans:
 - [x] 19-03-PLAN.md — DOC-02: viết lại §2 runbook (8 bảng tăng trưởng có hàng, `notification_record` là bảng thứ tư, `agent_event_replay` là **purge 48 giờ** chứ không vô hạn, thay câu phủ nhận tooling bằng `db:retention`/`db:backup` thật), đóng dấu `As of <sha>` + sổ hoàn trả Phase 15/16, và trả bốn khoản nợ drift §3/§8/§10 mà Phase 14/17/18 giao lại
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 19-04-PLAN.md — DOC-04 (§6: bảng chuỗi lỗi `/api/start`, cột "tiêu retry" **suy từ regex phân loại thật**, `booth_busy_timeout` là giá trị `stall_reason` thứ tư, gọi tên Phase 999.3 mà không sửa) + DOC-03 (§14: tiền đề Retake BẬT, vendor không cam kết, bốn sự thật bất lợi, dòng pin = marker) + đóng phase
+- [x] 19-04-PLAN.md — DOC-04 (§6: bảng chuỗi lỗi `/api/start`, cột "tiêu retry" **suy từ regex phân loại thật**, `booth_busy_timeout` là giá trị `stall_reason` thứ tư, gọi tên Phase 999.3 mà không sửa) + DOC-03 (§14: tiền đề Retake BẬT, vendor không cam kết, bốn sự thật bất lợi, dòng pin = marker) + đóng phase
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 19-05-PLAN.md — **hoãn, `autonomous: false`**: backfill **marker hoãn MEA-01** (token dành riêng, định nghĩa ở `19-01-PLAN.md` mục `<marker_convention>`; tài liệu nào chỉ *nói về* marker thì gọi tên mô tả như dòng này, không in lại token) bằng phiên bản MEA-01 đo được. Task 1 là `checkpoint:human-verify` `gate="blocking-human"` với `<precondition>` trỏ vào `13-MEASUREMENTS.md`; Phase 13 chưa chạy nên executor **dừng và không commit gì** — đó là kết quả đúng, không phải thất bại

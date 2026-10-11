@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 19
 current_phase_name: Docs, Runbook & Cleanup
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 19-03-PLAN.md
-last_updated: "2026-10-11T12:18:22.895Z"
+stopped_at: Completed 19-04-PLAN.md
+last_updated: "2026-10-11T12:32:28.291Z"
 last_activity: 2026-10-11
 last_activity_desc: Phase 19 execution started
-state_head: b32445620435e29ddcdcd8bc6d555cbe8c4c7c4a
+state_head: b1c4621eef18193b6cd63d4be20d23d742aa1065
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 31
-  completed_plans: 24
+  completed_plans: 25
   percent: 0
 ---
 
@@ -606,6 +606,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 19]: 19-01: guard npm start only (retired.js, exit 1); node server.js left unguarded and stated in OPS-RUNBOOK section 12
 - [Phase 19]: 19-02: the vendor lists /api/cancel under v8.3.0 (re-probed 2026-10-11), so the v8.2.0 attribution is the false claim; the booth's own dslrBooth version stays the deferred marker until MEA-01 is measured (UAT A-14, plan 19-05)
 - [Phase 19]: 19-03: section 2 states no table count or standing production count; the delete-path count is gate-compared; PHO-01 handed off by text because compositeStem exists in src
+- [Phase 19]: Retry column of the /api/start error vocabulary is computed from the onAgentAck regex and stamped at 0b7c22c; Phase 16 BTH-03 and backlog 999.3 will invalidate rows
+- [Phase 19]: Runbook pinned dslrBooth version is the deferred marker, not a measurement; DOC-01 and DOC-03 stay unticked until MEA-01 via UAT A-14 and plan 19-05
+- [Phase 19]: Retake OFF is documented as unmeasured with the RETAKE_GRACE_MS caveat; neither recommended nor vouched for
 
 ## Known Issues
 
@@ -632,8 +635,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-11T12:18:22.215Z
-**Stopped at:** Completed 19-03-PLAN.md
+**Last session:** 2026-10-11T12:32:28.020Z
+**Stopped at:** Completed 19-04-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -675,10 +678,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 19 P01 | 4 min | 3 tasks | 7 files |
 | Phase 19 P02 | 9 min | 3 tasks | 8 files |
 | Phase 19 P03 | 9 min | 3 tasks | 2 files |
+| Phase 19 P04 | 14 min | 3 tasks | 5 files |
 
 ## Current Position
 
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 5
 
 Phase: 19 (Docs, Runbook & Cleanup) — EXECUTING
