@@ -125,3 +125,46 @@ hand-off instead of restating it.
 
 Structure after Task 2: 14 top-level sections, no `####` heading, and section 12 is byte-identical to the 19-01 commit
 `d261e68` (md5 of the `## 12.` to `## 13.` slice equal).
+
+## Drift sweep: values read from config.ts (Task 3)
+
+Read from `mirror-request/src/config.ts` at the as-of sha, not from this plan or from any document:
+
+| Value | config.ts line | Read as |
+|---|---|---|
+| `NOTIFY_MAX_RETRIES` | 250 | `toNum('NOTIFY_MAX_RETRIES', 6)`, default 6 |
+| `NOTIFY_RETRY_BASE_DELAY_MS` | 251 | `toNum('NOTIFY_RETRY_BASE_DELAY_MS', 5000)`, default 5000 ms |
+| `NOTIFY_FETCH_TIMEOUT_MS` | 252 | `toNum('NOTIFY_FETCH_TIMEOUT_MS', 10_000)`, default 10 s |
+| `ALERT_WEBHOOK_URL` | 302 | `get('ALERT_WEBHOOK_URL') ?? ''`, empty-string default, no fallback (comment lines 296-301 say so) |
+
+Computed: shipped total = default + 1 = 7 delivery attempts. Back-off from `notificationService.ts` line 201
+(`dueAt = now + baseDelayMs * 2 ** (nextAttempt - 1)`, applied while `nextAttempt < 1 + maxRetries`): gaps after attempts 1 to 6
+are 5, 10, 20, 40, 80, 160 seconds, sum 315 seconds (5 minutes 15 seconds), attempt 7 goes terminal. The resend door lives in
+`src/cms/cmsNotificationRoutes.ts` (GET `/cms/notifications`, GET `/cms/notifications/resend`, POST
+`/cms/api/notifications/resend`, mounted under `/cms` behind `requireSession()` and the CMS IP gate); the store call is
+`requeueFailedNotification()` (status to `retrying`, `attempts = 0`, only for a `failed` row with a stored photo link).
+
+## Drift mutation ledger (Task 3)
+
+Task 3 content committed first (a66fa11), so the restore reads a real HEAD copy.
+
+- MUT-DRIFT-i: the section 3 `NOTIFY_MAX_RETRIES` row's `Default` cell put back from `6` to the Phase 4 value `2` (prose in the row untouched).
+  Verbatim red: `THE SECTION 3 Default CELL READS "2" BUT config.ts GIVES 6: this is a cell-equality test on purpose - section 3 points at section 8 for this number, and a correct sentence beside a stale cell is still a stale default in the column an operator scans`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+
+After the restore the drift gate was re-run and was green: `DRIFT SWEEP OK: retry budget states 6 retries and 7 attempts with base 5000ms ...`.
+
+First drift-gate run, before the surviving Phase 4 sentence was re-wrapped, reddened for the intended reason (`A PHASE 4 RETRY NUMBER IS STILL
+WRITTEN WITHOUT NAMING WHAT SUPERSEDED IT, AT LINE(S) 1212`): a wrapped line carried the Phase 4 default without the words
+Phase 17. It was fixed in the document (the line now names Phase 17), not in the gate.
+
+## Deviations noted for the SUMMARY
+
+- The Task 2 structure gate looked for `retired.js` within 4000 characters of the section 12 heading; the plan-19-01 paragraph
+  sits about 91 lines (more than 4000 characters) below it, so the gate reddened on an intact section. Section 12 was verified
+  byte-identical to the 19-01 commit (`d261e68`, md5 of the `## 12.` to `## 13.` slice equal) and the gate was run with the window
+  widened to the end of section 12.
+- Section 10 line "dispatches exactly one alert through `NOTIFY_WEBHOOK_URL`" in the view-probe bullet repeated the same stale
+  claim as the accepted-risk paragraph and was corrected with it.
+- Left alone on purpose: the comment block in `notificationService.ts` (lines 176-191) still says "shipped default maxRetries=2";
+  that is product code and this is a documentation phase (P9).
