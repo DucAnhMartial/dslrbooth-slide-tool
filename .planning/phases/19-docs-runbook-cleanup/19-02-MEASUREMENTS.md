@@ -65,3 +65,39 @@ a `git show HEAD:<path>` copy. Each red is the mutant's own reason, not an unrea
   RESTORED_CMP_OK DEPLOYMENT.md
 
 After both restores the sweep gate was re-run and was green: `DOC-01 LIVE-DOCUMENT SWEEP OK` (runbook section count 14, derived).
+
+## DOC-01 history-gate mutation ledger (Task 3)
+
+Task 3 content committed first (352e7b3), so the restore reads a real HEAD copy and the history gate measures a real
+annotation against the phase base.
+
+- MUT-D01-iii: one original line (line 5) deleted from `07-EVIDENCE-dslrbooth-triggers.md`; observed `git diff --numstat` row
+  with the mutant applied: `17	1	.planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md`.
+  Verbatim red: `LINES WERE DELETED FROM AN APPEND-ONLY RECORD: .planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md minus 1`
+  RESTORED_CMP_OK .planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md
+
+After the restore the history gate was re-run and was green: `DOC-01 HISTORY GATE OK`.
+
+## Append-only numstat rows (measured against PHASE 19 BASE c424cc1, after the restore)
+
+`git diff --numstat c424cc1 -- <the four append-only files>`; added column first, deleted column second:
+
+```
+34	0	.planning/REFERENCE-dslrbooth-lumabooth-2026-10-02.md
+1	0	.planning/UAT-PENDING-v1.1.md
+17	0	.planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md
+6	0	.planning/milestones/v1.0-phases/11-retake-approval-anchor/11-RESEARCH-OPERATOR.md
+```
+
+Zero deletions in every row. `11-CONTEXT.md` and `11-RESEARCH.md` under the v1.0 milestone: `git diff --quiet c424cc1 --` exits 0 for both.
+
+## UAT row id taken
+
+`A-14` is now taken in `.planning/UAT-PENDING-v1.1.md` section A (appended after `A-13`, nothing renumbered). It names DOC-01 and
+DOC-03 and points at `19-05-PLAN.md`. The ids in that file run `A-01`..`A-06` then `A-7`..`A-13` with mixed zero-padding.
+
+## Slot set (read back from the tracked tree)
+
+The reserved token appears exactly twice in `DEPLOYMENT.md` (S1 at the section 9 floor statement, S2 on the section 12 checklist
+line) and exactly once in `07-EVIDENCE-dslrbooth-triggers.md` (S3, inside the dated annotation). `ROADMAP.md`, `REQUIREMENTS.md`,
+`REFERENCE` and the `A-14` row carry descriptive mentions only.
