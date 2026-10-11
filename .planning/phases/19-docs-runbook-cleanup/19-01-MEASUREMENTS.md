@@ -44,4 +44,16 @@ Each red below is the mutant's own reason, not an unreadable-file or TypeError r
 
 After the three restores the GREEN probe was re-run: `DOC-05 OK: npm start rc=1, warning on stderr, app not started`.
 
+## WR-06 mutation ledger
+
+Task 2 content committed first (77aff07). `dslrbooth-agent/src/triggers/server.ts` was READ to derive the truth
+(`app.listen(config.port, '127.0.0.1', ...)`) but is never written: it is in the `18-VERIFICATION.md`
+`covered_files` list, and editing it would re-stale a verification this project re-runs once after Phase 19.
+
+- MUT-WR06-i: `dslrbooth-agent/README.md` line 129, `127.0.0.1:3001` put back to the all-interfaces wildcard address.
+  Verbatim red: `A STALE WILDCARD BIND CLAIM IS STILL IN dslrbooth-agent/README.md AT LINE(S) 129: the listen surface IS the only access check this server has, so a document that promises a LAN perimeter is worse than no document at all`
+  RESTORED_CMP_OK dslrbooth-agent/README.md
+
+After the restore the WR-06 probe was re-run and was green: `WR-06 OK: code binds '127.0.0.1', both documents state 127.0.0.1, no wildcard claim left, NFR-3.3 target corrected, disposition row closed and re-labelled`.
+
 <!-- gsd:write-continue -->
