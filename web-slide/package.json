@@ -4,7 +4,7 @@
   "description": "Realtime webhook slideshow receiver for mirror-request",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node retired.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

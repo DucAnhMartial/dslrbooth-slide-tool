@@ -2072,6 +2072,20 @@ now says it is retired and names the replacement route, and its `index.html`
 remains useful as the layout reference the new screen came from. Nothing
 deploys it.
 
+**`npm start` in `web-slide` is guarded; `node server.js` is not.**
+`web-slide/package.json` `scripts.start` now runs `retired.js`, which prints a
+warning on stderr and exits `1` without starting the app, so a stray
+`npm start` no longer binds the port, creates `./uploads` or opens the upload
+endpoint. That is the whole of the guard. The direct `node server.js`
+invocation is **not guarded**: the `web-slide/README.md` historical install
+block and its template systemd unit still name it, and anyone who runs that
+still starts the app, including its unauthenticated upload endpoint. Do not
+read the guard as "`web-slide` can no longer be started". The limit is
+deliberate: Phase 19 success criterion 4 and audit L3 name `npm start`, and
+changing the app's own entry point is product work that is out of scope for a
+documentation phase. `main` in `web-slide/package.json` still names
+`server.js` for the same reason as D-08 above.
+
 ### What the operator will see in the logs
 
 Every line below is quoted verbatim from the source as it now stands, and each
