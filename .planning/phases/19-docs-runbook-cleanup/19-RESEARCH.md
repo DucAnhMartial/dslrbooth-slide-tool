@@ -437,15 +437,48 @@ Not a rename/refactor/migration phase - omitted by the template's rule. One adja
 | A6 | Before v8.3.0 `/api/cancel` exists but returns "Invalid command specified" | Finding 2 | Low: implied by the note's wording; do not state as fact |
 | A7 | Phase 15/16 will invalidate the `event_photo`/NAK rows (so they need ledgering) | Finding 4 | Low: ledger is cheap insurance |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Does the user want the runbook-drift sweep (§3/§6/§8/§10 + DEPLOYMENT.md:8,188) inside Phase 19?**
+All four were put to the user before planning and all four are answered. Each is kept below with
+the decision that closed it, rather than deleted, so a later reader can see what was open and on
+whose authority it closed. **No unresolved open question remains in this document.** Resolved
+2026-10-11, during `/gsd-plan-phase 19`; the decisions are restated verbatim in the planning
+transcript and are binding on all five Phase 19 plans.
+
+1. **Does the user want the runbook-drift sweep (§3/§6/§8/§10 + DEPLOYMENT.md:7,189) inside Phase 19?**
    - Known: Phases 14, 17, 18 each wrote "OPS-RUNBOOK §x not edited here - DOC-02/DOC-04, Phase 19", but REQUIREMENTS defines DOC-02/04 narrowly; the ledger in Finding 1 is verified.
    - Unclear: whether to treat it as DOC-02/04 scope-in or a new DOC-06.
-   - Recommendation: include it as one bounded task in the runbook plan (edits limited to the six rows in the Finding 1 table), confirm with the user; if declined, record it in UAT-PENDING-v1.1.md so it is not lost.
-2. **Reverse the premise of DOC-01 (Finding 2)?** The user's recorded decision assumed a v8.2.0-vs-v8.3.0 conflict. It does not exist. Recommendation: confirm with the user before planning that DOC-01's off-booth half becomes "retract the conflict + cite v8.3.0 + marker".
-3. **Also guard `node server.js` in `web-slide/server.js`?** Closes the README/systemd-template path but edits retained source (D-08 says keep, not freeze). Recommendation: no - criterion and audit L3 ask only for `npm start`; mention the limit in the plan.
-4. **Where to record the deferred halves?** `UAT-PENDING-v1.1.md` §A row A-1 already lists "DOC-01, BTH-05" blocked by MEA-01; A-2 lists DOC-03 for MEA-03. Recommendation: add DOC-03 to A-1's "REQ chặn theo", and add a "C" row stating Phase 19 closes `Complete (DOC-01, DOC-03 mot nua - cho MEA-01)` like Phase 14's "Complete (OPS-04 một phần)".
+   - Recommendation was: include it as one bounded task in the runbook plan, confirm with the user.
+   - **RESOLVED (user decision 4): the runbook-drift sweep IS in scope.** No DOC-06 is invented.
+     It is carried as `19-03-PLAN.md` Task 3, bounded to the rows of the Finding 1 table
+     (§3 `NOTIFY_MAX_RETRIES`, §8 retry budget, §8 re-arming, §10 alert webhook) plus the two
+     `DEPLOYMENT.md` lines, and the drift gate derives every number from `config.ts`.
+2. **Reverse the premise of DOC-01 (Finding 2)?** The user's recorded decision assumed a v8.2.0-vs-v8.3.0 conflict. It does not exist.
+   - **RESOLVED (user decision 3): yes, reverse it.** DOC-01's off-booth half is "retract the
+     invented conflict, cite v8.3.0, carry the deferred marker for the booth's own version". The
+     direction is the reverse of the ROADMAP's wording, and the ROADMAP text itself is corrected
+     by `19-02-PLAN.md` Task 2. Decision 2 binds the unmeasured half: a guessed or inferred
+     dslrBooth version is a FAILURE, so the unmeasured field's correct content is the marker.
+     `19-02-PLAN.md` Task 1 re-measures the vendor page at execute time and halts the plan if the
+     page no longer reads the way it was measured here.
+3. **Also guard `node server.js` in `web-slide/server.js`?** Closes the README/systemd-template path but edits retained source (D-08 says keep, not freeze).
+   - **RESOLVED (user decision 6): guard only `npm start`, not `node server.js`.** The retained
+     source is not touched. The uncovered path is named in the same runbook paragraph that
+     announces the guard (`19-01-PLAN.md` Task 1) and restated as residual risk T-19-02, so no
+     reader infers a stronger guarantee than exists.
+4. **Where to record the deferred halves?**
+   - **RESOLVED (user decisions 1 and 5): three places, all of them.** (a) New UAT row `A-14`,
+     the next free id after `A-13` - the ids run `A-01`..`A-06` then `A-7`..`A-13`, so `A-14` is
+     next and nothing is renumbered (`19-02-PLAN.md` Task 3). (b) The ROADMAP Phase 19 progress
+     status string `Complete (DOC-01, DOC-03 một nửa — chờ MEA-01)`, mirroring the Phase 14
+     precedent (`19-04-PLAN.md` Task 3). (c) `19-05-PLAN.md`, written and committed now and
+     deliberately unexecuted until MEA-01 is measured. Row `A-1` is left as it is: it is the
+     measurement, `A-14` is the distinct write-back. No "C" row is added.
+   - Consequence of decision 1, binding on every plan: the five DOC requirements are all planned,
+     and the MEA-01-dependent halves of DOC-01 and DOC-03 are deferred with a literal marker,
+     never guessed. The marker token is **reserved** - see `19-01-PLAN.md` `<marker_convention>`
+     for the closed set of slots it may occupy and the rule that every other document names the
+     deferral descriptively instead of reproducing the token.
 
 ## Environment Availability
 
