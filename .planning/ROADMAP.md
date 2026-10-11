@@ -1137,10 +1137,17 @@ Hai claim lệch nhau cần giải bằng số đo chứ không bằng việc ch
 **Plans:** 5 plans (4 chạy trong phase này, `19-05` hoãn có chủ ý — chờ MEA-01)
 
 Plans:
+**Wave 1**
 - [ ] 19-01-PLAN.md — tracer: slice dọc DOC-05 (`web-slide/retired.js` + `scripts.start` + đoạn §12 runbook + probe từ chối spawn ở trạng thái RED), rồi WR-06 (hai tài liệu Agent ghi `127.0.0.1`, lật dòng WR-06 của `18-REVIEW-DISPOSITION.md` thành `closed`), và lập `PHASE 19 BASE` + ba cổng xuyên phase P9/P10/P11 + sàn hồi quy
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 19-02-PLAN.md — DOC-01 nửa off-booth: đo lại trang release notes của vendor TRƯỚC (hỏng mạng → `UNOBSERVABLE` → plan DỪNG), sửa tài liệu **sống** (DEPLOYMENT §9/§12 + header + `BOOTH_RELEASE_TIMEOUT_MS`, ROADMAP, REQUIREMENTS kèm cả câu chữ DOC-02), rồi chú thích **chỉ thêm** vào ba bản ghi lịch sử + dòng UAT `A-14`
 - [ ] 19-03-PLAN.md — DOC-02: viết lại §2 runbook (8 bảng tăng trưởng có hàng, `notification_record` là bảng thứ tư, `agent_event_replay` là **purge 48 giờ** chứ không vô hạn, thay câu phủ nhận tooling bằng `db:retention`/`db:backup` thật), đóng dấu `As of <sha>` + sổ hoàn trả Phase 15/16, và trả bốn khoản nợ drift §3/§8/§10 mà Phase 14/17/18 giao lại
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 19-04-PLAN.md — DOC-04 (§6: bảng chuỗi lỗi `/api/start`, cột "tiêu retry" **suy từ regex phân loại thật**, `booth_busy_timeout` là giá trị `stall_reason` thứ tư, gọi tên Phase 999.3 mà không sửa) + DOC-03 (§14: tiền đề Retake BẬT, vendor không cam kết, bốn sự thật bất lợi, dòng pin = marker) + đóng phase
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 19-05-PLAN.md — **hoãn, `autonomous: false`**: backfill **marker hoãn MEA-01** (token dành riêng, định nghĩa ở `19-01-PLAN.md` mục `<marker_convention>`; tài liệu nào chỉ *nói về* marker thì gọi tên mô tả như dòng này, không in lại token) bằng phiên bản MEA-01 đo được. Task 1 là `checkpoint:human-verify` `gate="blocking-human"` với `<precondition>` trỏ vào `13-MEASUREMENTS.md`; Phase 13 chưa chạy nên executor **dừng và không commit gì** — đó là kết quả đúng, không phải thất bại
 
 Thứ tự wave: 1 → `19-01` (tracer, một mình: cả bốn plan sau kế thừa khuôn probe của nó);
