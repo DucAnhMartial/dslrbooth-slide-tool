@@ -311,7 +311,8 @@ defaults — see §8 for the full delivery contract these govern):
 | Variable | Default | Meaning |
 |---|---|---|
 | `NOTIFY_WEBHOOK_URL` | unset (empty string) | Where the guest's name and photo are POSTed (see §8). **When unset, the service warns and skips delivery rather than failing** — safe, but silent: a misconfigured or forgotten value produces no error anywhere and looks identical to "no photos were taken." Confirm this is set to the real slideshow receiver URL before a production deploy. |
-| `NOTIFY_MAX_RETRIES` | `2` | **Meaning changed in Phase 4 (D-08, D-15).** This is now the count of retries *after* the first attempt, matching `SESSION_MAX_RETRIES`'s meaning — the default of `2` yields 3 total delivery attempts, the same total as before this phase. If you set this explicitly in a production `.env`/PM2 environment under the old meaning (where the number was the *total* attempt count), re-read your value: under the new meaning the same number now yields one more attempt than before. See §8's retry-budget note. |
+| `ALERT_WEBHOOK_URL` | unset (empty string) | Where **system alerts** go, for example the view probe's `ER_VIEW_INVALID` and `ER_NO_SUCH_USER` (see §10). Added in Phase 17 (NOT-05) with deliberately **no fallback**: when unset, alerts go nowhere and `/health` reads `degraded` with a warning that names this key. It never borrows `NOTIFY_WEBHOOK_URL`, because that is the guest-photo receiver, and a guest's photo link must not travel on the alert channel, nor an alert on the photo channel. |
+| `NOTIFY_MAX_RETRIES` | `6` | The count of retries *after* the first attempt, so the shipped default of `6` yields 7 total delivery attempts, spaced by a doubling back-off that starts at `NOTIFY_RETRY_BASE_DELAY_MS` (default `5000`) and adds up to 315 seconds of waiting. **History:** Phase 4 (D-08, D-15) changed the meaning from a total attempt count to a retry count and set the default to `2`, which gave 3 total attempts; Phase 17 then raised the default to `6`, so those Phase 4 numbers are no longer what ships. If you set this explicitly in a production `.env`/PM2 environment under the old meaning (where the number was the *total* attempt count), re-read your value: under the new meaning the same number yields one more attempt. See §8's retry-budget note. |
 | `NOTIFY_FETCH_TIMEOUT_MS` | `10000` (10 s) | How long a single delivery attempt waits for the receiver to respond before the attempt is aborted and counted as a timeout (see §8) |
 | `NOTIFY_SWEEP_INTERVAL_MS` | `3000` (3 s) | How often the sweeper checks `notification_record` for rows that are due |
 | `NOTIFY_CLAIM_LEASE_MS` | `60000` (1 min) | How long a claimed row is held before it becomes eligible to be picked up again if the process claiming it dies mid-delivery. The effective value is always clamped to at least twice `NOTIFY_FETCH_TIMEOUT_MS`, so a misconfiguration can never expire a lease under a live in-flight request. |
@@ -1155,6 +1156,23 @@ resolve on its own.
 
 ### Re-arming a failed notification by hand
 
+**Try the operator resend control first (CMS-08, shipped in Phase 17).** In
+the CMS, `/cms/notifications` lists the notifications that have permanently
+failed, and each row that still has its photo link carries a resend button
+labelled "Gửi lại ảnh". It opens a confirmation page and, on one confirmed
+click, hands that single row back to the sweeper (`POST
+/cms/api/notifications/resend`, behind the same CMS login and IP allow-list
+as the rest of the CMS). It cannot write an arbitrary row and cannot deliver
+anything itself. **Nobody has pressed it on production yet**: the mechanism
+was measured on a copy of the database only, and the open item is B-7 in
+`.planning/UAT-PENDING-v1.1.md`. **The trap recorded there:** if
+`NOTIFY_WEBHOOK_URL` is still empty when the button is pressed, the row is
+re-armed with its attempts back at zero, fails again, returns to `failed`,
+no photo reaches the guest, and a delivery attempt has been spent for
+nothing. The confirmation page does not know whether the key is set, so read
+`/health` first. The hand-written statement below is for when the CMS is not
+reachable.
+
 **Take a backup of the database file first** (§2's retention posture
 applies here too):
 
@@ -1164,32 +1182,41 @@ SET status = 'pending', dueAt = strftime('%s','now') * 1000
 WHERE jobId = '<job-id>';
 ```
 
-**The code will not do this for you by design.** A repeat `file_upload`
+**The code will not do this on its own, by design.** A repeat `file_upload`
 event for a job whose notification has already reached a terminal state
 does not re-arm it — `enqueueNotification()`'s `ON CONFLICT ... WHERE
 status NOT IN ('delivered','failed')` clause in `src/state/localStore.ts`
 makes that a structural no-op, not an `if` a later edit could accidentally
 delete. Terminal is terminal; re-arming a failed delivery is always an
-explicit, deliberate operator action, taken with a backup in hand and a
+explicit, deliberate operator action (the CMS button or the statement above),
+taken with a backup in hand where it is the statement, and with a
 specific reason to believe delivery will succeed this time (for example,
 the receiver being confirmed back online after an outage).
 
 ### The retry budget
 
 `NOTIFY_MAX_RETRIES` counts retries **after** the first attempt (D-08), not
-the total. The shipped default of `2` therefore yields **3 total delivery
-attempts** — `attemptDelivery()`'s boundary is written and confirmed as
-strictly `nextAttempt < 1 + this.maxRetries`, not `<=`.
+the total. The shipped default today is `6` (raised by Phase 17), which
+yields **7 total delivery attempts** — `attemptDelivery()`'s boundary is
+written and confirmed as strictly `nextAttempt < 1 + this.maxRetries`, not
+`<=`. The attempts are spaced by a doubling back-off that starts at
+`NOTIFY_RETRY_BASE_DELAY_MS` (default `5000`, five seconds): the gaps after
+attempts 1 to 6 are 5, 10, 20, 40, 80 and 160 seconds. A delivery that keeps
+failing is therefore abandoned after 315 seconds of waiting (5 minutes 15
+seconds), plus the time the attempts themselves take, each bounded by
+`NOTIFY_FETCH_TIMEOUT_MS`.
 
-This meaning changed in this phase, and the default moved from `3` to `2`
-in the same change specifically so the real number of attempts stayed at
-3 — under the old code, `NOTIFY_MAX_RETRIES=3` with an `attempt <=
-maxRetries` loop also yielded 3 total attempts. **Anyone who set this
-variable explicitly in a production environment file, to any value, is now
-getting one more attempt than before and should re-read their value** (see
-§3's table entry for the same note). The new default also matches
-`SESSION_MAX_RETRIES`'s meaning and value exactly — both now mean "retries
-after the first attempt," both default to `2`.
+**History, not the current number.** Phase 4 changed the meaning of this
+setting and moved its default from `3` to `2` in the same change, so that
+the real number of attempts stayed at 3. Phase 17 later raised the default
+to `6`; Phase 17 thereby superseded the Phase 4 default of `2` and its three
+attempts, and every figure that names Phase 4 is history.
+**Anyone who set this variable explicitly in a production environment file,
+to any value, got one more attempt than before when Phase 4 shipped and
+should re-read their value** (see §3's table entry for the same note). The
+meaning still matches `SESSION_MAX_RETRIES` (both count retries after the
+first attempt), but since Phase 17 the values differ: `SESSION_MAX_RETRIES`
+defaults to `2` and `NOTIFY_MAX_RETRIES` to `6`.
 
 ### One migration note, stated plainly
 
@@ -1626,7 +1653,7 @@ error code:
 - **`ER_VIEW_INVALID` or `ER_NO_SUCH_USER`** — the VIEW itself is broken
   (an upstream schema change, or its DEFINER account no longer exists).
   Logs one `error` and dispatches exactly one alert through
-  `NOTIFY_WEBHOOK_URL` (§8). The exact alert payload, quoted verbatim from
+  `ALERT_WEBHOOK_URL` (§3, §10), not the guest-photo `NOTIFY_WEBHOOK_URL`. The exact alert payload, quoted verbatim from
   `viewHealthProbe.ts`:
   ```json
   { "source": "extension-service", "severity": "error", "message": "...", "timestamp": "2026-08-12T01:00:00.000Z" }
@@ -1765,15 +1792,30 @@ spreading guesses across many source addresses. Closing this would need a
 wider id — an `ets_web` code change, which the human has forbidden
 absolutely for this project. Accepted as a residual risk, not solved.
 
-**The alert shares `NOTIFY_WEBHOOK_URL` with the guest-photo receiver.**
-The health probe's alert (above) and §8's guest notification both POST to
-the same configured URL. `web-slide`'s receiver performs no schema
-validation and reads specific field names (`guestName`, `photoUrl`, ...) —
-none of which the alert payload's `{source, severity, message, timestamp}`
-shape contains — so a misrouted or misconfigured receiver could silently
-absorb an alert (answering `200` with nothing rendered) rather than
-surfacing it as a delivery failure. No dedicated alert channel exists as
-of this phase.
+**The alert and the guest-photo receiver are separate channels, and the alert
+has no fallback.** The health probe's alert (above) POSTs to
+`ALERT_WEBHOOK_URL`, whose default is an empty string and which deliberately
+does **not** fall back to `NOTIFY_WEBHOOK_URL` (NOT-05, Phase 17): that URL
+is the guest-photo receiver, and a guest's photo link must not travel on the
+alert channel, nor an alert on the photo channel. The part of the risk that
+is still real: a receiver performs no schema validation and reads specific
+field names (`guestName`, `photoUrl`, ...) — none of which the alert
+payload's `{source, severity, message, timestamp}` shape contains — so a
+receiver that is misrouted or misconfigured could silently absorb an alert
+(answering `200` with nothing rendered) rather than surfacing it as a
+delivery failure.
+
+**What an operator will meet after the Phase 17 deploy.** With
+`ALERT_WEBHOOK_URL` and `NOTIFY_WEBHOOK_URL` both still empty (both are
+recorded as empty in item B-5 of `.planning/UAT-PENDING-v1.1.md`), the
+health endpoint reads `degraded` continuously, with a warning for each
+missing key. That is the designed result of the alerting requirement
+(OBS-03, NOT-05), not a regression: before it, the system stayed silent
+while no guest was receiving a photo. Setting both keys does not clear it on
+its own, because the old `failed` notification rows from August 2026 keep the
+`notifications.failed` warning on and that warning has no time window (item
+B-6); resending them from the CMS (§8) is the only way to move them, and
+that needs the service up.
 
 **The unwatched `ets_web` schema contract.** Restated from "The standing
 cost" above because it belongs in this list too: nobody upstream is aware
