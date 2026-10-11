@@ -65,3 +65,33 @@ DB COPY DELETED: /tmp/claude-1000/-opt-mirror-request-dslrobooth/1f74bafa-1c4b-4
 DB COPY DELETED: /tmp/claude-1000/-opt-mirror-request-dslrobooth/1f74bafa-1c4b-436c-82ba-248b56297377/scratchpad/dbcopy/extension-service.sqlite-shm
 
 Existence check after deletion: all three paths report absent, and the `dbcopy` directory itself was removed.
+
+## DOC-02 mutation ledger (Task 1)
+
+Task 1 content committed first (4dae3aa), so each restore reads a real HEAD copy. Each document mutant was applied
+alone, probed, restored with `git checkout --` (no stash) and compared with `cmp` against a `git show HEAD:<path>` copy.
+Each red below is the mutant's own reason, not an unreadable-file red.
+
+- MUT-D02-i: the `agent_event_replay` table row deleted from section 2.
+  Verbatim red (coverage gate): `GROWING TABLES WITH NO ROW IN SECTION 2: agent_event_replay - a table that grows and is not in the table is invisible to the operator who has to free disk during an event`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+- MUT-D02-ii: every backticked `REPLAY_RETENTION_MS` in the runbook changed to the near-miss `REPLAY_RETENTION_MSEC` (2 lines).
+  Verbatim red (citation gate): `SECTION 2 CITES IDENTIFIERS THAT DO NOT EXIST IN THE CODE IT CLAIMS TO DESCRIBE: REPLAY_RETENTION_MSEC - an invented constant reads exactly like a real one, and this is the gate that tells them apart`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+- MUT-D02-iii: the retention-denial sentence ("There is no built-in retention job, TTL, or cleanup tooling in this service as of Phase 1.") put back at the top of the table paragraph.
+  Verbatim red (coverage gate): `SECTION 2 STILL DENIES THAT RETENTION TOOLING EXISTS: two scripts ship today with npm script names, and that sentence is what sent three later phases looking for tooling that was already there`
+  RESTORED_CMP_OK mirror-request/docs/OPS-RUNBOOK.md
+- MUT-D02-iv: a SCRATCHPAD COPY of `mirror-request/src/agent/agentServer.ts` with `REPLAY_RETENTION_MS` changed from `48 * 60 * 60 * 1000` to `24 * 60 * 60 * 1000` (a one-line `diff` against the real file showed only that line). copy-only, no restore needed: the real file was never edited, `git status` and `git diff --stat -- mirror-request/src` stayed empty throughout, and the copy was deleted afterwards (its directory no longer exists).
+  Control run, override set WITHOUT the acknowledgement: gate exits `UNOBSERVABLE: GSD_AGENTSERVER_SRC is set to <scratchpad>/agcopy/agentServer.ts but GSD_AGENTSERVER_SRC_MUTATION is not MUT-D02-iv, so this run cannot be told apart from a leftover override ...` (rc 1, refuses to guess).
+  Mutation run, override plus `GSD_AGENTSERVER_SRC_MUTATION=MUT-D02-iv`, verbatim red (first part): `THE agent_event_replay WINDOW IS NOT BOUND TO ITS OWN ROW IN SECTION 2: <scratchpad>/agcopy/agentServer.ts evaluates REPLAY_RETENTION_MS to 24 hours, and the agent_event_replay ROW does not bind 24 hours to the word hour inside one of its own cells.`
+  Both variables were then unset in the same shell and the gate re-run against the real source. Its stdout, pasted as proof the green run read product code:
+
+```
+DERIVATION SOURCE: mirror-request/src/agent/agentServer.ts (GSD_AGENTSERVER_SRC UNSET - REAL SOURCE)
+DOC-02 DERIVATION OK: window 48h and cadence 60min both evaluated from mirror-request/src/agent/agentServer.ts and matched inside the agent_event_replay row, 9 delete statements over 8 tables, all 8 growing rows cite an identifier, pending_print age claim agrees with its predicate
+```
+
+After the three document restores, the coverage gate, the derivation gate and the citation gate were all re-run green
+(`DOC-02 COVERAGE OK: 14 tables in code`, `DOC-02 DERIVATION OK`, `DOC-02 CITATIONS OK: all 26 cited identifiers resolve`).
+The code yields 9 `DELETE FROM` statements over 8 tables; the section states "nine delete paths over eight tables", which
+the derivation gate compares with the parsed count.
