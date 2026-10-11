@@ -886,7 +886,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 9/9 | Not started |  |
-| 19. Docs, Runbook & Cleanup | 0/TBD | Not started | - |
+| 19. Docs, Runbook & Cleanup | 0/5 | Planned | - |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
 
 **Phủ requirement và phụ thuộc** (khớp `## v1.1 Traceability` trong REQUIREMENTS.md; 58/58 đã map, không REQ nào mồ côi hay trùng):
@@ -1134,7 +1134,20 @@ Hai claim lệch nhau cần giải bằng số đo chứ không bằng việc ch
   3. Runbook nói bằng lời thẳng: mô hình attempt chỉ hoạt động khi nút Retake bật, hành vi đó không được vendor tài liệu hoá, và phiên bản dslrBooth đã pin là bao nhiêu (DOC-03); và có một bảng các chuỗi lỗi `/api/start` — các chuỗi chính thức ở REFERENCE §1.2 cộng bốn chuỗi đo được ở production (`not on the start screen` ×30, `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1) — kèm cách đọc từng chuỗi (DOC-04).
   4. `cd web-slide && npm start` in một cảnh báo và thoát với mã 1 (`echo $?` → `1`); source vẫn ở trong git làm tham chiếu layout (D-08) (DOC-05).
 
-**Plans:** TBD
+**Plans:** 5 plans (4 chạy trong phase này, `19-05` hoãn có chủ ý — chờ MEA-01)
+
+Plans:
+- [ ] 19-01-PLAN.md — tracer: slice dọc DOC-05 (`web-slide/retired.js` + `scripts.start` + đoạn §12 runbook + probe từ chối spawn ở trạng thái RED), rồi WR-06 (hai tài liệu Agent ghi `127.0.0.1`, lật dòng WR-06 của `18-REVIEW-DISPOSITION.md` thành `closed`), và lập `PHASE 19 BASE` + ba cổng xuyên phase P9/P10/P11 + sàn hồi quy
+- [ ] 19-02-PLAN.md — DOC-01 nửa off-booth: đo lại trang release notes của vendor TRƯỚC (hỏng mạng → `UNOBSERVABLE` → plan DỪNG), sửa tài liệu **sống** (DEPLOYMENT §9/§12 + header + `BOOTH_RELEASE_TIMEOUT_MS`, ROADMAP, REQUIREMENTS kèm cả câu chữ DOC-02), rồi chú thích **chỉ thêm** vào ba bản ghi lịch sử + dòng UAT `A-14`
+- [ ] 19-03-PLAN.md — DOC-02: viết lại §2 runbook (8 bảng tăng trưởng có hàng, `notification_record` là bảng thứ tư, `agent_event_replay` là **purge 48 giờ** chứ không vô hạn, thay câu phủ nhận tooling bằng `db:retention`/`db:backup` thật), đóng dấu `As of <sha>` + sổ hoàn trả Phase 15/16, và trả bốn khoản nợ drift §3/§8/§10 mà Phase 14/17/18 giao lại
+- [ ] 19-04-PLAN.md — DOC-04 (§6: bảng chuỗi lỗi `/api/start`, cột "tiêu retry" **suy từ regex phân loại thật**, `booth_busy_timeout` là giá trị `stall_reason` thứ tư, gọi tên Phase 999.3 mà không sửa) + DOC-03 (§14: tiền đề Retake BẬT, vendor không cam kết, bốn sự thật bất lợi, dòng pin = marker) + đóng phase
+- [ ] 19-05-PLAN.md — **hoãn, `autonomous: false`**: backfill marker `CHƯA ĐO (MEA-01)` bằng phiên bản MEA-01 đo được. Task 1 là `checkpoint:human-verify` `gate="blocking-human"` với `<precondition>` trỏ vào `13-MEASUREMENTS.md`; Phase 13 chưa chạy nên executor **dừng và không commit gì** — đó là kết quả đúng, không phải thất bại
+
+Thứ tự wave: 1 → `19-01` (tracer, một mình: cả bốn plan sau kế thừa khuôn probe của nó);
+2 → `19-02` và `19-03` (song song — `19-02` sở hữu toàn bộ tài liệu `.planning/` + `DEPLOYMENT.md`,
+`19-03` chỉ sửa runbook, không chung file nào); 3 → `19-04` (runbook, sau `19-03`); 4 → `19-05`
+(hoãn). Runbook do **đúng một plan mỗi wave** sửa: §12 ở wave 1, §2/§3/§8/§10 ở wave 2,
+§6/§14 ở wave 3.
 
 ### Phase 20: Live-Booth Validation Gate
 
