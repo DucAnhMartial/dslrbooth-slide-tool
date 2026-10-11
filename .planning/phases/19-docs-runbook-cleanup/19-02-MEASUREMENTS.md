@@ -1,0 +1,51 @@
+# 19-02 Measurements ledger
+
+Evidence file for plan 19-02 (DOC-01 off-booth half: retract the invented v8.2.0 conflict, cite the vendor page,
+carry the deferred marker). It is the evidence, not the subject: no mutation is ever applied to this file.
+
+PHASE 19 BASE: c424cc1 (read from 19-01-MEASUREMENTS.md, the single sha every gate in this plan measures against)
+
+## Vendor re-probe (Task 1)
+
+Taken from the network at execute time, not from memory or from 19-RESEARCH.md.
+
+- VENDOR FACT OK (retrieved 2026-10-11)
+- v8.3.0 page, final URL https://dslrbooth.com/releases/lumabooth_windows/v8.3.0/ : `/api/cancel` x1, HTTP 200
+- v8.2.0 page, final URL https://dslrbooth.com/releases/lumabooth_windows/v8.2.0/ : `/api/cancel` x0, HTTP 200
+- Both pages identified themselves by their own version string before their hit counts were attributed.
+- No redirect observed on either per-version URL: the cited host is `dslrbooth.com/releases`.
+
+Direction of the plan confirmed: the vendor carries the `/api/cancel` note under v8.3.0, so the repo's `>= v8.3.0`
+floor is consistent with the vendor and the "release notes say v8.2.0" claim is the false one.
+
+`.planning/phases/13-operator-gate/13-MEASUREMENTS.md` was read only: the `Phien ban dslrBooth` field still reads
+the deferred marker, which is why the booth half of DOC-01 stays deferred. It was not edited.
+
+## Classification baseline (Task 1)
+
+Taken 2026-10-11T12:01Z with `git ls-files` filtered to `.md` (344 tracked markdown files), not a recursive grep.
+
+CLASSIFIED FILES: 16
+
+| File | Class |
+|---|---|
+| DEPLOYMENT.md | live (class a) - Task 2 |
+| .planning/ROADMAP.md | live (class a) - Task 2 |
+| .planning/REQUIREMENTS.md | live (class a) - Task 2 |
+| .planning/REFERENCE-dslrbooth-lumabooth-2026-10-02.md | historical, append-only correction - Task 3 |
+| .planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md | historical, append-only annotation - Task 3 |
+| .planning/milestones/v1.0-phases/11-retake-approval-anchor/11-RESEARCH-OPERATOR.md | historical, append-only annotation - Task 3 |
+| .planning/milestones/v1.0-phases/11-retake-approval-anchor/11-CONTEXT.md | historical, leave alone (byte-identical to the base) |
+| .planning/milestones/v1.0-phases/11-retake-approval-anchor/11-RESEARCH.md | historical, leave alone (byte-identical to the base) |
+| .planning/phases/13-operator-gate/13-CONTEXT.md | owned by another phase (Phase 13, fenced) |
+| .planning/phases/13-operator-gate/13-01-PLAN.md | owned by another phase (Phase 13, fenced) |
+| .planning/phases/19-docs-runbook-cleanup/19-02-PLAN.md | this phase's own artefact |
+| .planning/phases/19-docs-runbook-cleanup/19-04-PLAN.md | this phase's own artefact |
+| .planning/phases/19-docs-runbook-cleanup/19-05-PLAN.md | this phase's own artefact |
+| .planning/phases/19-docs-runbook-cleanup/19-PATTERNS.md | this phase's own artefact |
+| .planning/phases/19-docs-runbook-cleanup/19-RESEARCH.md | this phase's own artefact |
+| .planning/phases/19-docs-runbook-cleanup/19-VALIDATION.md | this phase's own artefact |
+
+`mirror-request/docs/OPS-RUNBOOK.md` carries no `8.3.0` today; it is written by plan 19-03 only and is read here.
+The plan estimated twelve files; the extra four are the Phase 19 planning artefacts, which are this phase's own and
+are allowed by the classification gate.
