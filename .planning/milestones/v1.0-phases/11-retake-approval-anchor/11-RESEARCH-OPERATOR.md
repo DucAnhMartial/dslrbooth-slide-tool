@@ -17,6 +17,12 @@ tài liệu sai (nguyên tắc của Phase 7, giữ nguyên).
 | [Release notes LumaBooth for Windows](https://dslrbooth.com/releases/lumabooth_windows/) — mới nhất v8.3.1 (2026-08-12) | v8.3.0: "`/api/cancel` command now works correctly instead of returning 'Invalid command specified'". v8.3.1: "camera could no longer be triggered after pressing Cancel or Retake". v8.1.28: "cancel button now appears during photo review". | **Có `/api/cancel`, chỉ đáng tin từ v8.3.0.** Có HAI nút riêng: *Cancel* trong pha review, *Retake* trên màn chia sẻ. Đo hôm nay là nút Retake. |
 | [LumaBooth v3.3 blog](https://dslrbooth.com/blog/lumabooth-v3-3) (bản iPad, operator gửi) | "Allow guests to retake their session while on the sharing screen. Retaking the session will delete the current session's photos, videos, and final strip." Không nói gì về trigger. | Xác nhận ngữ nghĩa: retake trên màn chia sẻ = **huỷ phiên cũ, mở phiên mới**. Khớp với chuỗi `session_end → session_start` đo được trên Windows. Nếu Windows cũng xoá file thì URL fotoshare của tấm bị loại có thể chết — thêm một lý do không bao giờ gửi nó. |
 
+> **Đính chính 2026-10-11** (chú thích chỉ thêm — bảng ở trên giữ nguyên từng byte):
+>
+> 1. Mức sàn `/api/cancel` ≥ v8.3.0 ở dòng "Release notes LumaBooth for Windows" được xác nhận lại ngày 2026-10-11 với https://dslrbooth.com/releases/lumabooth_windows/ : `/api/cancel` có một lần trên trang v8.3.0 (2026-08-10) và không có trên trang v8.2.0. Phiên bản chạy thật trên booth chưa đo (marker hoãn MEA-01; hàng UAT `A-14`, `19-05-PLAN.md`).
+> 2. Câu "cancel button now appears during photo review" mà ô trên gán cho v8.1.28 thực ra nằm ở trang **v8.2.0** (2026-06-09); trang v8.1.28 (2026-05-26) không có câu đó. Một trích dẫn DOC-03 vì vậy phải dùng v8.2.0, v8.1.28 và v8.3.1, không dùng v8.1.26.
+> 3. Ghi chú "mới nhất v8.3.1 (2026-08-12)" ở tiêu đề ô đó đã bị vượt: v8.4.0 (2026-09-21) ra sau v8.3.1. Trang release notes là nguồn có thẩm quyền cho bản mới nhất vì nó thay đổi theo thời gian.
+
 ## 2. Những gì code hiện tại giả định, và giả định nào vỡ
 
 | Vị trí | Giả định | Trạng thái sau 2026-08-18 |

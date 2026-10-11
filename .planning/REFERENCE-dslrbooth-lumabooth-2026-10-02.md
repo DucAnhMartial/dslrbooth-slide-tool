@@ -463,6 +463,8 @@ Và nhà sản xuất **đang chủ động thay đổi hành vi retake**:
 | v8.1.28 | 2026-05-26 | "Replaced the separate photo, print, and GIF thumbnails on the sharing screen with a single…" |
 | **v8.3.1** | 2026-08-12 | "Resolved an issue where **the camera could no longer be triggered after pressing Cancel or Retake**" |
 
+> Con trỏ, thêm 2026-10-11: dòng v8.1.26 ở bảng này (và ở bảng ngay trước nó) gán câu "cancel button now appears during photo review" sai phiên bản — trên trang của hãng câu đó nằm ở v8.2.0. Xem "Đính chính 2026-10-11" ở §7.4 mục 1; dòng gốc giữ nguyên.
+
 Phiên bản mới nhất: **v8.4.0 (2026-09-21)** — 11 ngày trước ngày audit.
 
 ### 7.2. Hệ quả: toàn bộ Phase 11 đứng trên một hành vi không được cam kết
@@ -555,6 +557,38 @@ nguồn nào trong danh sách này, và nó **không cần viết một dòng co
    nói ≥ v8.3.0. Trang release notes liệt kê mục đó dưới **v8.2.0**. Hai nguồn
    lệch nhau; cách giải quyết không phải chọn một bên mà là **đọc phiên bản
    trên máy booth** — nếu nó ≥ 8.3.x thì đã vượt cả hai mốc và câu hỏi tự hết.
+
+   #### Đính chính 2026-10-11
+
+   Mục 1 ở trên (giữ nguyên như đã ghi ngày 2026-10-02) khẳng định trang
+   release notes liệt kê `/api/cancel` dưới `v8.2.0` (2026-06-09) và rằng hai
+   nguồn "lệch nhau". Khẳng định đó **sai**, và tài liệu này đã tự mâu thuẫn:
+   dòng 52 ở trên trích đúng, "Release notes v8.3.0 … chỉ đáng tin từ 8.3.0".
+
+   Đọc lại ngày 2026-10-11 từ https://dslrbooth.com/releases/lumabooth_windows/ (`releases.lumabooth.com` chuyển
+   hướng về đó):
+
+   1. `/api/cancel` xuất hiện đúng một lần trên trang `v8.3.0/` (2026-08-10) và
+      không lần nào trên trang `v8.2.0/`. Câu của hãng: "Booth API's
+      `/api/cancel` command now works correctly instead of returning 'Invalid
+      command specified'".
+   2. Mức sàn `>= v8.3.0` mà dự án ghi vì vậy **khớp** với hãng; không có hai
+      nguồn lệch nhau để chọn một bên. Phần còn lại của câu hỏi là phiên bản
+      chạy thật trên booth — marker hoãn MEA-01: chưa ai đo, theo dõi ở hàng
+      UAT `A-14` của `.planning/UAT-PENDING-v1.1.md` và ở `19-05-PLAN.md`.
+   3. Nguồn gốc nhầm lẫn là **giả thuyết**, không phải bằng chứng: trang
+      `v8.2.0/` có câu "The cancel button now appears during photo review …" —
+      một nút giao diện chứ không phải lệnh API — và có thể đã bị đọc lẫn với
+      `/api/cancel`.
+   4. Cùng nguyên nhân, một nhầm lẫn thứ hai ở §7.1: các bảng ở đó gắn câu
+      "cancel button now appears during photo review" với **v8.1.26**
+      (2026-05-12). Trên trang của hãng câu đó nằm ở **v8.2.0** (2026-06-09) và
+      không có trên trang `v8.1.26/`. Các mốc retake đọc lại được là v8.2.0,
+      v8.1.28 và v8.3.1, không phải v8.1.26.
+
+   Chưa viết ra như sự thật: hành vi của `/api/cancel` trước v8.3.0. Ghi chú của
+   hãng ("instead of returning 'Invalid command specified'") gợi ý lệnh có tồn
+   tại và trả lỗi; đó là **suy luận từ câu chữ**, chưa được kiểm chứng.
 2. **fotoshare.co đang bị chính nhà sản xuất gọi là "legacy".** Release notes
    v8.1.10 (2026-04-03): *"The share status page now opens in the **LumaBooth
    dashboard** instead of the **legacy fotoshare.co** site"*. Trong khi đó

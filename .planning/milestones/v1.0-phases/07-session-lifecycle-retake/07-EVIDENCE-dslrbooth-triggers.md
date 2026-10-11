@@ -228,3 +228,20 @@ Không có `session_start`, không có `processing_start`, không có `file_uplo
 - Phiên bản dslrBooth đang chạy trên máy booth — cần ≥ v8.3.0 nếu muốn dùng
   `/api/cancel` (release notes v8.3.0: "`/api/cancel` command now works
   correctly instead of returning 'Invalid command specified'").
+
+### Đính chính 2026-10-11 — đối chiếu lại với trang release notes của hãng
+
+Chú thích này **chỉ thêm**, đặt sau bản ghi gốc; mọi dòng ở trên giữ nguyên từng
+byte. Nó không sửa một sai sót ở đây: câu "cần ≥ v8.3.0 (release notes v8.3.0:
+…)" ở mục "Còn bỏ ngỏ sau 2026-08-18" là **đúng**.
+
+- Đối chiếu lại ngày 2026-10-11 với https://dslrbooth.com/releases/lumabooth_windows/ : `/api/cancel` có đúng một lần
+  trên trang v8.3.0 (2026-08-10) và không lần nào trên trang v8.2.0. Mức sàn
+  v8.3.0 được xác nhận.
+- Ở chỗ khác trong dự án từng có một niềm tin sai rằng release notes liệt kê mục
+  này dưới v8.2.0; niềm tin đó đã được rút lại bằng các chú thích có ngày và
+  không đến từ bản ghi này.
+- Phiên bản dslrBooth đang chạy trên máy booth: CHƯA ĐO (MEA-01).
+- Dòng ngay trên là một chỗ giữ chỗ cho một số đo chưa ai thực hiện, không phải
+  một con số đã biết; việc điền lại được theo dõi ở hàng `A-14` của
+  `.planning/UAT-PENDING-v1.1.md` và ở `19-05-PLAN.md`.
