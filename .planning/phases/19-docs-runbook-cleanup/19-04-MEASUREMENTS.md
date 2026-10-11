@@ -143,4 +143,79 @@ After both restores the pin gate, the content gate and the supplementary gate we
    document was not edited to satisfy the original pattern. `19-05-PLAN.md` carries the same pattern twice and will hit the
    same wrong-line match when it runs; logged in `deferred-items.md` for whoever executes that plan.
 
-<!-- gsd:write-continue -->
+## Deferred markers written by Phase 19
+
+Derived on 2026-10-11 from `git ls-files` and a read of every tracked file for the literal token (not from the plans),
+excluding the Phase 13 and Phase 19 directories. Count: 4 occurrences in 3 files.
+
+| # | File:line | Anchor it satisfies | Slot |
+|---|---|---|---|
+| 1 | `DEPLOYMENT.md:505` | inside the `^## 9\. ` slice, with the `/api/cancel` floor statement inside the four-line window (two lines above through one below) | S1 |
+| 2 | `DEPLOYMENT.md:618` | inside the `^## 12\. ` slice, on a checklist line (`[ ] ghi lại phiên bản dslrBooth (About), đang chạy: ...`) | S2 |
+| 3 | `.planning/milestones/v1.0-phases/07-session-lifecycle-retake/07-EVIDENCE-dslrbooth-triggers.md:244` | at or below the dated correction line, inside the appended block and not in the original record | S3 |
+| 4 | `mirror-request/docs/OPS-RUNBOOK.md:2593` | on the single line carrying the prefix `Pinned dslrBooth version: ` | S4 |
+
+Comparison with the closed slot set S1-S4 of `19-01-PLAN.md` `<marker_convention>`: exactly two occurrences in
+`DEPLOYMENT.md` (one per anchor), exactly one in the v1.0 evidence file, exactly one in the runbook, no fifth file and
+no extra occurrence inside a permitted file. Match in both directions. Plan 19-05 must derive its own list by the same
+search and arrive at the same four lines; if it finds a fifth, a slot was written somewhere nobody expected.
+
+After plan 19-05 runs, the expected count outside the Phase 13 and Phase 19 directories is exactly zero.
+
+## Phase close: full gate and regression floor
+
+Observed on 2026-10-11 from the repository root at HEAD 474d774 plus the uncommitted ROADMAP and REQUIREMENTS edits of this
+task. Counts as printed.
+
+| Command | Result | Observed | Recorded floor (19-01-MEASUREMENTS.md) | Direction |
+|---|---|---|---|---|
+| `npm --prefix mirror-request test` (run 1) | exit status not captured (output piped through `tail`); 1 test red | 115 files passed, 1 failed / 1366 tests passed, 1 failed | 116 files / 1367 tests | BELOW floor, one red |
+| `npm --prefix mirror-request test` (run 2, immediately after) | exit 0 | 116 files / 1367 tests passed | 116 files / 1367 tests | unchanged |
+| `npm --prefix mirror-request run typecheck` | exit 0 | no tsc errors | exit 0 | unchanged |
+| `npm --prefix dslrbooth-agent test` | exit 0 | 23 files / 310 tests passed | 23 files / 310 tests | unchanged |
+| `npm --prefix dslrbooth-agent run typecheck` | exit 0 | no tsc errors | exit 0 | unchanged |
+
+Run 1 red: `test/notification-sweep-limit.test.ts:151`, `expect(elapsed).toBeLessThanOrEqual(12 * fetchTimeoutMs)`, a
+wall-clock bound. Host load average at the start of run 1 was 1.43 (5 minute 2.68), and 5.54 at the start of run 2, so
+the green run was the more loaded one. It is not one of the three time-sensitive tests UAT-PENDING B-4 names
+(`cms-upload-boundary`, `queue-tick-write-transaction`, `notification-sweeper-restart`); it is the same kind of disk and
+CPU contention noise, and a fourth member of that family. No threshold was changed and no file under `mirror-request/test`
+or `mirror-request/src` was touched (see the no-product-change gate below). Both runs are recorded; the second is the
+one that meets the floor.
+
+No probe in this phase can distinguish "flaky under load" from "broken by this phase", other than this: the phase edited
+documentation only, and the P9 gate below shows zero product files changed since the base.
+
+## What Phase 19 did not close
+
+- **DOC-01 and DOC-03 each close one half only.** The booth half of DOC-01 (the version actually running on the booth)
+  and DOC-03's pin line are a MEA-01 measurement that nobody has taken: Phase 13 has never been executed and
+  `13-MEASUREMENTS.md` still reads the deferred marker. Both stay unticked in `.planning/REQUIREMENTS.md`. The write-back
+  is UAT row `A-14` in `.planning/UAT-PENDING-v1.1.md` and plan `19-05-PLAN.md`, which is committed and deliberately
+  unexecuted. The ROADMAP row for Phase 19 reads 4/5 with a status that names both.
+- **The pinned version in the runbook is a marker, not a measurement.** The line `Pinned dslrBooth version: ` in section 14
+  holds the deferred marker. A reader must not conclude from the runbook that any dslrBooth version has been validated, or
+  that the retake model has been validated on a booth at all: the five-scenario gate (`11-VALIDATION.md`, status draft)
+  has never run on a booth.
+- **The Retake OFF paragraph rests on an unmeasured assumption** (A4, medium risk): whether dslrBooth stops emitting a new
+  `session_start` with the button off has not been measured and nobody has run that configuration on a booth. The paragraph
+  says so and does not call the configuration usable.
+- **The `web-slide` guard covers only the `npm start` path.** `node server.js` run directly is not intercepted, and the
+  `web-slide` README and its template systemd unit still name it.
+- **Phase 18's verification was already stale before this phase** (`18-UAT.md`, `18-VERIFICATION.md`) and is to be re-run
+  once after Phase 19. This phase touched no file in its `covered_files` (the P11 gate below), so it did not make that
+  worse, and it did not make it better.
+- **Sections 2, 6 and 14 of the runbook carry behavioural claims stamped against one commit**, and later phases will
+  invalidate named rows: Phase 15 (PHO-01 to PHO-06) changes the `event_photo`, `notification_record` and `pending_print`
+  rows of section 2; Phase 16 (QUE-05 to QUE-09, BTH-03, BTH-04) changes the `queue_job` row, the `stall_reason` and
+  the retry-charged column of section 6 and the busy-refusal count (held in memory today); Phase 20 (OBS-05) adds the
+  runtime assertion that section 14 says does not exist yet. Backlog Phase 999.3 changes the walk-up row of section 6.
+  The section 6 gate re-derives its retry column from the live code and will go red when a row changes.
+- **Production-database numbers are one dated reading** (2026-10-11): four distinct error strings, 30 / 2 / 1 / 1. The
+  runbook gives the SELECT instead of standing counts. `booth_busy_timeout` has never been written on this database.
+- **The release-notes citations were re-read on 2026-10-11, the vendor documentation pages were not** (they are dated
+  2026-10-02 in the runbook). The `RETAKE_GRACE_MS` figure in the Retake OFF paragraph is the shipped default, not a
+  production reading.
+- **Two probe defects were found and worked around, not fixed in the plans**: the DOC-03 pin gate reads the heading of
+  `13-MEASUREMENTS.md` instead of the field, and the DOC-03 content gate cannot red on a missing Retake OFF hedge. Both
+  are in `deferred-items.md`; the first also affects `19-05-PLAN.md`.

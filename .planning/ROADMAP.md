@@ -886,7 +886,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 9/9 | Not started |  |
-| 19. Docs, Runbook & Cleanup | 3/5 | Planned |  |
+| 19. Docs, Runbook & Cleanup | 4/5 | Complete (DOC-01, DOC-03 một nửa - chờ MEA-01) | 2026-10-11 |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
 
 **Phủ requirement và phụ thuộc** (khớp `## v1.1 Traceability` trong REQUIREMENTS.md; 58/58 đã map, không REQ nào mồ côi hay trùng):
