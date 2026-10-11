@@ -1,0 +1,53 @@
+---
+phase: 19
+review: 19-REVIEW.md
+titles: json
+findings:
+  - id: CR-01
+    severity: critical
+    disposition: open
+    title: "DEPLOYMENT.md bảo vận hành đặt `NOTIFY_WEBHOOK_URL=` rỗng, trong khi rỗng nghĩa là không khách nào nhận được ảnh"
+  - id: WR-01
+    severity: warning
+    disposition: open
+    title: "DEPLOYMENT.md giữ các số kiểm thử và lint đã cũ, tự mâu thuẫn trong cùng file"
+  - id: WR-02
+    severity: warning
+    disposition: open
+    title: "DEPLOYMENT.md xếp `CMS_USERNAME` và `CMS_PASSWORD_HASH` vào nhóm \"không có fail-fast\""
+  - id: WR-03
+    severity: warning
+    disposition: open
+    title: "`requirements.md` NFR-3.4 mâu thuẫn với README và mã của trigger server"
+  - id: WR-04
+    severity: warning
+    disposition: open
+    title: "`requirements.md` NFR-4.3 vẫn mô tả Agent là Windows Service dùng `node-windows`"
+  - id: IN-01
+    severity: info
+    disposition: open
+    title: "`retired.js` gọi `process.exit(1)` ngay sau `console.error`"
+  - id: IN-02
+    severity: info
+    disposition: open
+    title: "Dưới một supervisor có `Restart=always`, `npm start` thoát mã 1 sẽ thành vòng lặp khởi động lại liên tục"
+open: 7
+total: 7
+recorded: 2026-10-11T12:45:41.352Z
+---
+
+# Phase 19: Code Review Disposition
+
+| Finding | Severity | Disposition | Source |
+|---------|----------|-------------|--------|
+| CR-01 | critical | open | - |
+| WR-01 | warning | open | - |
+| WR-02 | warning | open | - |
+| WR-03 | warning | open | - |
+| WR-04 | warning | open | - |
+| IN-01 | info | open | - |
+| IN-02 | info | open | - |
+
+Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
+Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.
+Re-running the gate keeps every row it can. A row the current review no longer reports is kept and its Source cell flagged, so a finding does not leave this record silently. ONE exception: when a finding id is REUSED by a different finding, the earlier decision cannot keep a row — the id is taken — and it is dropped. A RECORDED decision (anything but `open`) is named on the console when that happens; a row still at `open` is replaced silently, because `open` records no decision to lose.
