@@ -4,7 +4,7 @@ Tài liệu này là **trình tự triển khai**, đọc từ trên xuống. N�
 hai runbook vận hành đã có, mà chỉ ra thứ tự làm và trỏ sang chúng khi cần
 chi tiết:
 
-- `mirror-request/docs/OPS-RUNBOOK.md` — vận hành Extension Service (129 KB, 13 mục)
+- `mirror-request/docs/OPS-RUNBOOK.md` — vận hành Extension Service (14 mục)
 - `dslrbooth-agent/docs/OPS-RUNBOOK-AGENT.md` — vận hành Agent trên máy booth (9 mục)
 
 Viết lại ngày 2026-08-17, đối chiếu với trạng thái thật của máy chủ tại thời
@@ -186,9 +186,17 @@ hiện tại đúng là đã bỏ đi.
 
 Còn lại đều có mặc định đúng ngay: `PORT=3002`, `HOST=0.0.0.0`,
 `DB_POLL_INTERVAL_MS=3000`, `DB_POLL_BATCH_SIZE=50`,
-`SESSION_TIMEOUT_MS=300000`, `BOOTH_RELEASE_TIMEOUT_MS=120000`,
-`STATUS_RATE_LIMIT_MAX=30`/phút/IP, `CMS_LOGIN_RATE_LIMIT_MAX=10`/15 phút/IP.
+`SESSION_TIMEOUT_MS=300000`, `BOOTH_RELEASE_TIMEOUT_MS=120000` (vestigial từ
+Phase 11 — xem đoạn dưới), `STATUS_RATE_LIMIT_MAX=30`/phút/IP,
+`CMS_LOGIN_RATE_LIMIT_MAX=10`/15 phút/IP.
 Bảng đầy đủ kèm thông điệp lỗi từng khoá: **OPS-RUNBOOK §3**.
+
+Riêng `BOOTH_RELEASE_TIMEOUT_MS` **không còn tác dụng từ Phase 11**
+(vestigial): giá trị vẫn được đọc vào config, kẹp biên và lưu, nhưng không
+timer nào được khởi động từ nó nữa, nên đặt nó trong `.env` không đổi hành vi
+nào. Thứ thật sự chặn một lượt chụp chưa được duyệt là `RETAKE_GRACE_MS`; một
+phiên chưa từng được xác nhận vẫn bị chặn bởi `SESSION_TIMEOUT_MS`. Chi tiết:
+**OPS-RUNBOOK §3**.
 
 Đặt `NOTIFY_WEBHOOK_URL=` (trống) — `web-slide` đã ngưng.
 
@@ -492,7 +500,12 @@ có **nêu job id** để tra được ở `/status/:jobId`.
 
    Việc còn treo từ trước, không đổi bởi Phase 11: ghi lại **phiên bản
    dslrBooth** (About) trên máy booth — `/api/cancel` (Deferred, xem
-   OPS-RUNBOOK §14) chỉ đáng tin từ v8.3.0.
+   OPS-RUNBOOK §14) chỉ đáng tin từ v8.3.0: release notes của hãng ghi
+   `/api/cancel` ở v8.3.0, ngày 2026-08-10 (nguồn https://dslrbooth.com/releases/lumabooth_windows/,
+   đọc ngày 2026-10-11). Phiên bản đang chạy trên booth: CHƯA ĐO (MEA-01).
+   Đây là một bước đo chưa ai làm, không phải một con số đã biết; việc điền lại
+   được theo dõi ở hàng `A-14` của `.planning/UAT-PENDING-v1.1.md` và
+   `19-05-PLAN.md` của Phase 19.
 
    Tiền đề chung cho mọi bài test có Agent (không đổi bởi Phase 11): không
    được còn job nào `queued` trước khi Agent kết nối, nếu không lần đầu buồng
@@ -602,7 +615,9 @@ Agent
   [ ] cài từ artifact chuyển qua kênh tin cậy, digest đã đối chiếu
   [ ] cấu hình 4 trường, relay báo connected trong log máy chủ
   [ ] hai ô tự khởi động đang bật
-  [ ] ghi lại phiên bản dslrBooth (About) — /api/cancel chỉ đáng tin từ v8.3.0
+  [ ] ghi lại phiên bản dslrBooth (About), đang chạy: CHƯA ĐO (MEA-01)
+      — /api/cancel chỉ đáng tin từ v8.3.0 (hãng, đọc 2026-10-11:
+      https://dslrbooth.com/releases/lumabooth_windows/)
 
 Màn hình
   [ ] mỗi IP màn hình có trong DISPLAY_IP_WHITELIST
