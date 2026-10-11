@@ -644,6 +644,7 @@ fixed, server-authored `stall_reason` values — never guest-supplied text:
 | `restart_recovery_timeout` | The service restarted and found this job still in flight with a booth state too old to trust as live (§5's startup-BUSY-stale row) |
 | `session_ack_timeout` | The Agent was dispatched a session but never acknowledged it (and never sent `session_end`) within `SESSION_TIMEOUT_MS` |
 | `agent_nak` | The Agent explicitly rejected the dispatched session |
+| `booth_busy_timeout` | The Agent refused eight dispatches of the same job with the "not on the start screen" message (see "/api/start error vocabulary" below). The server fails the job on the eighth refusal; none of the eight charged `retries`. The refusal count is held in memory, so a restart starts it again from zero |
 
 **An empty `stall_reason` on a terminal job is now meaningful, not a bug.**
 Paths that deliberately write no `stall_reason` at all do so because neither
@@ -662,11 +663,49 @@ data.
 **Phase 11's `approved_by` (§14) is a `pending_print` column, not a
 `stall_reason` value, and the two vocabularies are never mixed.** A job's
 approval door lives on `pending_print.approved_by` and is read out through
-the `SESSION_SUMMARY` line (§5); `queue_job.stall_reason` stays exactly the
-three-value closed vocabulary in the table above. An empty `stall_reason` on
+the `SESSION_SUMMARY` line (§5); `queue_job.stall_reason` stays a closed,
+server-authored vocabulary — the four values in the table above, and no value
+for an approval door. (A job stopped by hand carries `manual_operator_stop`,
+which the operator writes in the statement under "Marking a job as do not
+re-dispatch" below; the server never does.) An empty `stall_reason` on
 a terminal job gained no new meaning from this phase — it is still simply
 "not a stall," whether the job finalized through a door or closed
 `no_photo`.
+
+### /api/start error vocabulary
+
+**This table says, for each string the Agent can send back when a booth session fails to start, whether that failure costs the guest one of their retries. The retry column is a claim about the code as of 0b7c22c, not a standing fact.** It was computed and not reasoned: each row's string was run through the regular expression `/not on the start screen/i` that `onAgentAck` in `src/queue/queueService.ts` applies to the Agent's reason. A match is requeued with no retry charged; anything else falls through to `handleStall`, which charges one. Phase 16 (BTH-03) will classify rejections and backlog Phase 999.3 will stop charging a retry for a walk-up session. Either change makes cells in the retry column wrong, and the verification gate for this table, which re-derives the column from the live code, will go red and name the row when that happens. Update the row; do not loosen the gate.
+
+Every refusal is stored on the job in `queue_job.ack_error_message` (`recordAckError`, written on each refusal and not only the last), which is what the SELECT at the end of this subsection reads. A job ends on its third charged failure: `SESSION_MAX_RETRIES` defaults to `2` (§3) and `handleStall` fails the job with `stall_reason` `agent_nak` once `retries` exceeds it. The strings below arrive in the Agent's acknowledgement frame; some are written by dslrBooth, some by the Agent, some by the Agent's HTTP client, and one by the server.
+
+| String | Source class | Seen in production | What the server does today | Charges one of the guest's retries | How to read it |
+|---|---|---|---|---|---|
+| `The booth is not on the start screen to start a session` | vendor-documented; measured in production | x30 | Requeued with no retry charged; dispatch held 10 s, doubling to a 60 s cap; the 8th refusal for the same job fails it with `stall_reason` `booth_busy_timeout`. The refusal count is in memory, so a restart resets it | no | dslrBooth was not on its start screen. By the time the server sees this the Agent has already polled the booth for its whole readiness budget (`readyRetryTotalMs`, 45 s by default, polling every `readyPollMs`, 2 s by default), so one refusal here is already a long wait at the booth and not a fast failure. Look at the booth screen first |
+| `<Mode> is not an enabled booth mode. Enable in app settings.` | vendor-documented | not seen | `handleStall`: one retry charged, requeued, then failed with `agent_nak` on the third charge | yes | The mode the job asked for is switched off in dslrBooth. The vendor collection shows only one instance, `Print is not an enabled booth mode. Enable in app settings.`, so the `<Mode>` substitution is an inference and not a documented template. A configuration fault that no retry cures |
+| `The booth is locked` | vendor-documented | not seen | `handleStall`: one retry charged | yes | The vendor documents this string for a booth whose lock screen is up. Nothing in this repository calls the lock-screen endpoints, so most likely someone locked the booth at the booth PC |
+| `Incorrect password` | measured in production; not in the vendor collection | x2 | `handleStall`: one retry charged | yes | The API password the Agent holds does not match the one on the booth PC (Settings, General, API). A configuration fault: every attempt fails identically and each one is charged. The vendor does not document this string, so this row is the only place to look it up |
+| `Invalid JSON response: <!DOCTYPE html>… <pre>Cannot GET /api/start</pre>` | measured in production; wrapper authored by the Agent's HTTP client | x1 | `handleStall`: one retry charged | yes | The configured dslrBooth API port (1500 by default) is being answered by something that is not dslrBooth: in the one case measured, an Express server's 404 page. The client has no way to tell who is answering. An infrastructure fault |
+| `Connection failed: connect ECONNREFUSED 127.0.0.1:1500` | measured in production; wrapper authored by the Agent's HTTP client | x1 | `handleStall`: one retry charged | yes | Nothing is listening on the API port: dslrBooth is not running, or its API is switched off. Start dslrBooth. Each refused attempt is charged to the guest anyway |
+| `Unknown action: <action>` | authored by the Agent | not seen | `handleStall`: one retry charged | yes | The server sent a command whose action the Agent does not implement (the Agent implements `start_session` only). Suspect a server and Agent version mismatch |
+| `a local session started while waiting for the start screen` | authored by the Agent | not seen | `handleStall`: one retry charged | yes | A session was started locally at the booth while the Agent was still waiting for the start screen, and the Agent abandoned the wait. This charges the queued guest a retry today only because the classifier's pattern says "not on the start screen" and this string says "waiting for the start screen": the two do not match. Backlog Phase 999.3 owns that defect; this runbook documents it and does not change it |
+| `Request timeout (10s)` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | dslrBooth did not answer the API call within 10 seconds: the application is hung, or something holds the port and never replies |
+| `Connection failed: <operating system error>` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | The client's wrapper around any socket error other than the refused connection counted above, for example a reset |
+| `Invalid JSON response: <first 200 characters of the body>` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | The client's wrapper around any non-JSON reply other than the Express page counted above |
+| `no error message` | the server's own fallback | not seen | `handleStall`: one retry charged | yes | Stored when an acknowledgement arrives without a text `errorMessage` field. An empty string is not this fallback: the Agent sends one when dslrBooth reports a failure with an empty message, it is stored as empty, and it also falls through to a charged retry |
+
+**Four things worth saying outside the cells.** First, the wrong-password, Express-404 and connection-refused rows are configuration or infrastructure faults that no retry can cure, and each of them charges the guest a retry anyway: three of them end the guest's job for a fault that was never theirs. Phase 16 (BTH-03) owns changing that. Second, a busy refusal reaching the server already represents the Agent's own readiness wait, so the eight-refusal limit is far longer at the booth than eight quick attempts. Third, the vendor documents only three of these strings; the measured and the authored ones exist nowhere in vendor documentation. Fourth, the retry column describes what the server does with the string and never what the guest sees; no guest is notified when their job fails (see "Retries and failure" below).
+
+**Measured on 2026-10-11**, from a scratchpad copy of the production database opened read-only, with the production file untouched and the copy deleted straight afterwards: the busy refusal x30, `Incorrect password` x2, the Express 404 page x1 and the refused connection x1. Those four are the only error strings that database holds, which is why every other row says `not seen`. The counts are not a standing fact; get today's from the production host with this read-only inspection, in the same `better-sqlite3` form as the one at the top of this section. Jobs refused before `recordAckError` existed carry no value:
+
+```bash
+node -e "
+const Database = require('better-sqlite3');
+const db = new Database(process.env.LOCAL_STORE_PATH || './data/extension-service.sqlite', { readonly: true });
+console.log(db.prepare(
+  \"SELECT substr(ack_error_message, 1, 60) AS error_prefix, COUNT(*) AS n FROM queue_job WHERE ack_error_message IS NOT NULL GROUP BY 1 ORDER BY n DESC\"
+).all());
+"
+```
 
 ### `no_photo` — the sixth job status (Phase 7)
 
