@@ -78,6 +78,13 @@ function buildCanonicalString(timestamp: string, webhookId: string, rawBody: Buf
 
 ## 2. What happens to your data (retention)
 
+**As of 7c674fb.** Every behavioural statement in this section is a claim about
+the code at that commit, and it was written before Phases 15 and 16 were built.
+Where one of them will make a statement wrong, the row says so, and
+"What Phases 15 and 16 will invalidate here" at the end of this section names
+the owner. A statement not marked `NOT SHIPPED` was true of the code at
+the stamp.
+
 The running service deletes exactly one thing on its own: the Agent's replay
 markers in `agent_event_replay`, which it purges at boot and then on a timer.
 Every other table below keeps growing until an operator runs the retention
@@ -94,11 +101,11 @@ row can be re-checked when the code changes:
 | `registration` | Guest `id`, `name`, `email`, `phone`, `mode`, timestamps, and the full raw JSON payload received from Mirror Request (`raw_payload`) | Every new (non-duplicate) registration | Deleted only by the retention script, by the age of `received_at`, in the same transaction as the guest's `queue_job`, `processed_id`, `notification_record` and `pending_print` rows. The running service never ages it out. | `deleteRegistrationsOlderThan()`, run by `npm run db:retention` |
 | `webhook_replay` | Every `X-Webhook-Id` ever seen | Every accepted webhook delivery | Never deleted. No purge exists anywhere in the code, and the retention script leaves it alone on purpose because it is keyed on the webhook id and not on a guest. | The doc comment on `deleteRegistrationsOlderThan()` records the choice; there is no delete path to cite |
 | `processed_id` | Every registration `id` ever fully processed | Every new registration | Deleted only by the retention script, together with its `registration` row. | `deleteRegistrationsOlderThan()` |
-| `queue_job` | Queue/session history, and the only record that answers "I never got my photo" | Every new registration | Deleted only by the retention script, matched by both `id` and `registration_id`. The delete does not look at the job's status. | `deleteRegistrationsOlderThan()` |
+| `queue_job` | Queue/session history, and the only record that answers "I never got my photo" | Every new registration | Deleted only by the retention script, matched by both `id` and `registration_id`. The delete does not look at the job's status. Expiry of a stale `queued` job by age (QUE-05): NOT SHIPPED, so a `queued` job waits indefinitely. | `deleteRegistrationsOlderThan()` |
 | `notification_record` | One row per guest photo notification: `jobId`, delivery status, attempt count, last error, due time, and `photoUrl`, which is the guest's share link | Every photo upload that enqueues a notification | Deleted only by the retention script, by the guest's job id. A `failed` row stays until then and keeps the health endpoint's failed-notification warning on. | `deleteRegistrationsOlderThan()`, `enqueueNotification()` |
 | `agent_event_replay` | The `event_id` of every Agent event already applied, so a resent event is applied once | Every event the Agent sends | **Purged by the running service**, not unbounded: a window of 48 hours, purged hourly. Once at boot, then on a timer for as long as the process runs. The window must stay larger than the Agent outbox's `MAX_AGE_MS`; if it were smaller, a marker could be dropped while the Agent still holds the event and the same event would be applied a second time. | `REPLAY_RETENTION_MS`, `REPLAY_PURGE_INTERVAL_MS`, `purgeAgentEventReplay()` |
 | `pending_print` | One slot per photo that has not arrived yet: `jobId`, a status of `awaiting`, `resolved` or `expired`, and the open and expiry times | Every print slot opened for a job | Rows are marked `expired` or `resolved`, never deleted by age and never deleted by status: there is no age-based and no status-based deletion in the code. The only delete is the retention script's key list of the guest's job ids, so this table grows between manual retention runs. | `expirePendingPrints()`, `deleteRegistrationsOlderThan()` |
-| `event_photo` | Photo history per event: `jobId`, `event_id`, `guest_name`, `photo_url` (the guest's share link) and capture time | Every photo recorded for an event | Never touched by retention, because guest photo history cannot be recovered from anywhere else. Only an operator deletes it: one photo, or one event's photos, or the event itself with its photos. | `deleteEventPhoto()`, `deleteEventPhotos()`, `deleteEvent()` |
+| `event_photo` | Photo history per event: `jobId`, `event_id`, `guest_name`, `photo_url` (the guest's share link) and capture time | Every photo recorded for an event | Never touched by retention, because guest photo history cannot be recovered from anywhere else. Only an operator deletes it: one photo, or one event's photos, or the event itself with its photos. A local copy of the photo files (PHO-03): NOT SHIPPED, so `photo_url` and the resolved image address point at the external sharing host and nowhere else. | `deleteEventPhoto()`, `deleteEventPhotos()`, `deleteEvent()` |
 
 The remaining tables are bounded by design and need no retention:
 `db_poll_cursor` (one row per poll key), `booth_state` and `agent_config`
@@ -118,6 +125,19 @@ at boot using the default window written into `purgeAgentEventReplay()`, and
 the hourly timer in `startReplayPurgeTimer()` uses `REPLAY_RETENTION_MS`. Both
 come to 48 hours today; they are separate expressions, so change them
 together or not at all.
+
+**Treat the database file as sensitive.** `registration.raw_payload` contains
+full guest contact details (email, phone), and `notification_record` and
+`event_photo` hold the guests' share links, so the file needs the same care
+as the data: file permissions, backup encryption, access control. A copy of
+it is a second store of guest data with no retention of its own, and so is
+every backup and every hand-made copy.
+
+**Log files are not the same as the database.** Runtime logs (Winston,
+rotated daily under `logs/`) mask email addresses and phone numbers
+(`mask()` in `src/logging/logger.ts`), and the raw request payload is never
+written to logs in production under any configuration — only the SQLite
+database retains the raw payload, and only there is retention manual.
 
 ### The retention tooling that ships
 
@@ -203,18 +223,42 @@ Measured on 2026-10-11, from a copy of the production file last written on 2026-
 
 Measured on 2026-10-11 on this host: the backup directory held 48 database copies and their manifests in 9420 KiB, `mirror-request/data/backups/` held 1432 KiB, and `mirror-request/logs/` held 1104 KiB. On this host the database is the smallest of the four, so a filling disk is the backups or the logs before it is the tables.
 
-**Treat the database file as sensitive.** `registration.raw_payload` contains
-full guest contact details (email, phone), and `notification_record` and
-`event_photo` hold the guests' share links, so the file needs the same care
-as the data: file permissions, backup encryption, access control. A copy of
-it is a second store of guest data with no retention of its own, and so is
-every backup and every hand-made copy.
+### What Phases 15 and 16 will invalidate here
 
-**Log files are not the same as the database.** Runtime logs (Winston,
-rotated daily under `logs/`) mask email addresses and phone numbers
-(`mask()` in `src/logging/logger.ts`), and the raw request payload is never
-written to logs in production under any configuration — only the SQLite
-database retains the raw payload, and only there is retention manual.
+This is a hand-off, not a forecast of what those phases will do. It says what
+is true now, which requirement ids will change it, and who updates this
+section. The phase that changes a row updates the row here and removes the
+`NOT SHIPPED` mark in the same change. Requirement ids are the ones in
+`.planning/REQUIREMENTS.md`.
+
+- **Phase 15 (PHO-01 to PHO-06): the `event_photo` row.** True now: the table
+  holds links and no local copy of any photo exists in the source tree, which
+  is why that part of the row is marked `NOT SHIPPED`. PHO-03 adds a local
+  copy of the photo bytes, which changes what deleting a row frees and where
+  guest photos live; PHO-01 changes which job a late upload belongs to, and so
+  what an `event_photo` row means; PHO-05 puts a host check on `photoUrl`
+  before it is stored, which touches `notification_record` too. Phase 15 owns
+  the `event_photo` and `notification_record` rows, the sensitivity paragraph,
+  and the "What else grows" list, because a local photo store adds a
+  directory that grows and that this section does not know about.
+- **Phase 15: the `pending_print` row.** True now: the table grows between
+  retention runs, and only the retention script's key list deletes from it.
+  Phase 14 already recorded the reasoning and the hand-off as item B-3 in
+  `.planning/UAT-PENDING-v1.1.md`; this section does not repeat it. Phase 15
+  owns the late-upload assignment semantics, so it owns this row.
+- **Phase 16 (QUE-05 to QUE-09): the `queue_job` row.** True now: no code
+  expires a `queued` job by age, which is why that part of the row is marked
+  `NOT SHIPPED`. QUE-05 would close stale `queued` jobs as `failed`, QUE-06
+  clears the backlog that exists today, and both change what `queue_job`
+  growth means and what a retention dry run counts. QUE-08 adds a queue-depth
+  warning to the health endpoint, which changes what an operator watches
+  while the disk is filling. Phase 16 owns the `queue_job` row.
+- **Phase 16 (BTH-03): the retry budget.** True now: §6's `stall_reason`
+  vocabulary has a single `agent_nak` value with no classification of the
+  rejection. BTH-03 classifies a rejection and decides whether it consumes
+  a guest's retries, and BTH-04 would persist a rejection count across
+  restarts, which changes what the `queue_job` row contains. Phase 16 owns
+  §6's vocabulary table and the `queue_job` row.
 
 ## 3. Environment variables that must be set before a production deploy
 

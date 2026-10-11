@@ -95,3 +95,33 @@ After the three document restores, the coverage gate, the derivation gate and th
 (`DOC-02 COVERAGE OK: 14 tables in code`, `DOC-02 DERIVATION OK`, `DOC-02 CITATIONS OK: all 26 cited identifiers resolve`).
 The code yields 9 `DELETE FROM` statements over 8 tables; the section states "nine delete paths over eight tables", which
 the derivation gate compares with the parsed count.
+
+## As-of stamp and Phase 15/16 ledger (Task 2)
+
+As-of sha: `7c674fb` (the HEAD commit when the stamp was written; `git cat-file -e 7c674fb^{commit}` resolves, and nothing
+under `mirror-request/src` differs from the phase base `c424cc1`, so the stamp describes that code).
+
+Absence grep for the local photo asset store, from the repository root:
+`git grep -l -E "data/photos|photosDir|localPhotoPath" -- mirror-request/src` printed nothing and exited 1 (the real
+no-match answer, not a failure). Behaviour marked `NOT SHIPPED` in the section was grep-confirmed absent from
+`mirror-request/src` by plain `grep -rn -e <token> src` in `mirror-request/`:
+
+| Token | Behaviour | Result |
+|---|---|---|
+| `stale_queue_expiry` | QUE-05 stale `queued` job expiry | no match |
+| `nak_count` | BTH-04 persisted rejection count | no match (not marked in a row, named in the hand-off only) |
+| `queueDepth`, `queue_depth` | QUE-08 queue-depth warning | no match (named in the hand-off only) |
+| `data/photos`, `photosDir`, `localPhotoPath` | PHO-03 local photo copy | no match |
+
+Not marked `NOT SHIPPED` on purpose: PHO-01 (late-upload attribution). `compositeStem` exists in `queueService.ts` (a
+private helper used by the retake guard), so its absence cannot be claimed; the hand-off states the requirement text and
+does not mark a row.
+
+Requirement ids the ledger names: PHO-01, PHO-03, PHO-05 and the range PHO-01 to PHO-06 (Phase 15); QUE-05, QUE-06,
+QUE-08 and the range QUE-05 to QUE-09 (Phase 16); BTH-03 and BTH-04 (Phase 16). All of them exist in
+`.planning/REQUIREMENTS.md` (PHO-01..06 and QUE-05..09, BTH-03..04 are all `[ ]` pending, mapped to Phases 15 and 16 in the
+traceability table). The ledger also points at item B-3 of `.planning/UAT-PENDING-v1.1.md` for the `pending_print`
+hand-off instead of restating it.
+
+Structure after Task 2: 14 top-level sections, no `####` heading, and section 12 is byte-identical to the 19-01 commit
+`d261e68` (md5 of the `## 12.` to `## 13.` slice equal).
