@@ -126,7 +126,7 @@ session_end       - session complete (booth idle)
 ## Security
 - `.env` in `.gitignore` — never commit
 - `DSLRBOOTH_PASSWORD` never logged
-- Trigger server binds to `0.0.0.0:3001` (firewall as needed)
+- Trigger server binds to `127.0.0.1:3001` only (loopback; the address is fixed in `src/triggers/server.ts` and there is no setting to change it). That listen address is the only access control the trigger server has: `/dslrbooth-event` and `/display-state` authenticate nothing, so only processes on this machine can reach them.
 
 ## Development
 ```bash

@@ -66,7 +66,7 @@ A stateless, reliable Windows Service that acts as a pure relay between dslrBoot
 |----|-------------|--------|
 | NFR-3.1 | API password never in logs | Zero occurrences |
 | NFR-3.2 | `.env` not in version control | Verified in CI |
-| NFR-3.3 | Trigger server binds to `0.0.0.0` (firewall as needed) | Configurable |
+| NFR-3.3 | Trigger server binds to `127.0.0.1` only; the address is fixed in code and there is no bind-host key in the Agent config | Fixed at `src/triggers/server.ts`, verified by `test/trigger-bind.test.ts` |
 | NFR-3.4 | No unauthenticated admin endpoints | Only `/health` public |
 
 ### NFR-4: Operability
