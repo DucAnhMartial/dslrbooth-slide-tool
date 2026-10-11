@@ -49,3 +49,19 @@ CLASSIFIED FILES: 16
 `mirror-request/docs/OPS-RUNBOOK.md` carries no `8.3.0` today; it is written by plan 19-03 only and is read here.
 The plan estimated twelve files; the extra four are the Phase 19 planning artefacts, which are this phase's own and
 are allowed by the classification gate.
+
+## DOC-01 live-document mutation ledger (Task 2)
+
+Task 2 content committed first (d4f50d9), so each restore reads a real HEAD copy. Each mutant was applied alone,
+probed with the live-document sweep gate, restored with `git checkout --` (no stash) and compared with `cmp` against
+a `git show HEAD:<path>` copy. Each red is the mutant's own reason, not an unreadable-file red.
+
+- MUT-D01-i: `.planning/ROADMAP.md` line 1025 (the Phase 16 conditional note) had its bold dated correction label
+  changed to a plain note, putting the v8.2.0 premise back on a line with no dated retraction.
+  Verbatim red: `A LIVE DOCUMENT STILL ASSERTS THE v8.2.0 PREMISE WITH NO DATED RETRACTION ON THE SAME LINE, AT: .planning/ROADMAP.md:1025`
+  RESTORED_CMP_OK .planning/ROADMAP.md
+- MUT-D01-ii: `DEPLOYMENT.md` section 9 slot S1, the deferred marker replaced by the words "chua ro" (marker removed from the floor statement).
+  Verbatim red: `A VERSION-FLOOR STATEMENT IS NOT ANCHORED: DEPLOYMENT.md:503 no deferred marker | DEPLOYMENT.md:504 no deferred marker`
+  RESTORED_CMP_OK DEPLOYMENT.md
+
+After both restores the sweep gate was re-run and was green: `DOC-01 LIVE-DOCUMENT SWEEP OK` (runbook section count 14, derived).
