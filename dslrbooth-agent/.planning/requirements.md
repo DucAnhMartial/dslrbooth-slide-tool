@@ -1,7 +1,9 @@
 # Requirements: dslrbooth-agent
 
 ## Project Vision
-A stateless, reliable Windows Service that acts as a pure relay between dslrBooth Local API and the Extension Service, enabling centralized booth management without embedding business logic on the booth machine.
+A stateless, reliable Electron tray application (packaged with electron-builder) that acts as a pure relay between dslrBooth Local API and the Extension Service, enabling centralized booth management without embedding business logic on the booth machine.
+
+> **Note 2026-10-12 (Phase 19 gap closure): the Windows-service path was replaced, not removed.** `package.json` `main` is `dist/electron/main.js`, `src/electron/tray.ts` exists, and `electron-builder.json` packages the app. The old route is still in the repository, and this document does not claim otherwise: `node-windows` is still a dependency in `package.json`, `service/install-service.js` is still tracked in git (and `npm run service:install` still points at it), `electron-builder.json` excludes `!node_modules/node-windows` from the package, and `test/packaging-config.test.ts` asserts that exclusion. Nothing under `src/` uses the library. Removing the dependency and the script is source-code work for a later phase; it has not happened.
 
 ---
 
@@ -67,14 +69,14 @@ A stateless, reliable Windows Service that acts as a pure relay between dslrBoot
 | NFR-3.1 | API password never in logs | Zero occurrences |
 | NFR-3.2 | `.env` not in version control | Verified in CI |
 | NFR-3.3 | Trigger server binds to `127.0.0.1` only; the address is fixed in code and there is no bind-host key in the Agent config | Fixed at `src/triggers/server.ts`, verified by `test/trigger-bind.test.ts` |
-| NFR-3.4 | No unauthenticated admin endpoints | Only `/health` public |
+| NFR-3.4 | None of the trigger server's four routes authenticates: `/dslrbooth-event`, `/health`, `/display` and `/display-state` all answer any caller that can reach them. The only access control is the loopback bind of NFR-3.3 | `/dslrbooth-event`, `/health`, `/display`, `/display-state` — reachable only from the booth machine itself (`127.0.0.1`), registered in `src/triggers/server.ts` |
 
 ### NFR-4: Operability
 | ID | Requirement | Target |
 |----|-------------|--------|
 | NFR-4.1 | Logs to daily rotating files (14-day retention) | Winston |
 | NFR-4.2 | Log level configurable (`debug`/`info`/`warn`/`error`) | `.env` |
-| NFR-4.3 | Windows Service: auto-start on boot, restart on crash | `node-windows` |
+| NFR-4.3 | Electron tray app: starts with Windows (`startWithWindows`) and starts the relay on launch (`startRelayOnLaunch`), both on by default. Nothing in `src/electron/` relaunches the app after a crash, so the old Windows-service restart-on-crash is not carried over | `src/electron/tray.ts`, `src/electron/configStore.ts`, packaged by `electron-builder.json` (see the Project Vision note for the leftover Windows-service path) |
 | NFR-4.4 | Health check endpoint `/health` | HTTP 200 + JSON |
 
 ---
@@ -138,8 +140,8 @@ GET /api/start?mode=print&password=xxx
 | **AC-2** | Agent running, dslrBooth API down | Extension Service sends `start_session` | Agent sends `ack.ok=false` with error, no crash |
 | **AC-3** | Agent running, WS disconnects | Extension Service restarts | Agent reconnects within 30s, resumes |
 | **AC-4** | dslrBooth session completes | dslrBooth calls trigger URL with `session_end` | Agent returns 200, forwards event via WS |
-| **AC-5** | Agent installed as Windows Service | Machine reboots | Service starts automatically before login |
-| **AC-6** | Agent running | Unhandled error occurs | Error logged with stack, process exits, service restarts |
+| **AC-5** | Agent installed from the Electron package with the start-with-Windows preference on | Machine reboots and the user signs in | The tray app starts and the relay reconnects. **Not yet run on a real booth PC** — UAT steps 9-10, `DEPLOYMENT.md` §11 |
+| **AC-6** | Agent running | Unhandled error occurs | Error logged with stack, process exits; no supervisor restarts it (see NFR-4.3) |
 | **AC-7** | Log inspection | Any log file | No `DSLRBOOTH_PASSWORD` value visible |
 
 ---
@@ -154,7 +156,7 @@ GET /api/start?mode=print&password=xxx
 - `ws@^8.18` — WebSocket client
 - `express@^4.19` — Trigger HTTP server
 - `winston@^3.13` + `winston-daily-rotate-file@^5.0` — Logging
-- `node-windows@^1.0.0-beta.8` — Service wrapper
+- `node-windows@^1.0.0-beta.8` — Windows-service wrapper; a leftover, not used by `src/` and excluded from the Electron package (see the Project Vision note)
 - `dotenv@^16.4` — Config
 
 ---
@@ -183,4 +185,4 @@ GET /api/start?mode=print&password=xxx
 | FR-4.1–4.4 | `src/index.ts` (error handlers) + all files |
 | NFR-3.1 | `src/dslrbooth/client.ts` (password in memory only) |
 | NFR-4.1 | `src/logging/logger.ts` |
-| NFR-4.3 | `service/install-service.js` |
+| NFR-4.3 | `src/electron/main.ts` + `src/electron/tray.ts` (the old `service/install-service.js` is a leftover, see the Project Vision note) |
