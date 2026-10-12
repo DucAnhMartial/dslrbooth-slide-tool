@@ -1,6 +1,8 @@
 # API Coverage — Phase 19 (Docs, Runbook & Cleanup)
 
-No external API integration: Phase 19 chỉ sửa tài liệu — cả năm REQ (DOC-01..DOC-05) viết hoặc sửa văn xuôi, và đoạn mã chạy được duy nhất của phase là `web-slide/retired.js`, một file in một dòng ra stderr rồi thoát 1 và không `require` gì cả; không plan nào trong phase mở một client, một SDK hay một endpoint mới tới bất kỳ dịch vụ bên ngoài nào.
+No external API integration: Phase 19 chỉ sửa tài liệu; đoạn mã chạy được duy nhất là `web-slide/retired.js` (in một dòng rồi thoát 1, không `require` gì). Không plan nào mở client, SDK hay endpoint mới tới dịch vụ bên ngoài.
+
+Chi tiết của bản khai trên, tách ra khỏi dòng khai báo vì cổng `api-coverage.verify-pre` giới hạn phần lý do ở 200 ký tự: cả năm REQ của phase (`DOC-01`..`DOC-05`) chỉ viết hoặc sửa văn xuôi, không REQ nào thêm một bề mặt gọi ra ngoài.
 
 ## Vì sao probe báo `detected: true`, và vì sao đó là dương tính giả
 
