@@ -161,4 +161,64 @@ Nothing above was taken from the plan, `19-REVIEW.md`, `19-VALIDATION.md` or an 
 document's previous figures (82 file / 967 test, 87/87 file / 1041/1041 test, 12 lint warnings) are
 three different answers to one question, which is what WR-01 reported.
 
-<!-- gsd:write-continue -->
+WR-01 GATE (first run on the fixed file, exit 0, it re-runs `npm --prefix mirror-request run lint` itself):
+
+```
+WR-01 GATE OK: measured 2026-10-12 116 files / 1367 tests / 0 lint errors / 21 lint warnings, eslint re-measured 0 / 21, one dated line, 2 command lines carry no count
+```
+
+MUT-WR01-i: content committed first (`4305613`), reference copy from `git show HEAD:DEPLOYMENT.md`.
+One mutation, one file: on the `Đo ngày 2026-10-12` line the warning count `21` was changed to `37`.
+Gate exit 1, stderr verbatim:
+
+```
+THE DATED MEASUREMENT LINE DOES NOT CARRY THE NUMBER 21, IT READS "Đo ngày 2026-10-12: 116 file test, 1367 test, đều xanh; lint 0 lỗi, 37 cảnh báo — số cảnh báo là một baseline của ngày đó, không phải một cam kết." - the line has to hold the file count, the test count and the warning count that were just measured
+```
+
+Restored with `git checkout -- DEPLOYMENT.md`, then `cmp DEPLOYMENT.md <HEAD copy>`:
+
+RESTORED_CMP_OK
+
+The plan expected the message `THE DOCUMENTED LINT WARNING COUNT IS ...` for this mutation. That branch
+cannot be reached: the gate first requires the ledger lint count to equal what eslint just printed
+(`THE LEDGER LINT COUNTS ARE ...`) and then requires the document line to carry the ledger numbers
+(`THE DATED MEASUREMENT LINE DOES NOT CARRY THE NUMBER ...`), so by the time the document count is
+compared with the eslint count the two can no longer differ. The mutation does red, on the content,
+through the earlier check, and the message names both the wrong figure's absence and the whole line.
+
+MUT-WR01-ii: same reference copy. One mutation: the label `tại lúc đóng Phase 11: ` was removed from the
+§9 item 5 line carrying `87/87 file test, 1041/1041 test`. Gate exit 1, stderr verbatim:
+
+```
+A COUNT-BEARING LINE CARRIES NEITHER THE MEASURED DATE NOR AN AT-THE-TIME LABEL:
+491: 5. **Retake — Phase 11 đã đóng ở mã nguồn (87/87 file test, 1041/1041 test
+a bare count in a deployment guide is read as current, and a reader who compares it to today concludes something changed when nothing did
+```
+
+Restored with `git checkout -- DEPLOYMENT.md`, then `cmp`:
+
+RESTORED_CMP_OK
+
+Gate re-run after the restore is green again (`WR-01 GATE OK: ...`).
+
+## Closing checks
+
+- `19-REVIEW-DISPOSITION.md`: `CR-01`, `WR-01`, `WR-02` are `fixed` in front-matter and table, `open: 4`
+  (the four findings `19-07` owns: `WR-03`, `WR-04`, `IN-01`, `IN-02`).
+- `.planning/REQUIREMENTS.md` was not opened for writing by this plan; `DOC-01` and `DOC-03` stay `[ ]`.
+- `git diff --name-only c424cc1..HEAD` over `mirror-request/src`, `mirror-request/test`,
+  `dslrbooth-agent/src`, `dslrbooth-agent/test` is empty, and so is `git status --porcelain` over them.
+- The deferred marker occurs exactly twice in `DEPLOYMENT.md` (slot S1 in §9, slot S2 on one §12 checklist line).
+
+KHÔNG CHỨNG MINH: plan này không chứng minh ba điều.
+
+1. Cổng re-đo con số lint nhưng không chạy lại bộ test (hàng phút, và bộ server đỏ lẻ tẻ khi host tải
+   đĩa hoặc CPU, như chính lượt này đã thấy). Nửa test của dòng `Đo ngày` chỉ gắn vào hai dòng tổng
+   kết vitest chép nguyên văn ở trên, không vào một lần đo lại; ai chép cả hai chỗ cùng một con số
+   sai vẫn qua được.
+2. Không gì ở đây kiểm rằng một receiver giao ảnh thật sự tồn tại hay nhận được. Không ai được khởi
+   động service hay gọi một URL trong phase này. Tài liệu chỉ thôi bảo người ta tắt kênh giao ảnh; phép
+   thử thật vẫn là một lượt chụp thật (UAT bước 8, `DEPLOYMENT.md` §11), chưa làm.
+3. Không gì ở đây làm nửa booth của DOC-01 và DOC-03 tiến thêm một bước. Cả hai vẫn chờ MEA-01, một
+   phép đo trên booth chưa ai thực hiện, và `19-05-PLAN.md` vẫn là nơi giữ chúng.
+
