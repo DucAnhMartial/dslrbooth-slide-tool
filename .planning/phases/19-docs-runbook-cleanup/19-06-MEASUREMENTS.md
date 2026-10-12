@@ -49,4 +49,31 @@ Source grounding for the consequence sentences (read at gate time, not copied fr
 - "no fallback": `notificationService.ts` reads `config.NOTIFY_WEBHOOK_URL` only;
   `mirror-request/src/ops/viewHealthProbe.ts` reads `config.ALERT_WEBHOOK_URL` only.
 
+MUT-CR01-i: content committed first (`ace8b03`), reference copy saved from `git show HEAD:DEPLOYMENT.md`.
+One mutation, one file: the consequence sentence of the §3 webhook paragraph was deleted (from
+`Để khoá giao ảnh rỗng thì` up to but not including `Vì vậy hãy đặt cả hai thành receiver thật.`,
+3 lines removed), leaving the topic line and the action sentence. Gate exit 1, stderr verbatim:
+
+```
+A MENTION OF THE DELIVERY WEBHOOK CARRIES NO CONSEQUENCE IN ITS THREE-LINE WINDOW:
+203: Hai khoá webhook, `NOTIFY_WEBHOOK_URL` (giao ảnh cho khách) và `ALERT_WEBHOOK_URL`
+```
+
+Restored with `git checkout -- DEPLOYMENT.md`, then `cmp DEPLOYMENT.md <HEAD copy>`:
+
+RESTORED_CMP_OK
+
+Gate re-run after the restore is green again (`CR-01 GATE OK: ...`).
+
+Layout note, recorded because it decides whether this mutation can red at all. The gate's window
+only looks FORWARD (a mention plus the two lines after it) and counts the bare phrase
+`kênh giao ảnh` as a consequence token. A first draft of the §3 paragraph put the consequence
+first and then wrote the action sentence as `đặt NOTIFY_WEBHOOK_URL thành receiver của kênh giao
+ảnh thật`: that draft passed the gate, but deleting its consequence sentence left the gate green
+because the action sentence carried the phrase `kênh giao ảnh` by itself. The paragraph was
+therefore rewritten (commit amended before the mutation) so that the only mention of the key sits in
+a topic line whose window is satisfied by the consequence sentence alone, and the action sentence
+names no key. Reading order is topic, consequence, then action, which keeps the consequence ahead of
+the instruction.
+
 <!-- gsd:write-continue -->
