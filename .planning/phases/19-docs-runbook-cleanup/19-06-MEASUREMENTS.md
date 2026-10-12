@@ -102,4 +102,22 @@ Gate, first run on the fixed file, exit 0:
 CLASSIFICATION GATE OK: 4 required() keys named with placeholders in the every-environment subsection and absent from the no-fail-fast table, both webhook keys present in it, 4 production-guarded keys still tabled
 ```
 
+MUT-WR02-i: content committed first (`7725870`), reference copy from `git show HEAD:DEPLOYMENT.md`.
+One mutation, one file: a row `| CMS | `CMS_USERNAME` |` was added back into the no-fail-fast table
+(1 line inserted). Gate exit 1, stderr verbatim:
+
+```
+THE NO-FAIL-FAST TABLE STILL LISTS 1 KEY(S) THAT config.ts PASSES TO required(): CMS_USERNAME
+required() throws in EVERY environment, not only production, so an operator who reads this table and leaves one of these unset gets a service that refuses to start and a pm2 crash-loop, which is the exact scenario section 3 tells them to avoid
+```
+
+Restored with `git checkout -- DEPLOYMENT.md`, then `cmp DEPLOYMENT.md <HEAD copy>`:
+
+RESTORED_CMP_OK
+
+Gate re-run after the restore is green again (`CLASSIFICATION GATE OK: 4 ...`).
+
+The `<human-check>` of Task 2 (read the new subsection as someone building a first `.env`) is
+judgment, not automatable; it is left to the end-of-phase human verification pass.
+
 <!-- gsd:write-continue -->
