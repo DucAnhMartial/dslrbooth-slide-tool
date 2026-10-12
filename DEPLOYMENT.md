@@ -243,9 +243,11 @@ Bước này đáng làm mọi lần: nó biến một crash-loop 10 lần thàn
 cd mirror-request
 npm ci
 npm run build            # tsc -> dist/
-npm test                 # 82 file, 967 test
-npm run lint             # 0 lỗi (12 cảnh báo là baseline đã ghi nhận)
+npm test                 # bộ test phải xanh toàn bộ
+npm run lint             # phải không có lỗi
 ```
+
+Đo ngày 2026-10-12: 116 file test, 1367 test, đều xanh; lint 0 lỗi, 21 cảnh báo — số cảnh báo là một baseline của ngày đó, không phải một cam kết.
 
 **Seed con trỏ trước lần chạy đầu tiên.** Nếu không, poller thấy con trỏ rỗng,
 lấy mốc `1970-01-01` và nạp lại **toàn bộ** lịch sử đăng ký thành hàng chờ:
@@ -486,7 +488,7 @@ có **nêu job id** để tra được ở `/status/:jobId`.
    ảnh lên màn hình phòng → khách nhận email/SMS. Đây là phép thử duy nhất
    không có gì thay thế được. **Chưa làm** (UAT bước 8, xem §11).
 
-5. **Retake — Phase 11 đã đóng ở mã nguồn (87/87 file test, 1041/1041 test
+5. **Retake — Phase 11 đã đóng ở mã nguồn (tại lúc đóng Phase 11: 87/87 file test, 1041/1041 test
    xanh); việc còn treo là năm kịch bản chạy tay trên booth thật, chưa chạy.**
    Đo trực tiếp trên booth ngày 2026-08-18
    (`07-EVIDENCE-dslrbooth-triggers.md` §C/D/E) cho thấy retake trên màn chia
@@ -599,7 +601,7 @@ Còn treo — **cần xử lý trước sự kiện thật**:
 3. UAT bước 9 và 10 (đóng về tray, reboot cùng Windows) chưa xác nhận.
 4. Chưa ghi lại nguyên văn câu cảnh báo SmartScreen thấy trên máy booth thật.
 5. Bốn job `agent_nak` cũ có lý do lỗi không còn truy được — dữ liệu lịch sử, không ảnh hưởng vận hành.
-6. **Phase 11 (retake) đã đóng ở mã nguồn** (87/87 file, 1041/1041 test xanh,
+6. **Phase 11 (retake) đã đóng ở mã nguồn** (tại lúc đóng Phase 11: 87/87 file, 1041/1041 test xanh,
    `npm run typecheck`/`npm run build` sạch) **nhưng chưa đóng ở booth thật.**
    Năm kịch bản gate ở `11-CONTEXT.md` <verification> chưa chạy — cần auto-print
    TẮT (§7d) và một khách thứ hai thật sự đang xếp hàng. Xem §9 mục 5 và
@@ -608,7 +610,7 @@ Còn treo — **cần xử lý trước sự kiện thật**:
 
 Ưu tiên thấp hơn, đã ghi nhận:
 
-- 12 cảnh báo lint để làm baseline
+- Cảnh báo lint để làm baseline — số hiện tại ở dòng `Đo ngày` của §4
 - Thêm tiebreaker `, rowid ASC` vào thứ tự hàng chờ để biến hành vi đúng-trên-thực-tế thành cam kết tường minh
 - Người vận hành **không có màn hình nào xem được hàng chờ** — CMS chỉ đọc `getQueueLength()`, tức một con số. Khách phàn nàn chờ lâu thì không tra được họ đang ở vị trí nào
 - Rủi ro NAT của rate limit theo IP (§9)

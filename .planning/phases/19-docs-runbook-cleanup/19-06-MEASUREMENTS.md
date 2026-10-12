@@ -120,4 +120,45 @@ Gate re-run after the restore is green again (`CLASSIFICATION GATE OK: 4 ...`).
 The `<human-check>` of Task 2 (read the new subsection as someone building a first `.env`) is
 judgment, not automatable; it is left to the end-of-phase human verification pass.
 
+## Task 3 - WR-01 (test and lint numbers)
+
+Host load was high during this task (load average 12 to 16 from other projects on the same machine:
+an eslint run under `/opt/ai-search-worktrees`, a pytest run under `/opt/web-ticket`). Three full runs
+of `npm --prefix mirror-request test` were red on one and the same timing-sensitive test (a fourth
+invocation, with a vitest worker flag that this vitest 2.1.9 rejects, never ran any test and is not
+counted), and the next full run was green. Nothing under `mirror-request/test` or `mirror-request/src` was touched by this plan.
+
+Red runs, each with exactly one failure and nothing else:
+
+```
+FAIL  test/notification-sweep-limit.test.ts > NOT-04 — LIMIT in the SQL, and an order that puts the booth guest first > test 3: one sweep against a hung receiver costs `sweepLimit` requests, not one per due row
+AssertionError: expected 4 to be 5 // Object.is equality
+Test Files  1 failed | 115 passed (116)
+     Tests  1 failed | 1366 passed (1367)
+```
+
+That test sends five sequential 60 ms-timeout requests to a receiver that never answers and asserts
+all five arrived; under CPU contention the fifth falls outside its window. It passed on one of two
+isolated runs while the host was loaded, and `19-VALIDATION.md` records this suite as red sporadically
+under host load. The figures written into the document come from the green run only.
+
+Green run of `npm --prefix mirror-request test`, started 02:06:47, summary lines verbatim:
+
+```
+ Test Files  116 passed (116)
+      Tests  1367 passed (1367)
+```
+
+`npm --prefix mirror-request run lint`, exit 0, summary line verbatim:
+
+```
+✖ 21 problems (0 errors, 21 warnings)
+```
+
+MEASURED 2026-10-12: TEST FILES=116 TESTS=1367 LINT ERRORS=0 LINT WARNINGS=21
+
+Nothing above was taken from the plan, `19-REVIEW.md`, `19-VALIDATION.md` or an older commit. The
+document's previous figures (82 file / 967 test, 87/87 file / 1041/1041 test, 12 lint warnings) are
+three different answers to one question, which is what WR-01 reported.
+
 <!-- gsd:write-continue -->
