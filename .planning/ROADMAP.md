@@ -886,7 +886,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 9/9 | Not started |  |
-| 19. Docs, Runbook & Cleanup | 4/5 | Complete (DOC-01, DOC-03 một nửa - chờ MEA-01) | 2026-10-11 |
+| 19. Docs, Runbook & Cleanup | 5/7 | Complete (DOC-01, DOC-03 một nửa - chờ MEA-01) |  |
 | 20. Live-Booth Validation Gate | 0/TBD | Not started | - |
 
 **Phủ requirement và phụ thuộc** (khớp `## v1.1 Traceability` trong REQUIREMENTS.md; 58/58 đã map, không REQ nào mồ côi hay trùng):
@@ -1134,7 +1134,7 @@ Hai claim lệch nhau cần giải bằng số đo chứ không bằng việc ch
   3. Runbook nói bằng lời thẳng: mô hình attempt chỉ hoạt động khi nút Retake bật, hành vi đó không được vendor tài liệu hoá, và phiên bản dslrBooth đã pin là bao nhiêu (DOC-03); và có một bảng các chuỗi lỗi `/api/start` — các chuỗi chính thức ở REFERENCE §1.2 cộng bốn chuỗi đo được ở production (`not on the start screen` ×30, `Incorrect password` ×2, `Cannot GET /api/start` ×1, `ECONNREFUSED` ×1) — kèm cách đọc từng chuỗi (DOC-04).
   4. `cd web-slide && npm start` in một cảnh báo và thoát với mã 1 (`echo $?` → `1`); source vẫn ở trong git làm tham chiếu layout (D-08) (DOC-05).
 
-**Plans:** 4/7 plans executed (4 chạy trong phase này; `19-05` hoãn có chủ ý — chờ MEA-01; `19-06` và `19-07` là hai plan gap-closure thêm vào sau `19-VERIFICATION.md` `gaps_found`, `gap_closure: true`)
+**Plans:** 5/7 plans executed (4 chạy trong phase này; `19-05` hoãn có chủ ý — chờ MEA-01; `19-06` và `19-07` là hai plan gap-closure thêm vào sau `19-VERIFICATION.md` `gaps_found`, `gap_closure: true`)
 
 Plans:
 **Wave 1**
@@ -1151,7 +1151,7 @@ Plans:
 - [ ] 19-05-PLAN.md — **hoãn, `autonomous: false`**: backfill **marker hoãn MEA-01** (token dành riêng, định nghĩa ở `19-01-PLAN.md` mục `<marker_convention>`; tài liệu nào chỉ *nói về* marker thì gọi tên mô tả như dòng này, không in lại token) bằng phiên bản MEA-01 đo được. Task 1 là `checkpoint:human-verify` `gate="blocking-human"` với `<precondition>` trỏ vào `13-MEASUREMENTS.md`; Phase 13 chưa chạy nên executor **dừng và không commit gì** — đó là kết quả đúng, không phải thất bại
 
 **Wave 5** *(gap closure, sau khi `19-VERIFICATION.md` ghi `gaps_found`)*
-- [ ] 19-06-PLAN.md — `gap_closure`: `DEPLOYMENT.md` nói đúng về kênh giao ảnh (CR-01, khoảng trống duy nhất trong `gaps:`), về fail-fast (WR-02, mở rộng theo `config.ts`: **bốn** khoá nằm sai nhóm, không phải hai) và về số kiểm thử/lint của chính nó (WR-01, đo rồi mới viết); lật ba hàng disposition
+- [x] 19-06-PLAN.md — `gap_closure`: `DEPLOYMENT.md` nói đúng về kênh giao ảnh (CR-01, khoảng trống duy nhất trong `gaps:`), về fail-fast (WR-02, mở rộng theo `config.ts`: **bốn** khoá nằm sai nhóm, không phải hai) và về số kiểm thử/lint của chính nó (WR-01, đo rồi mới viết); lật ba hàng disposition
 
 **Wave 6** *(blocked on Wave 5 completion — hai plan cùng ghi `19-REVIEW-DISPOSITION.md`)*
 - [ ] 19-07-PLAN.md — `gap_closure`: tài liệu yêu cầu Agent khớp hiện vật đã giao (WR-03 bốn route không xác thực, WR-04 Electron tray + leftover `node-windows` được ghi lại chứ không bị khẳng định đã gỡ), đính chính việc gán sai phiên bản retake ở `PROJECT.md`/`ROADMAP.md` (phát hiện riêng của người xác minh; lượt quét tìm **bốn** vị trí), IN-01/IN-02 về guard `web-slide`, hai literal regex của cổng pin trong `19-05-PLAN.md` (so byte, không gì khác), `COVERAGE.md`, và đóng lượt với 0 hàng `open`

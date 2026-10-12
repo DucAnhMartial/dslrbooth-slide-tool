@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 19
 current_phase_name: Docs, Runbook & Cleanup
-current_plan: 5
+current_plan: 2
 status: executing
-stopped_at: Completed 19-04-PLAN.md
-last_updated: "2026-10-11T15:05:22.242Z"
-last_activity: 2026-10-11
+stopped_at: Completed 19-06-PLAN.md
+last_updated: "2026-10-12T02:13:35.350Z"
+last_activity: 2026-10-12
 last_activity_desc: Phase 19 execution started
-state_head: 85d9541b10b03452073979b7ff3a070d3530dfcb
+state_head: 171f2484b2a93b9e7a6f31ba1410afebdfc67e0b
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 33
-  completed_plans: 25
+  completed_plans: 26
   percent: 0
 ---
 
@@ -609,6 +609,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 19]: Retry column of the /api/start error vocabulary is computed from the onAgentAck regex and stamped at 0b7c22c; Phase 16 BTH-03 and backlog 999.3 will invalidate rows
 - [Phase 19]: Runbook pinned dslrBooth version is the deferred marker, not a measurement; DOC-01 and DOC-03 stay unticked until MEA-01 via UAT A-14 and plan 19-05
 - [Phase 19]: Retake OFF is documented as unmeasured with the RETAKE_GRACE_MS caveat; neither recommended nor vouched for
+- [Phase 19]: §3 webhook paragraph is ordered topic line, consequence sentence, action sentence (action names no key) so deleting the consequence sentence makes the 19-06 CR-01 gate red
+- [Phase 19]: Section 3 key classification derives from config.ts: four required() keys (AGENT_WS_TOKEN, DB_PASSWORD, CMS_USERNAME, CMS_PASSWORD_HASH) moved to a MỌI môi trường subsection with their placeholder strings; the review named only two
+- [Phase 19]: DEPLOYMENT.md carries one dated test/lint line (Đo ngày 2026-10-12) re-measured by its gate; Phase 11 lines labelled tại lúc đóng Phase 11
 
 ## Known Issues
 
@@ -635,8 +638,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-11T12:32:28.020Z
-**Stopped at:** Completed 19-04-PLAN.md
+**Last session:** 2026-10-12T02:13:34.886Z
+**Stopped at:** Completed 19-06-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -679,15 +682,16 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 19 P02 | 9 min | 3 tasks | 8 files |
 | Phase 19 P03 | 9 min | 3 tasks | 2 files |
 | Phase 19 P04 | 14 min | 3 tasks | 5 files |
+| Phase 19 P06 | 18 min | 3 tasks | 4 files |
 
 ## Current Position
 
-Current Plan: 5
+Current Plan: 2
 Total Plans in Phase: 7
 
-Phase: 19 (Docs, Runbook & Cleanup) — READY TO EXECUTE
+Phase: 19 (Docs, Runbook & Cleanup) — EXECUTING
 Status: Ready to execute
-Last activity: 2026-10-11 — Phase 19 execution started
+Last activity: 2026-10-12 — Phase 19 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 
