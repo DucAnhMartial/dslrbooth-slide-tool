@@ -21,4 +21,9 @@ console.error(
     'The room screen is now served by mirror-request at GET /display-screen. ' +
     'See mirror-request/docs/OPS-RUNBOOK.md section 12 (The cutover: retiring web-slide).'
 )
-process.exit(1)
+// The exit code is set rather than forced with an immediate exit call. This
+// file opens no handle (it loads nothing and listens on nothing), so the process
+// ends by itself once the line above has flushed, and that line cannot be cut
+// off mid-write when stderr is a pipe. Do not add a module load or a timer here:
+// a handle would turn this exit code into a hang.
+process.exitCode = 1

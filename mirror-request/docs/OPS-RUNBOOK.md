@@ -2321,6 +2321,15 @@ deliberate: Phase 19 success criterion 4 and audit L3 name `npm start`, and
 changing the app's own entry point is product work that is out of scope for a
 documentation phase. `main` in `web-slide/package.json` still names
 `server.js` for the same reason as D-08 above.
+One consequence of the guard exiting `1`: a supervisor entry that still runs
+`npm start` under a restart policy such as `Restart=always` turns the guard into
+a restart loop that reprints the warning every few seconds. That repeating line
+is the signal to remove (or disable) the `web-slide` supervisor entry, not a
+sign that the app is broken, so do not go looking for a fault in `web-slide`.
+The template systemd unit in the `web-slide/README.md` historical install block
+is where such an entry may still live. It runs `node server.js`, which the
+guard does not intercept, so a unit copied from it would not loop; it would keep
+the retired app running instead, and the fix is the same: remove the entry.
 
 ### What the operator will see in the logs
 

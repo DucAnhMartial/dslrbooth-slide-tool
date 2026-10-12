@@ -25,13 +25,13 @@ findings:
     title: "`requirements.md` NFR-4.3 vẫn mô tả Agent là Windows Service dùng `node-windows`"
   - id: IN-01
     severity: info
-    disposition: open
+    disposition: fixed
     title: "`retired.js` gọi `process.exit(1)` ngay sau `console.error`"
   - id: IN-02
     severity: info
-    disposition: open
+    disposition: fixed
     title: "Dưới một supervisor có `Restart=always`, `npm start` thoát mã 1 sẽ thành vòng lặp khởi động lại liên tục"
-open: 2
+open: 0
 total: 7
 recorded: 2026-10-11T12:45:41.352Z
 ---
@@ -45,8 +45,8 @@ recorded: 2026-10-11T12:45:41.352Z
 | WR-02 | warning | fixed | 19-06-PLAN.md Task 2 — wider than the original finding: four keys, not two (AGENT_WS_TOKEN, DB_PASSWORD, CMS_USERNAME, CMS_PASSWORD_HASH are all required() in config.ts); moved to a new §3 subsection with their placeholder strings |
 | WR-03 | warning | fixed | 19-07-PLAN.md Task 1 — NFR-3.4 now names all four routes the trigger server registers (/dslrbooth-event, /health, /display, /display-state), says none authenticates and that the loopback bind of NFR-3.3 is the only access control; the route list is derived from src/triggers/server.ts at gate time |
 | WR-04 | warning | fixed | 19-07-PLAN.md Task 1 — wider than the original finding: four places, not one (Project Vision opening sentence, NFR-4.3, AC-5 and the NFR-4.3 traceability row; the review named NFR-4.3 only), plus two more found while editing (AC-6 "service restarts" and the node-windows line under Dependencies). Describes the Electron tray app and records that node-windows and service/install-service.js are still present and that electron-builder.json excludes the library. The dependency itself is NOT removed (source-code work for a later phase) |
-| IN-01 | info | open | - |
-| IN-02 | info | open | - |
+| IN-01 | info | fixed | 19-07-PLAN.md Task 2 — web-slide/retired.js now sets process.exitCode = 1 instead of ending the process by hand; it still loads nothing, so the process ends on its own after the stderr write. npm --prefix web-slide start was re-run on the real file: one line containing retired, exit 1 |
+| IN-02 | info | fixed | 19-07-PLAN.md Task 2 — OPS-RUNBOOK.md section 12 guard paragraph now says a supervisor entry running npm start under Restart=always loops and reprints the warning, that the loop is the signal to remove the entry, and that the README template unit runs node server.js (unguarded) so it would keep the app alive instead |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.
