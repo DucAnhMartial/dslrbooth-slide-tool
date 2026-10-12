@@ -76,4 +76,30 @@ a topic line whose window is satisfied by the consequence sentence alone, and th
 names no key. Reading order is topic, consequence, then action, which keeps the consequence ahead of
 the instruction.
 
+## Task 2 - WR-02 (key classification)
+
+KEY CLASSIFICATION: derived from `mirror-request/src/config.ts` at blob `a24b33693bc6dfa72fc6848b25b0662593d9fac7`
+(`git rev-parse HEAD:mirror-request/src/config.ts`), comment lines filtered, by the same regexes the gate uses:
+
+- `required()` set, 4 keys with their placeholder strings: `AGENT_WS_TOKEN`=`replace-with-agent-token`,
+  `DB_PASSWORD`=`replace-with-readonly-password`, `CMS_USERNAME`=`replace-with-cms-username`,
+  `CMS_PASSWORD_HASH`=`replace-with-cms-password-hash`. Not gated by environment: red in `development` too.
+- `isProduction && ... errors.push` set, 4 keys: `WEBHOOK_HMAC_SECRET`, `PROXY_IP_WHITELIST`,
+  `DISPLAY_IP_WHITELIST`, `CMS_IP_WHITELIST`. Unchanged `### Bốn khoá bắt buộc` table.
+- Remaining keys filed under no-fail-fast after the clean-up: `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER`
+  `SMTP_HOST` `SMTP_PORT` `SMTP_SECURE` `SMTP_USER` `SMTP_PASS` `EMAIL_FROM` `TWILIO_ACCOUNT_SID`
+  `TWILIO_AUTH_TOKEN` `TWILIO_FROM_NUMBER` `LOCAL_STORE_PATH` `RETAKE_GRACE_MS` `NOTIFY_WEBHOOK_URL`
+  `ALERT_WEBHOOK_URL`. `BACKUP_KEEP_COUNT` also `errors.push`es but only when a present value is invalid,
+  so it is in neither fail-fast set and was left out of every table.
+
+Scope versus the review: `19-REVIEW.md` WR-02 named two keys (the CMS pair). The code puts four keys in
+the `required()` set, so the fix moved four: the `Agent` row, the `CMS` row and `DB_PASSWORD` out of the
+`MySQL` row. The `xem §6` pointer of the old CMS row moved with its keys into the new subsection.
+
+Gate, first run on the fixed file, exit 0:
+
+```
+CLASSIFICATION GATE OK: 4 required() keys named with placeholders in the every-environment subsection and absent from the no-fail-fast table, both webhook keys present in it, 4 production-guarded keys still tabled
+```
+
 <!-- gsd:write-continue -->

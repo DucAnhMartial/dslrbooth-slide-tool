@@ -13,7 +13,7 @@ findings:
     title: "DEPLOYMENT.md giữ các số kiểm thử và lint đã cũ, tự mâu thuẫn trong cùng file"
   - id: WR-02
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "DEPLOYMENT.md xếp `CMS_USERNAME` và `CMS_PASSWORD_HASH` vào nhóm \"không có fail-fast\""
   - id: WR-03
     severity: warning
@@ -31,7 +31,7 @@ findings:
     severity: info
     disposition: open
     title: "Dưới một supervisor có `Restart=always`, `npm start` thoát mã 1 sẽ thành vòng lặp khởi động lại liên tục"
-open: 6
+open: 5
 total: 7
 recorded: 2026-10-11T12:45:41.352Z
 ---
@@ -42,7 +42,7 @@ recorded: 2026-10-11T12:45:41.352Z
 |---------|----------|-------------|--------|
 | CR-01 | critical | fixed | 19-06-PLAN.md Task 1 — DEPLOYMENT.md §0, §3, §12 now state NOTIFY_WEBHOOK_URL and ALERT_WEBHOOK_URL are two channels with no fallback and carry the consequence of an empty value |
 | WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
+| WR-02 | warning | fixed | 19-06-PLAN.md Task 2 — wider than the original finding: four keys, not two (AGENT_WS_TOKEN, DB_PASSWORD, CMS_USERNAME, CMS_PASSWORD_HASH are all required() in config.ts); moved to a new §3 subsection with their placeholder strings |
 | WR-03 | warning | open | - |
 | WR-04 | warning | open | - |
 | IN-01 | info | open | - |

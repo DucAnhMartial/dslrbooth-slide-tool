@@ -147,13 +147,32 @@ thực tế: nếu bạn `pm2 start` khi chưa đủ khoá, nó crash-loop tới
 | `DISPLAY_IP_WHITELIST` | IP các máy chạy màn hình phòng | Không có mặc định hợp lý nào, nên rỗng = bị từ chối |
 | `CMS_IP_WHITELIST` | IP laptop người vận hành | **Danh sách riêng**, không phải `DISPLAY_IP_WHITELIST`. Dùng chung một danh sách thì hoặc khoá người vận hành ra ngoài, hoặc phơi CMS cho mọi cái TV |
 
+### Các khoá bắt buộc ở MỌI môi trường — thiếu hoặc còn giá trị chỗ dành thì không khởi động
+
+Nhóm này **không** phụ thuộc `NODE_ENV`: `loadConfig()` đòi nó ở `development`
+y như ở `production`. Nó đỏ trong **hai** trường hợp, và hai trường hợp hỏng
+giống hệt nhau — khoá không có, **hoặc** khoá có mặt nhưng còn đúng chuỗi chỗ
+dành ghi ở cột bên phải.
+
+| Khoá | Giá trị chỗ dành |
+|---|---|
+| `AGENT_WS_TOKEN` | `replace-with-agent-token` |
+| `DB_PASSWORD` | `replace-with-readonly-password` |
+| `CMS_USERNAME` | `replace-with-cms-username` |
+| `CMS_PASSWORD_HASH` | `replace-with-cms-password-hash` |
+
+Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
+thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
+`max_restarts: 10` — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
+Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
+`CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
+không bao giờ là mật khẩu thô.
+
 ### Các khoá cần đặt nhưng không có fail-fast
 
 | Nhóm | Khoá |
 |---|---|
-| Agent | `AGENT_WS_TOKEN` (Bearer token, so sánh bằng `timingSafeEqual`) |
-| MySQL | `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER` `DB_PASSWORD` |
-| CMS | `CMS_USERNAME` `CMS_PASSWORD_HASH` — xem §6 |
+| MySQL | `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER` |
 | Email | `SMTP_HOST` `SMTP_PORT` `SMTP_SECURE` `SMTP_USER` `SMTP_PASS` `EMAIL_FROM` |
 | SMS | `TWILIO_ACCOUNT_SID` `TWILIO_AUTH_TOKEN` `TWILIO_FROM_NUMBER` |
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
@@ -605,7 +624,8 @@ MySQL
   [ ] verifyRegistrationsView.ts --source=view  → khớp
 
 Máy chủ
-  [ ] .env đủ 4 khoá bắt buộc (không để PROXY_IP_WHITELIST mặc định)
+  [ ] .env đủ 4 khoá bắt buộc ở production (không để PROXY_IP_WHITELIST mặc định)
+  [ ] .env đủ 4 khoá bắt buộc ở mọi môi trường, không khoá nào còn replace-with-...
   [ ] dry-run loadConfig() → "config OK"
   [ ] đặt NOTIFY_WEBHOOK_URL + ALERT_WEBHOOK_URL (hai kênh, không fallback)
       — NOTIFY rỗng thì không khách nào nhận ảnh, /health đọc degraded
