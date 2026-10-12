@@ -1,26 +1,22 @@
 ---
-status: testing
+status: partial
 phase: 19-docs-runbook-cleanup
 source: [19-VERIFICATION.md]
 started: 2026-10-12T02:46:26Z
-updated: 2026-10-12T02:46:26Z
+updated: 2026-10-12T03:10:00Z
 ---
 
 ## Current Test
 
-number: 1
-name: MEA-01 (chặn 19-05) — một người đứng tại máy booth đọc phiên bản dslrBooth ở màn hình About và trạng thái auto-update, ghi vào `.planning/phases/13-operator-gate/13-MEASUREMENTS.md` dòng 20, rồi chạy 19-05
-expected: |
-  Năm chỗ giữ chỗ marker được điền nguyên văn số đo; DOC-01 và DOC-03 mới được tick.
-  Vì sao cần người: không có cách đọc phiên bản của một ứng dụng trên máy booth từ repo.
-  Agent không được suy ra từ bản mới nhất hay từ tài liệu.
-awaiting: user response
+[testing paused — 6 items outstanding]
 
 ## Tests
 
 ### 1. MEA-01 (chặn 19-05) — đọc phiên bản dslrBooth ở màn hình About và trạng thái auto-update trên máy booth, ghi vào `13-MEASUREMENTS.md` dòng 20, rồi chạy 19-05
 expected: Năm chỗ giữ chỗ marker được điền nguyên văn số đo; DOC-01 và DOC-03 mới được tick
-result: [pending]
+result: blocked
+blocked_by: physical-device
+reason: "Chưa có ai đứng tại máy booth: `13-MEASUREMENTS.md` dòng 18-23 vẫn `CHƯA ĐO` và `19-05` chưa chạy (không có `19-05-SUMMARY.md`), nên chưa có gì để xác nhận. Cổng thật là `13-01-PLAN.md` (`autonomous: false`, `user_setup.service: booth-pc`, requirements `[MEA-01, MEA-03, MEA-06]`)."
 
 ### 2. Đọc `OPS-RUNBOOK` §2 như người đang dọn đĩa (19-03 D6)
 expected: Biết bảng nào chiếm chỗ, chạy lệnh chỉ đọc nào; hiểu rằng không gì lên lịch `db:retention`; mục "What Phases 15 and 16 will invalidate here" đọc như một bàn giao
@@ -47,8 +43,8 @@ result: [pending]
 total: 6
 passed: 0
 issues: 0
-pending: 6
+pending: 5
 skipped: 0
-blocked: 0
+blocked: 1
 
 ## Gaps
