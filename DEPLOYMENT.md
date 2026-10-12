@@ -21,7 +21,7 @@ Ba thư mục trong repo, nhưng chỉ **hai** cái được triển khai:
 |---|---|---|
 | `mirror-request` | Máy chủ Linux, cạnh MySQL | **Toàn bộ nghiệp vụ.** Nạp đăng ký, xếp hàng chờ, điều khiển buồng, gửi thông báo, phục vụ màn hình phòng + trang tra cứu + CMS |
 | `dslrbooth-agent` | Máy PC của buồng ảnh (Windows) | **Relay ngu.** Chuyển lệnh WebSocket thành lệnh dslrBooth Local API và báo sự kiện về. Không có logic |
-| `web-slide` | — | **Đã ngưng dùng.** Giữ lại trong repo làm tham chiếu; `NOTIFY_WEBHOOK_URL` đã để trống để không còn gọi tới nó |
+| `web-slide` | — | **Đã ngưng dùng.** Giữ lại trong repo làm tham chiếu. Ngưng `web-slide` **không** tắt kênh giao ảnh: `NOTIFY_WEBHOOK_URL` vẫn phải trỏ tới một receiver giao ảnh thật, để trống thì không khách nào nhận ảnh — xem OPS-RUNBOOK §8, §12 |
 
 Ranh giới quan trọng nhất, ghi trong `mirror-request/CLAUDE.md` và phải giữ
 nguyên khi triển khai:
@@ -158,6 +158,8 @@ thực tế: nếu bạn `pm2 start` khi chưa đủ khoá, nó crash-loop tới
 | SMS | `TWILIO_ACCOUNT_SID` `TWILIO_AUTH_TOKEN` `TWILIO_FROM_NUMBER` |
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
+| Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
+| Webhook cảnh báo | `ALERT_WEBHOOK_URL` — để trống thì cảnh báo hệ thống không tới ai và `/health` đọc `degraded`; không fallback sang khoá giao ảnh |
 
 #### `RETAKE_GRACE_MS` — ân hạn retake (Phase 11)
 
@@ -198,7 +200,12 @@ nào. Thứ thật sự chặn một lượt chụp chưa được duyệt là `
 phiên chưa từng được xác nhận vẫn bị chặn bởi `SESSION_TIMEOUT_MS`. Chi tiết:
 **OPS-RUNBOOK §3**.
 
-Đặt `NOTIFY_WEBHOOK_URL=` (trống) — `web-slide` đã ngưng.
+Hai khoá webhook, `NOTIFY_WEBHOOK_URL` (giao ảnh cho khách) và `ALERT_WEBHOOK_URL`
+(cảnh báo hệ thống), là hai kênh tách biệt, **không fallback** (OPS-RUNBOOK §3).
+Để khoá giao ảnh rỗng thì **không khách nào nhận ảnh** — service bỏ qua khâu
+giao ảnh, không tạo thông báo nào — và `/health` đọc `degraded`; để khoá cảnh báo
+rỗng thì cảnh báo hệ thống không tới ai; khoá này không bao giờ mượn khoá kia.
+Vì vậy hãy đặt cả hai thành receiver thật.
 
 ### Kiểm cấu hình *trước* khi start, để không crash-loop
 
@@ -600,6 +607,8 @@ MySQL
 Máy chủ
   [ ] .env đủ 4 khoá bắt buộc (không để PROXY_IP_WHITELIST mặc định)
   [ ] dry-run loadConfig() → "config OK"
+  [ ] đặt NOTIFY_WEBHOOK_URL + ALERT_WEBHOOK_URL (hai kênh, không fallback)
+      — NOTIFY rỗng thì không khách nào nhận ảnh, /health đọc degraded
   [ ] npm ci && npm run build && npm test
   [ ] seedRegistrationsCursor.js  ← trước lần start đầu tiên
   [ ] pm2 delete + start + save (đừng chỉ restart)

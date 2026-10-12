@@ -5,7 +5,7 @@ titles: json
 findings:
   - id: CR-01
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "DEPLOYMENT.md bảo vận hành đặt `NOTIFY_WEBHOOK_URL=` rỗng, trong khi rỗng nghĩa là không khách nào nhận được ảnh"
   - id: WR-01
     severity: warning
@@ -31,7 +31,7 @@ findings:
     severity: info
     disposition: open
     title: "Dưới một supervisor có `Restart=always`, `npm start` thoát mã 1 sẽ thành vòng lặp khởi động lại liên tục"
-open: 7
+open: 6
 total: 7
 recorded: 2026-10-11T12:45:41.352Z
 ---
@@ -40,7 +40,7 @@ recorded: 2026-10-11T12:45:41.352Z
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | open | - |
+| CR-01 | critical | fixed | 19-06-PLAN.md Task 1 — DEPLOYMENT.md §0, §3, §12 now state NOTIFY_WEBHOOK_URL and ALERT_WEBHOOK_URL are two channels with no fallback and carry the consequence of an empty value |
 | WR-01 | warning | open | - |
 | WR-02 | warning | open | - |
 | WR-03 | warning | open | - |
