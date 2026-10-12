@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 19
 current_phase_name: Docs, Runbook & Cleanup
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 19-06-PLAN.md
-last_updated: "2026-10-12T02:13:35.350Z"
+stopped_at: Completed 19-07-PLAN.md
+last_updated: "2026-10-12T02:26:29.990Z"
 last_activity: 2026-10-12
 last_activity_desc: Phase 19 execution started
-state_head: 171f2484b2a93b9e7a6f31ba1410afebdfc67e0b
+state_head: fb6001c42d89e62edc0dc4c605d4c22f048265f6
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 33
-  completed_plans: 26
+  completed_plans: 27
   percent: 0
 ---
 
@@ -612,6 +612,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 19]: §3 webhook paragraph is ordered topic line, consequence sentence, action sentence (action names no key) so deleting the consequence sentence makes the 19-06 CR-01 gate red
 - [Phase 19]: Section 3 key classification derives from config.ts: four required() keys (AGENT_WS_TOKEN, DB_PASSWORD, CMS_USERNAME, CMS_PASSWORD_HASH) moved to a MỌI môi trường subsection with their placeholder strings; the review named only two
 - [Phase 19]: DEPLOYMENT.md carries one dated test/lint line (Đo ngày 2026-10-12) re-measured by its gate; Phase 11 lines labelled tại lúc đóng Phase 11
+- [Phase 19]: 19-07: GAP RUN BASE is 793d6b4 (the HEAD 19-06 recorded at its start) so the fenced-file gate covers the whole gap run
+- [Phase 19]: 19-07: NFR-4.3/AC-5/AC-6 say the Electron app does not restart after a crash and starts after sign-in; node-windows and service/install-service.js are recorded as leftovers, not removed
+- [Phase 19]: 19-07: pin-gate deferred item closed as status: resolved (the open-artifact scanner reads only resolved as closed)
 
 ## Known Issues
 
@@ -638,8 +641,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-12T02:13:34.886Z
-**Stopped at:** Completed 19-06-PLAN.md
+**Last session:** 2026-10-12T02:26:29.721Z
+**Stopped at:** Completed 19-07-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -683,10 +686,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 19 P03 | 9 min | 3 tasks | 2 files |
 | Phase 19 P04 | 14 min | 3 tasks | 5 files |
 | Phase 19 P06 | 18 min | 3 tasks | 4 files |
+| Phase 19 P07 | 10 min | 3 tasks | 9 files |
 
 ## Current Position
 
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 7
 
 Phase: 19 (Docs, Runbook & Cleanup) — EXECUTING
