@@ -275,5 +275,21 @@ export function createApp(deps: ServiceDeps): express.Express {
     serveUploadedAsset(config.CMS_UPLOAD_DIR),
   );
 
+  // PHO-03: guest photographs copied to this machine. Same union gate and the
+  // same handler as /uploads, deliberately: a TV has no session (D-12), so the
+  // network layer is the WHOLE access control for photographs of real people.
+  app.get(
+    '/photos/:filename',
+    (req, res, next) => {
+      const ip = clientIp(req);
+      if (!isWhitelisted(ip, [...config.DISPLAY_IP_WHITELIST, ...config.CMS_IP_WHITELIST])) {
+        log.warn(`Blocked /photos from non-whitelisted IP: ${ip}`);
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      next();
+    },
+    serveUploadedAsset(config.PHOTO_STORE_DIR),
+  );
+
   return app;
 }

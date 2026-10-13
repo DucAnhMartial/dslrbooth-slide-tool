@@ -66,6 +66,15 @@ function harness() {
 
   const qs = new QueueService(store);
   openServices.push(qs);
+  // PHO-03: a resolved address is now followed by a download of its bytes. This
+  // file is about the ordering of the row and the RESOLVER, and DIRECT is a
+  // real vendor host, so the download is refused here — it must never leave the
+  // process. The case where it succeeds is test/photo-asset-store.test.ts.
+  qs.bindPhotoAssetStore({
+    fetchAndStore: async () => {
+      throw new Error('no network in this suite');
+    },
+  });
   return { store, qs, eventId, dbPath };
 }
 

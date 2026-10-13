@@ -5,6 +5,7 @@ import type { EnvConfig } from '../types';
 import { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
+import { createPhotoAssetStore, PhotoAssetError, type PhotoAssetStore } from '../photos/photoAssetStore';
 import { toGivenName } from '../display/displayServer';
 import { createHash } from 'node:crypto';
 
@@ -131,6 +132,14 @@ export class QueueService {
    * production with an empty list.
    */
   private photoUrlAllowedHosts: readonly string[];
+  /**
+   * PHO-03: copies a resolved photo's bytes onto this machine's disk. Built in
+   * the constructor from injected config (the Phase 2 seam) and replaceable via
+   * bindPhotoAssetStore(), for the same reason resolveImageUrl is: a suite must
+   * never reach a third-party host. Creating it touches nothing on disk — the
+   * directory is made on the first write.
+   */
+  private photoAssets: PhotoAssetStore;
 
   private notificationService: { sendPhotoLink: (jid: string, url: string) => Promise<void> } | null = null;
   /**
@@ -232,7 +241,7 @@ export class QueueService {
     // optional property is the test-injection seam, matching Phase 2's
     // constructor-injection pattern for every other timing value here — never
     // read from getConfig() inside a method body.
-    config: Pick<EnvConfig, 'SESSION_TIMEOUT_MS' | 'NEXT_GUEST_COUNTDOWN_MS' | 'SESSION_MAX_RETRIES' | 'BOOTH_RELEASE_TIMEOUT_MS' | 'RETAKE_GRACE_MS' | 'PHOTO_URL_ALLOWED_HOSTS'>
+    config: Pick<EnvConfig, 'SESSION_TIMEOUT_MS' | 'NEXT_GUEST_COUNTDOWN_MS' | 'SESSION_MAX_RETRIES' | 'BOOTH_RELEASE_TIMEOUT_MS' | 'RETAKE_GRACE_MS' | 'PHOTO_URL_ALLOWED_HOSTS' | 'PHOTO_STORE_DIR' | 'PHOTO_FETCH_MAX_BYTES' | 'PHOTO_FETCH_TIMEOUT_MS' | 'PHOTO_FETCH_MAX_REDIRECTS'>
       & { PENDING_PRINT_EXPIRY_MS?: number; NO_PHOTO_CLOSE_DELAY_MS?: number } = getConfig(),
   ) {
     this.store = store;
@@ -276,6 +285,15 @@ export class QueueService {
     // rather than throwing; the real getConfig() always supplies an array and
     // fails fast at startup in production when it is empty.
     this.photoUrlAllowedHosts = config.PHOTO_URL_ALLOWED_HOSTS ?? [];
+    // PHO-03. The same fallback reasoning as above: fixtures that predate the
+    // keys get the shipped defaults (config.ts) rather than a TypeError.
+    this.photoAssets = createPhotoAssetStore({
+      dir: config.PHOTO_STORE_DIR ?? './data/photos',
+      maxBytes: config.PHOTO_FETCH_MAX_BYTES ?? 5_242_880,
+      timeoutMs: config.PHOTO_FETCH_TIMEOUT_MS ?? 15_000,
+      maxRedirects: config.PHOTO_FETCH_MAX_REDIRECTS ?? 3,
+      allowedHosts: this.photoUrlAllowedHosts,
+    });
   }
 
   start(): void {
@@ -426,6 +444,10 @@ export class QueueService {
    */
   bindImageUrlResolver(fn: (shareUrl: string) => Promise<string | undefined>): void {
     this.resolveImageUrl = fn;
+  }
+  /** PHO-03: the bytes-to-disk copier, injectable for the reason above. */
+  bindPhotoAssetStore(store: PhotoAssetStore): void {
+    this.photoAssets = store;
   }
     bindNotificationService(ns: { sendPhotoLink: (jid: string, url: string) => Promise<void> } | null): void {
       this.notificationService = ns;
@@ -1756,7 +1778,27 @@ export class QueueService {
     try {
       const direct = await this.resolveImageUrl(shareUrl);
       if (!direct) return;
-      if (this.store.setEventPhotoImageUrl(jobId, direct)) {
+
+      // PHO-03 (audit H7): try to keep our own copy of the bytes. This sits
+      // AFTER the history row is safe and inside its own try/catch, the same
+      // discipline as recordPhotoHistory(): "history is the strictly less
+      // important of the two; it fails alone". A dead network, a refused host or
+      // a full disk costs the guest nothing — `image_url` simply keeps the
+      // provider's address, exactly what it did before this existed.
+      //
+      // The log line carries the job id and a reason code only. A PhotoAssetError
+      // message is already URL-free; anything else is reported as 'unexpected'
+      // rather than echoing a message that may embed an address (D-13: mask()
+      // does not recognise URLs).
+      let finalUrl = direct;
+      try {
+        finalUrl = await this.photoAssets.fetchAndStore(jobId, direct);
+      } catch (err) {
+        const reason = err instanceof PhotoAssetError ? err.reason : 'unexpected';
+        queueLogger.warn(`Photo bytes for ${jobId} not stored locally, keeping the provider URL: reason=${reason}`);
+      }
+
+      if (this.store.setEventPhotoImageUrl(jobId, finalUrl)) {
         queueLogger.info(`Resolved display image for ${jobId}`);
       }
     } catch (err) {

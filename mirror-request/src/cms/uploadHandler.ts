@@ -48,7 +48,7 @@ const ALLOWED_TYPES = {
   webp: 'image/webp',
 } as const;
 
-type AllowedKind = keyof typeof ALLOWED_TYPES;
+export type AllowedKind = keyof typeof ALLOWED_TYPES;
 
 /**
  * The extension minted for each sniffed kind. This is the ONLY place an
@@ -61,7 +61,7 @@ type AllowedKind = keyof typeof ALLOWED_TYPES;
  * a `.png` that is not a PNG. It exists so an operator browsing the upload
  * directory sees something intelligible, not because anything trusts it.
  */
-const EXTENSION_FOR_KIND: Record<AllowedKind, string> = {
+export const EXTENSION_FOR_KIND: Record<AllowedKind, string> = {
   png: 'png',
   jpeg: 'jpg',
   gif: 'gif',

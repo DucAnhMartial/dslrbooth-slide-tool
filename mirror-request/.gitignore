@@ -32,6 +32,14 @@ data/backups/
 # directory untracked and dragged its contents into view alongside it.
 data/uploads/
 
+# Guest photographs copied to disk (PHO-03, audit H7), served back out of
+# /photos. These are photographs of real people at real events: personal data,
+# runtime state rather than source, and one `git add -A` would put them in
+# history permanently. This is also the "second copy" that 08-CONTEXT.md D-10
+# once said would never exist, so it is ignored in the SAME commit that first
+# makes the service write it.
+data/photos/
+
 # A pre-mutation backup belongs in data/backups/ above. This second pattern
 # exists because the convention is easy to miss in a hurry, and a backup left
 # beside the live file inherits its full sensitivity either way.

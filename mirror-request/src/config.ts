@@ -192,6 +192,23 @@ export function loadConfig(): EnvConfig {
     CMS_UPLOAD_DIR: get('CMS_UPLOAD_DIR') ?? './data/uploads',
     CMS_UPLOAD_MAX_BYTES: toNum('CMS_UPLOAD_MAX_BYTES', 5_242_880),
     PHOTO_URL_ALLOWED_HOSTS: photoUrlAllowedHosts,
+    // PHO-03 (audit H7): guest-photo bytes are copied to THIS machine's disk.
+    // Same posture as CMS_UPLOAD_DIR above (D-15): the directory lives OUTSIDE
+    // the code tree, and none of the four keys has a production fail-fast
+    // because every default is correct out of the box.
+    PHOTO_STORE_DIR: get('PHOTO_STORE_DIR') ?? './data/photos',
+    // 5 MiB, the same number as CMS_UPLOAD_MAX_BYTES. It is an INFERENCE from
+    // two measured photos (314 KB in the header of display/imageUrlResolver.ts,
+    // 522164 bytes in notifications/resolveImageUrl.ts), not from a
+    // distribution: a different layout or resolution could produce a larger
+    // legitimate file. That is why it is a key and not a constant, and why a
+    // refusal for this reason is logged as `too_large` and nothing else.
+    PHOTO_FETCH_MAX_BYTES: toNum('PHOTO_FETCH_MAX_BYTES', 5_242_880),
+    // Longer than RESOLVE_TIMEOUT_MS (4 s) on purpose: that bound protects the
+    // capture path, and this download is NOT on it (resolvePhotoImageUrl is
+    // fire-and-forget).
+    PHOTO_FETCH_TIMEOUT_MS: toNum('PHOTO_FETCH_TIMEOUT_MS', 15_000),
+    PHOTO_FETCH_MAX_REDIRECTS: toNum('PHOTO_FETCH_MAX_REDIRECTS', 3),
     DB_HOST: get('DB_HOST') ?? 'localhost',
     // MySQL default port. Was previously 5432 (a Postgres-era leftover) —
     // the poller reads MySQL, not Postgres (RESEARCH.md Pitfall 4).

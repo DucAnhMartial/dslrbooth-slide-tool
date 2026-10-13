@@ -295,6 +295,13 @@ export interface EnvConfig {
   // every other route including /on-register.
   CMS_UPLOAD_DIR: string;
   CMS_UPLOAD_MAX_BYTES: number;
+  // PHO-03: where guest-photo bytes are stored and served from (`/photos/`),
+  // plus the three bounds on fetching them. See config.ts for the reasoning on
+  // each default.
+  PHOTO_STORE_DIR: string;
+  PHOTO_FETCH_MAX_BYTES: number;
+  PHOTO_FETCH_TIMEOUT_MS: number;
+  PHOTO_FETCH_MAX_REDIRECTS: number;
   // PHO-05: hosts a guest-photo URL may point at ("equal to an entry or a
   // subdomain of one"). Deliberately has NO default and no literal anywhere in
   // the code — the vendor domain lives only in `.env` (ROADMAP note 2), so a
