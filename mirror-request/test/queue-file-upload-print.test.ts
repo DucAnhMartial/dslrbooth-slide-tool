@@ -295,13 +295,15 @@ describe("dslrBooth file_upload -> pending-print slot, never a direct notificati
   it('a payload with no param3 at all is still accepted and written to the slot, preserving every pre-existing caller', () => {
     // Phase 2-4 tests and any non-dslrBooth source send { photoUrl } with no
     // param3. Narrowing to "print only" must not silently break them.
+    // PHO-05: the fixture URL is https because the entrance gate accepts only
+    // https; the scheme was incidental to what this case proves.
     const { store, rows } = buildStore();
     const { service, sendPhotoLink } = buildService(store);
 
-    service.onAgentEvent('file_upload', JOB, { photoUrl: 'http://example.com/x.jpg' });
+    service.onAgentEvent('file_upload', JOB, { photoUrl: 'https://example.com/x.jpg' });
 
     expect(sendPhotoLink).not.toHaveBeenCalled();
-    expect(rows.get(JOB)?.photoUrl).toBe('http://example.com/x.jpg');
+    expect(rows.get(JOB)?.photoUrl).toBe('https://example.com/x.jpg');
     service.stop();
   });
 

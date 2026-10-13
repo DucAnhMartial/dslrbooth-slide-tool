@@ -39,6 +39,12 @@ export default defineConfig({
       // own .env. Suites that need a non-empty list still set it themselves
       // in `vi.hoisted`, which runs after this block is applied.
       DISPLAY_IP_WHITELIST: '',
+      // PHO-05: pinned empty in the same commit that adds the key, for the
+      // same reason as the allow-lists above — the suite must not depend on a
+      // developer's own .env. Empty means "any https host" outside
+      // production; suites that need a real list inject it through the
+      // QueueService constructor.
+      PHOTO_URL_ALLOWED_HOSTS: '',
     },
   },
 });

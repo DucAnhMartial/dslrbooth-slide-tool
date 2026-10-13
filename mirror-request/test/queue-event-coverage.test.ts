@@ -498,15 +498,15 @@ describe('QueueService.onAgentEvent — the five real handlers are unchanged by 
     // The composite anchor first — delivery is still gated on a pending-print
     // slot being open for the job (D-04/D-07).
     service.onAgentEvent('processing_start', 'job-x', { param5: composite });
-    service.onAgentEvent('file_upload', 'job-x', { photoUrl: 'http://example.com/x.jpg' });
+    service.onAgentEvent('file_upload', 'job-x', { photoUrl: 'https://example.com/x.jpg' });
     await Promise.resolve(); // let any fire-and-forget async settle
 
     expect(sendPhotoLink).not.toHaveBeenCalled();
-    expect(rows.get('job-x')?.photoUrl).toBe('http://example.com/x.jpg');
+    expect(rows.get('job-x')?.photoUrl).toBe('https://example.com/x.jpg');
 
     service.onAgentEvent('printing', 'job-x', { param1: composite });
     await Promise.resolve();
-    expect(sendPhotoLink).toHaveBeenCalledWith('job-x', 'http://example.com/x.jpg');
+    expect(sendPhotoLink).toHaveBeenCalledWith('job-x', 'https://example.com/x.jpg');
     service.stop();
   });
 });

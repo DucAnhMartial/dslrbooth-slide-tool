@@ -232,7 +232,14 @@ describe('QueueService — every ignore branch on the retake/print path logs exa
 
     const lines = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('carried no URL'));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toBe(`Print upload for ${JOB} carried no URL in photoUrl or param2`);
+    // PHO-05 replaced the one-off wording with the uniform rejection line, which
+    // carries the reason and the hostname for all five rejection kinds. The
+    // phrase 'carried no URL in photoUrl or param2' is kept so a grep for it
+    // still finds this case; what this assertion pins is unchanged: exactly one
+    // line, naming the job, with no URL value in it.
+    expect(lines[0]).toBe(
+      `Print upload for ${JOB} rejected, not stored and not sent: reason=empty host=(none) (carried no URL in photoUrl or param2)`,
+    );
     expect(lines[0]).toContain(JOB);
     expect(lines[0]).not.toContain('fotoshare');
     expect(lines[0]).not.toContain('param2='); // the field NAME is fine in the message; the field's URL VALUE is what must never appear

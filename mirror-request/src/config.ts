@@ -137,6 +137,15 @@ export function loadConfig(): EnvConfig {
   // reasoning applies: there is no sensible site-independent default, and an
   // unset list in production would silently allow every address.
   const cmsIpWhitelist = toCSV('CMS_IP_WHITELIST', []);
+  // PHO-05 (audit M9): the hosts a guest-photo URL may point at, as a
+  // comma-separated list matched as "equal to an entry OR a subdomain of one".
+  // The fallback is deliberately an EMPTY array: the real value is the booth
+  // vendor's domain, and ROADMAP note 2 forbids it living in code — the day
+  // the vendor changes domain, a literal here would make every photo fail at
+  // the entrance. Empty means "allow any https host" in development/test only
+  // (the same escape hatch as security/ipAllowlist.ts), which is safe because
+  // an empty list in production is a startup error.
+  const photoUrlAllowedHosts = toCSV('PHOTO_URL_ALLOWED_HOSTS', []);
 
   const backup = readBackupSettings(errors);
 
@@ -174,6 +183,7 @@ export function loadConfig(): EnvConfig {
     // defaults that are correct out of the box.
     CMS_UPLOAD_DIR: get('CMS_UPLOAD_DIR') ?? './data/uploads',
     CMS_UPLOAD_MAX_BYTES: toNum('CMS_UPLOAD_MAX_BYTES', 5_242_880),
+    PHOTO_URL_ALLOWED_HOSTS: photoUrlAllowedHosts,
     DB_HOST: get('DB_HOST') ?? 'localhost',
     // MySQL default port. Was previously 5432 (a Postgres-era leftover) —
     // the poller reads MySQL, not Postgres (RESEARCH.md Pitfall 4).

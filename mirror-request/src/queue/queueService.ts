@@ -4,6 +4,7 @@ import { getConfig } from '../config';
 import type { EnvConfig } from '../types';
 import { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
+import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
 import { toGivenName } from '../display/displayServer';
 import { createHash } from 'node:crypto';
 
@@ -122,6 +123,14 @@ export class QueueService {
   private sessionMaxRetries: number;
   private boothReleaseTimeoutMs: number;
   private retakeGraceMs: number;
+  /**
+   * PHO-05: the hosts a guest-photo URL may point at, injected through the
+   * constructor like every other configuration value here (D-12) and never
+   * read from getConfig() inside a method body. Empty means "any https host"
+   * and is reachable only outside production: config.ts refuses to start in
+   * production with an empty list.
+   */
+  private photoUrlAllowedHosts: readonly string[];
 
   private notificationService: { sendPhotoLink: (jid: string, url: string) => Promise<void> } | null = null;
   /**
@@ -223,7 +232,7 @@ export class QueueService {
     // optional property is the test-injection seam, matching Phase 2's
     // constructor-injection pattern for every other timing value here — never
     // read from getConfig() inside a method body.
-    config: Pick<EnvConfig, 'SESSION_TIMEOUT_MS' | 'NEXT_GUEST_COUNTDOWN_MS' | 'SESSION_MAX_RETRIES' | 'BOOTH_RELEASE_TIMEOUT_MS' | 'RETAKE_GRACE_MS'>
+    config: Pick<EnvConfig, 'SESSION_TIMEOUT_MS' | 'NEXT_GUEST_COUNTDOWN_MS' | 'SESSION_MAX_RETRIES' | 'BOOTH_RELEASE_TIMEOUT_MS' | 'RETAKE_GRACE_MS' | 'PHOTO_URL_ALLOWED_HOSTS'>
       & { PENDING_PRINT_EXPIRY_MS?: number; NO_PHOTO_CLOSE_DELAY_MS?: number } = getConfig(),
   ) {
     this.store = store;
@@ -262,6 +271,11 @@ export class QueueService {
     // green without them having to be touched.
     const configuredGraceMs = config.RETAKE_GRACE_MS;
     this.retakeGraceMs = Number.isFinite(configuredGraceMs) ? (configuredGraceMs as number) : 20_000;
+    // PHO-05. Many mocked-store tests supply a CONFIG object that predates this
+    // key entirely, so a missing list reads as empty (allow any https host)
+    // rather than throwing; the real getConfig() always supplies an array and
+    // fails fast at startup in production when it is empty.
+    this.photoUrlAllowedHosts = config.PHOTO_URL_ALLOWED_HOSTS ?? [];
   }
 
   start(): void {
@@ -1509,11 +1523,20 @@ export class QueueService {
       queueLogger.debug(`Ignoring '${kind}' upload for ${jobId}: only the print composite is delivered`);
       return;
     }
-    const photoUrl = String(payload.photoUrl ?? payload.param2 ?? '');
-    if (!photoUrl) {
-      queueLogger.warn(`Print upload for ${jobId} carried no URL in photoUrl or param2`);
+    // PHO-05 (audit M9): the entrance gate. It sits BEFORE every read of the
+    // slot and every write, so a rejected URL is never persisted and never
+    // sent: the slot keeps photo_url NULL, and finalizePendingPrint() then
+    // takes the real no_photo path. Returning later (after the slot write)
+    // would still close the job no_photo but leave the rejected URL in the DB.
+    const verdict = parseAllowedPhotoUrl(
+      String(payload.photoUrl ?? payload.param2 ?? ''),
+      this.photoUrlAllowedHosts,
+    );
+    if (!verdict.ok) {
+      queueLogger.warn(this.photoUrlRejectionMessage(`Print upload for ${jobId}`, verdict));
       return;
     }
+    const photoUrl = verdict.url.toString();
 
     // D-07: the lookup key is the pending-print registry, NOT
     // booth_state.current_job_id. The print upload's ordering relative to
@@ -1582,8 +1605,38 @@ export class QueueService {
   private recordWalkInUpload(payload: Record<string, unknown>): void {
     const kind = typeof payload.param3 === 'string' ? payload.param3 : undefined;
     if (kind !== undefined && kind !== 'print') return;
-    const photoUrl = String(payload.photoUrl ?? payload.param2 ?? '');
-    if (photoUrl) this.recordWalkInPhoto(photoUrl);
+    // PHO-05: the second entrance. recordWalkInPhoto() derives the walk-in
+    // jobId FROM the URL string, so a rejected URL that slipped through would
+    // also mint a junk jobId, a junk event_photo row and a pointless resolve.
+    const verdict = parseAllowedPhotoUrl(
+      String(payload.photoUrl ?? payload.param2 ?? ''),
+      this.photoUrlAllowedHosts,
+    );
+    if (!verdict.ok) {
+      queueLogger.warn(this.photoUrlRejectionMessage('Unbound print upload', verdict));
+      return;
+    }
+    this.recordWalkInPhoto(verdict.url.toString());
+  }
+
+  /**
+   * The text of the one log line a rejected photo URL produces. It
+   * interpolates the subject, the reason and the hostname and NOTHING else: no
+   * URL, no path, no guest data (D-13). mask() only masks digit runs of 7 or
+   * more and does not recognise URLs at all, so keeping the URL out of this
+   * line is a decision made here, at the call site, not something the logger
+   * can be trusted to repair afterwards.
+   *
+   * It returns the text rather than logging, so that each rejecting branch
+   * keeps its own visible `queueLogger.warn(...)` — the D11-09 source
+   * invariant requires every early return on this path to be preceded by one.
+   */
+  private photoUrlRejectionMessage(
+    subject: string,
+    rejection: { reason: PhotoUrlRejection; hostname?: string },
+  ): string {
+    const detail = rejection.reason === 'empty' ? ' (carried no URL in photoUrl or param2)' : '';
+    return `${subject} rejected, not stored and not sent: reason=${rejection.reason} host=${rejection.hostname ?? '(none)'}${detail}`;
   }
 
   private recordWalkInPhoto(photoUrl: string): void {

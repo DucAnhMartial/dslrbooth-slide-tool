@@ -295,6 +295,12 @@ export interface EnvConfig {
   // every other route including /on-register.
   CMS_UPLOAD_DIR: string;
   CMS_UPLOAD_MAX_BYTES: number;
+  // PHO-05: hosts a guest-photo URL may point at ("equal to an entry or a
+  // subdomain of one"). Deliberately has NO default and no literal anywhere in
+  // the code — the vendor domain lives only in `.env` (ROADMAP note 2), so a
+  // domain change is a config edit, not a release. Empty is a development
+  // escape hatch and a startup error in production.
+  PHOTO_URL_ALLOWED_HOSTS: string[];
   DB_HOST: string;
   DB_PORT: number;
   DB_NAME: string;
