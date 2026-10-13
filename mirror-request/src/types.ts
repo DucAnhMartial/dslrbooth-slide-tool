@@ -358,6 +358,15 @@ export interface EnvConfig {
   // Phase 17 (NOT-04): the most rows one sweep may take. Declared by 17-01,
   // read by 17-02. See config.ts for the bound it gives.
   NOTIFY_SWEEP_LIMIT: number;
+  // PHO-04: the image_url re-resolve sweep. Cadence, rows per cycle, and the two
+  // edges of the captured_at window (minimum age, lookback). MIN_AGE must exceed
+  // the first resolution's 4 s timeout and LOOKBACK must exceed MIN_AGE, or the
+  // sweep turns itself off with a warning. See config.ts for why every default
+  // is an inference and not a measurement.
+  PHOTO_SWEEP_INTERVAL_MS: number;
+  PHOTO_SWEEP_LIMIT: number;
+  PHOTO_SWEEP_MIN_AGE_MS: number;
+  PHOTO_SWEEP_LOOKBACK_MS: number;
   // D-09 (phase 6): the VIEW health probe's own cadence. Deliberately has no
   // enable/disable toggle, matching config.ts:46-54's reasoning for
   // PROXY_IP_WHITELIST — a toggle would create a supported way to switch off

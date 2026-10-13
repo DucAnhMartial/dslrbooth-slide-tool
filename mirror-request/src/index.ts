@@ -9,6 +9,8 @@ import { createQueueService } from './queue/queueService';
 import { AgentServer } from './agent/agentServer';
 import { createNotificationService } from './notifications/notificationService';
 import { DisplayServer } from './display/displayServer';
+import { createPhotoImageSweeper, PHOTO_SWEEP_RESOLVE_TIMEOUT_MS } from './photos/photoImageSweeper';
+import { PHOTO_ROUTE_PREFIX } from './photos/photoAssetStore';
 import { createApp } from './app';
 
 const config = getConfig();
@@ -24,6 +26,22 @@ const agentServer = new AgentServer({ store });
 const notifier = createNotificationService();
 const queue = createQueueService(agentServer, notifier);
 const displayServer = new DisplayServer(queue, agentServer);
+
+// PHO-04: retries the image resolution that lost its first 4 s race. It is
+// handed QueueService.resolveAndStorePhotoImage, the method the capture path
+// itself calls, so the sweep and the first attempt cannot drift apart; and it
+// is handed the route prefix by parameter rather than re-spelling it, so the
+// "is this image_url already local?" test cannot drift from the route either.
+const photoSweeper = createPhotoImageSweeper({
+  store,
+  resolveAndStore: (jobId, shareUrl, opts) => queue.resolveAndStorePhotoImage(jobId, shareUrl, opts),
+  localPrefix: PHOTO_ROUTE_PREFIX,
+  intervalMs: config.PHOTO_SWEEP_INTERVAL_MS,
+  limit: config.PHOTO_SWEEP_LIMIT,
+  minAgeMs: config.PHOTO_SWEEP_MIN_AGE_MS,
+  lookbackMs: config.PHOTO_SWEEP_LOOKBACK_MS,
+  resolveTimeoutMs: PHOTO_SWEEP_RESOLVE_TIMEOUT_MS,
+});
 
 // The poller is built BEFORE createApp (it used to follow it) because /health
 // reads its status (OBS-04). Constructing a DBPoller has no side effect - it
@@ -70,6 +88,7 @@ const server = app.listen(config.PORT, config.HOST, () => {
   }
   queue.start();
   notifier.start();
+  photoSweeper.start();
   agentServer.start(server);
   displayServer.start(server);
 });
@@ -80,6 +99,7 @@ function shutdown(code: number): void {
   probe.stop();
   queue.stop();
   notifier.stop();
+  photoSweeper.stop();
   agentServer.stop();
   displayServer.stop();
   store.close();

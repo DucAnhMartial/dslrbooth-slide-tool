@@ -165,7 +165,7 @@ describe('Test 3 — one shared function, not two copies of resolve -> download 
 
     // The capture path: an unbound print upload is recorded as a walk-in and resolved
     // through the same method, un-awaited.
-    qs.onAgentEvent('file_upload', 'NOBODY', { param3: 'print', param2: `${SHARE}/walkin` });
+    qs.onAgentEvent('file_upload', undefined, { param3: 'print', param2: `${SHARE}/walkin` });
     await vi.waitFor(() => expect(shared.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(shared).toHaveBeenCalledTimes(2);
   });

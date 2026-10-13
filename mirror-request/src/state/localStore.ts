@@ -2444,6 +2444,57 @@ export class LocalStore {
   }
 
   /**
+   * PHO-04 (audit H8): the rows a re-resolve sweep may retry, one event at a
+   * time, newest first. Read-only; it writes nothing and the caller decides
+   * what to do with the answer.
+   *
+   * `event_id = ?` is in the predicate on purpose: idx_event_photo_event_captured
+   * leads with that column, and the table only ever grows (D-11 forbids
+   * automatic expiry), so a scan that could not use the index would get slower
+   * for the rest of the system's life. The cost is that only the ACTIVE event
+   * is swept (the caller passes it); a row belonging to an event that stopped
+   * being active inside the window is not retried.
+   *
+   * The predicate is NOT just `image_url IS NULL`. When the bytes copy fails,
+   * PHO-03 stores the provider's address in image_url, so a NULL-only test
+   * would never retry exactly the rows that most need it. A row is wanted when
+   * image_url is NULL or does not begin with the local route prefix. The prefix
+   * arrives as a PARAMETER, not an import: one literal in two files is two
+   * places for it to drift, and its owner is photoAssetStore. It is escaped for
+   * LIKE here so a prefix containing % or _ stays a literal.
+   *
+   * The window [fromMs, toMs] is REQUIRED and lives INSIDE the WHERE (the
+   * discipline stated above countCompletedWithoutNotification()), both ends
+   * inclusive: two photos taken back to back can share a millisecond, and a
+   * row exactly on a bound must not fall out silently. The upper bound keeps
+   * the sweep off a row whose first resolution is still in flight; the lower
+   * bound keeps a three-day-old NULL from being retried for ever.
+   *
+   * LIMIT is unconditional and inside the string, clamped like
+   * getDueNotifications(): a limit that means nothing becomes 1, it is never
+   * dropped, because an optional LIMIT is a LIMIT that will one day be missing.
+   */
+  getEventPhotosNeedingImageUrl(
+    eventId: string,
+    fromMs: number,
+    toMs: number,
+    limit: number,
+    localPrefix: string,
+  ): Array<{ jobId: string; photoUrl: string }> {
+    const safeLimit = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1;
+    const likePrefix = `${localPrefix.replace(/[\\%_]/g, '\\$&')}%`;
+    return this.db.prepare(`
+      SELECT jobId, photo_url AS photoUrl FROM event_photo
+      WHERE event_id = ?
+        AND captured_at >= ?
+        AND captured_at <= ?
+        AND (image_url IS NULL OR image_url NOT LIKE ? ESCAPE '\\')
+      ORDER BY captured_at DESC
+      LIMIT ?
+    `).all(eventId, fromMs, toMs, likePrefix, safeLimit) as Array<{ jobId: string; photoUrl: string }>;
+  }
+
+  /**
    * The newest capture for one event, as a NARROW projection — no jobId, no
    * event_id, no raw row. `buildSnapshot()` calls this for the hero moment
    * (plan 08-02), and the same reasoning that keeps `getNextQueuedJob()` out

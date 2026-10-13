@@ -219,8 +219,8 @@ export class QueueService {
   private attemptOpenedBoothAt: number | undefined;
   private pendingPrintExpiryMs: number;
   private noPhotoCloseDelayMs: number;
-  private resolveImageUrl: (shareUrl: string) => Promise<string | undefined> =
-    (shareUrl) => resolveDirectImageUrl(shareUrl);
+  private resolveImageUrl: (shareUrl: string, opts?: { timeoutMs?: number }) => Promise<string | undefined> =
+    (shareUrl, opts) => resolveDirectImageUrl(shareUrl, opts);
 
   private sendCommandCb: ((payload: {
     type: 'command'; action: 'start_session'; jobId: string; mode?: string
@@ -442,7 +442,7 @@ export class QueueService {
    * depended on fotoshare.co being up would go red whenever someone's wifi
    * did. Defaults to the real one.
    */
-  bindImageUrlResolver(fn: (shareUrl: string) => Promise<string | undefined>): void {
+  bindImageUrlResolver(fn: (shareUrl: string, opts?: { timeoutMs?: number }) => Promise<string | undefined>): void {
     this.resolveImageUrl = fn;
   }
   /** PHO-03: the bytes-to-disk copier, injectable for the reason above. */
@@ -1676,7 +1676,7 @@ export class QueueService {
       capturedAt: Date.now(),
     });
     if (!written) return;
-    void this.resolvePhotoImageUrl(jobId, photoUrl);
+    void this.resolveAndStorePhotoImage(jobId, photoUrl);
     queueLogger.info(`Unbound print upload recorded as walk-in ${jobId}`);
   }
 
@@ -1754,7 +1754,7 @@ export class QueueService {
       // re-reads on every tick, so the picture swaps in when the answer
       // arrives — typically well inside the 12s hero window — and if it never
       // arrives the screen behaves exactly as it did before this change.
-      void this.resolvePhotoImageUrl(jobId, photoUrl);
+      void this.resolveAndStorePhotoImage(jobId, photoUrl);
       return;
     }
     // T-08-08: a template string, never an object. The winston masking
@@ -1773,10 +1773,22 @@ export class QueueService {
    * handler, so an unhandled rejection here would be an unhandled rejection in
    * the process — and the worst outcome this is allowed to produce is a
    * screen that behaves the way it did yesterday.
+   *
+   * PHO-04: PUBLIC, and the ONE implementation of resolve -> download -> write
+   * -> set image_url. The capture path calls it un-awaited; the re-resolve
+   * sweep (photos/photoImageSweeper.ts) calls it through a callback wired in
+   * index.ts. Two copies of this chain would drift, and in the direction that
+   * only shows when the less-travelled path runs. `opts.timeoutMs` lets the
+   * sweep wait longer than the capture path's 4 s: a retry that gives up at the
+   * same bound the first attempt lost to would mostly lose again.
    */
-  private async resolvePhotoImageUrl(jobId: string, shareUrl: string): Promise<void> {
+  async resolveAndStorePhotoImage(
+    jobId: string,
+    shareUrl: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<void> {
     try {
-      const direct = await this.resolveImageUrl(shareUrl);
+      const direct = await this.resolveImageUrl(shareUrl, opts);
       if (!direct) return;
 
       // PHO-03 (audit H7): try to keep our own copy of the bytes. This sits

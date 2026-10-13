@@ -205,8 +205,8 @@ export function loadConfig(): EnvConfig {
     // refusal for this reason is logged as `too_large` and nothing else.
     PHOTO_FETCH_MAX_BYTES: toNum('PHOTO_FETCH_MAX_BYTES', 5_242_880),
     // Longer than RESOLVE_TIMEOUT_MS (4 s) on purpose: that bound protects the
-    // capture path, and this download is NOT on it (resolvePhotoImageUrl is
-    // fire-and-forget).
+    // capture path, and this download is NOT on it (resolveAndStorePhotoImage
+    // is fire-and-forget).
     PHOTO_FETCH_TIMEOUT_MS: toNum('PHOTO_FETCH_TIMEOUT_MS', 15_000),
     PHOTO_FETCH_MAX_REDIRECTS: toNum('PHOTO_FETCH_MAX_REDIRECTS', 3),
     DB_HOST: get('DB_HOST') ?? 'localhost',
@@ -299,6 +299,25 @@ export function loadConfig(): EnvConfig {
     // a sweep can hold today. Audit M6 suggests 5-10.
     NOTIFY_SWEEP_LIMIT: toNum('NOTIFY_SWEEP_LIMIT', 5),
     NOTIFY_CLAIM_LEASE_MS: toNum('NOTIFY_CLAIM_LEASE_MS', 60_000),
+    // PHO-04 (audit H8): the re-resolve sweep for event_photo rows whose first
+    // image resolution lost its 4 s race. None is required() and none has a
+    // production fail-fast, for the reason recorded at the NOTIFY_SWEEP_* keys
+    // above: each has a working default, and two of them being set against each
+    // other is handled at run time (the sweep turns itself OFF with one warning
+    // rather than failing the boot of a service whose guests are in the room).
+    //
+    // ALL FOUR DEFAULTS ARE INFERRED, NOT MEASURED. 30 s is the audit's own
+    // suggestion; 5 rows is NOTIFY_SWEEP_LIMIT's number; the 10 s minimum age is
+    // RESOLVE_TIMEOUT_MS (4 s) plus a margin, so the sweep does not pick up a
+    // row whose first resolution is still in flight; the 2 h lookback is so a
+    // NULL left by an old event is not retried for ever. There is no
+    // measurement of how often image_url is NULL on a real booth: the only
+    // sample is 0 of 23 rows (15-RESEARCH.md). Hence four keys, tunable without
+    // a release.
+    PHOTO_SWEEP_INTERVAL_MS: toNum('PHOTO_SWEEP_INTERVAL_MS', 30_000),
+    PHOTO_SWEEP_LIMIT: toNum('PHOTO_SWEEP_LIMIT', 5),
+    PHOTO_SWEEP_MIN_AGE_MS: toNum('PHOTO_SWEEP_MIN_AGE_MS', 10_000),
+    PHOTO_SWEEP_LOOKBACK_MS: toNum('PHOTO_SWEEP_LOOKBACK_MS', 7_200_000),
     // D-09 (phase 6): no production fail-fast check and no enable/disable
     // toggle, deliberately — see the comment beside this key in types.ts.
     VIEW_PROBE_INTERVAL_MS: toNum('VIEW_PROBE_INTERVAL_MS', 60_000),
