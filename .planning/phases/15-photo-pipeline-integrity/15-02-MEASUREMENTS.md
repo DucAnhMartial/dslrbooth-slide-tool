@@ -117,3 +117,41 @@ một `express.static(path.join(__dirname, '..', 'assets', 'fonts'), …)` từ 
 font), nên cổng đỏ ngay trên mã không liên quan tới ảnh. Cổng được hẹp thành `/express\.static\s*\([^)]*photo/i`
 (chỉ đỏ khi `express.static` được trỏ vào đường ảnh), và đã chạy thử ngược: thêm tạm một dòng
 `app.use('/photos', express.static(config.PHOTO_STORE_DIR))` thì cổng đỏ (`exit=1`), khôi phục `cmp` sạch.
+
+### Cổng `imageUrlResolver.ts` đã hẹp lại
+
+Cổng cuối của Task 1 đòi `git diff --stat -- mirror-request/src/display/imageUrlResolver.ts` rỗng. Trong lúc thực hiện,
+phần dặn của orchestrator (đã được người dùng duyệt ở cấp milestone) yêu cầu sửa **header** của file này vì nó còn nói
+ngược lại D-10. Hai yêu cầu mâu thuẫn nhau ở chỗ "rỗng" so với "có sửa comment". Ý định của ROADMAP là bảo vệ
+`isFetchableShareUrl()` và `extractDirectImageUrl()` như đường di cư nhà cung cấp, không phải cấm sửa comment, nên cổng
+được hẹp lại thành "diff không có dòng nào ngoài comment" thay vì uốn mã cho vừa cổng. Lệnh đã chạy:
+`git diff -U0 -- mirror-request/src/display/imageUrlResolver.ts | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-]\s*(\*|/\*|//)'`
+cho kết quả rỗng: toàn bộ thay đổi ở file này là comment.
+
+## Phần dư đã biết
+
+1. **Đĩa chết không được chống.** `data/photos` nằm **cùng đĩa** với SQLite, và `mirror-request/scripts/backupDatabase.ts`
+   chỉ sao lưu SQLite (`grep -c "uploads\|photos" scripts/backupDatabase.ts` = 0). PHO-03 chống "nhà cung cấp chết" nhưng
+   **không** chống "đĩa chết". Việc sao lưu `data/photos` ra đĩa/host khác nằm ở `15-CONTEXT.md` § Deferred Ideas ("Sao lưu
+   `data/photos` ra đĩa/host khác"); không mở rộng ở đây.
+2. **23 ảnh cũ không bao giờ có bản local.** 23 ảnh (2026-08-21) nằm ngoài mọi cửa sổ, và SC2 chỉ đòi "sau mỗi lượt
+   chụp". Không có backfill nào trong plan này; đó là Open Question 4 của `15-RESEARCH.md` (có backfill hay không), chờ
+   người dùng quyết. Cho tới lúc đó 23 hàng đó giữ `image_url` trỏ CDN và là lý do predicate sweep của PHO-04 (15-04) phải
+   là "NULL **hoặc** không bắt đầu bằng `PHOTO_ROUTE_PREFIX`".
+3. **`data/photos` là thư mục thứ năm cần bước đặt quyền của OPS-03** (`DEPLOYMENT.md` §12, mục `.env`/SQLite/`data/backups/`/`logs/`).
+   Ghi thành một dòng UAT cho lần deploy kế tiếp: `stat -c '%A %n' data/photos` và file bên trong. Tiếp theo đó là một
+   **chênh lệch cần người quyết, không tự quyết ở đây**: OPS-03 đặt `drwx------`/`-rw-------` (700/600), còn module ghi với
+   `mkdirSync(..., { mode: 0o750 })` và `writeFileSync(..., { mode: 0o640 })` (theo plan, T-15-11) rồi chịu `umask` của
+   tiến trình. Nghĩa là thư mục ảnh khách **không** tự đạt tư thế 700/600 của OPS-03 nếu chỉ dựa vào mã; nó đạt khi bước
+   `chmod` của OPS-03 được chạy lên nó. Nếu muốn mã tự đạt 700/600, đó là một thay đổi hai hằng số và một test, ngoài phạm vi plan này.
+   Không sửa `DEPLOYMENT.md` trong plan này (không nằm trong `files_modified`).
+
+Ba điều nhỏ hơn, cũng để lại có địa chỉ:
+
+- Một mục allow-list viết có dấu chấm đầu (`.example.com`) không bao giờ khớp (giới hạn đã ghi ở `15-01-SUMMARY.md`
+  § Next Phase Readiness). Module mới dùng `parseAllowedPhotoUrl` nguyên trạng nên thừa hưởng đúng giới hạn đó.
+- SSRF theo DNS (một host trong danh sách phân giải về địa chỉ nội bộ) **không** được đóng: `isFetchableShareUrl` là kiểm
+  địa chỉ literal và tự nhận như vậy; `15-RESEARCH.md` § Deferred liệt kê đây là ngoài phạm vi (T-15-05, rủi ro dư).
+- `GET /photos/` (không có tên file) không tới được handler nên trả 404 mặc định của Express, giống `/uploads/` hôm nay;
+  test chỉ khẳng định nó là 404 sạch (không stack trace, không đường dẫn thư mục), không khẳng định nó cùng hình dạng JSON
+  với 404 của handler. Hai dạng chỉ cho người quét biết tiền tố `/photos` tồn tại, điều vốn công khai.
