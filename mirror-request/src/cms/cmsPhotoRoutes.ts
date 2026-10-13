@@ -228,13 +228,27 @@ export function createCmsPhotoRoutes(
       return;
     }
 
+    // The ids are read BEFORE the delete (PHO-03 / H7): `deleteEventPhotos`
+    // answers a row COUNT, and the files on disk are named after the job ids.
+    // Read afterwards, this list is empty, no file is removed, and every test
+    // that only looks at the table stays green.
+    const jobIds = store.listEventPhotoJobIds(event.id);
     const deleted = store.deleteEventPhotos(event.id);
-    // One line per clear: the event id and the count, and no guest name. A
+    // The bytes go AFTER the commit above, one `try/catch` per job id, and a
+    // failure is logged rather than thrown: the rows are already gone.
+    const files = removeAssetFiles(jobIds, (id) => photoAssets.deleteFor(id));
+    // One line per clear: the event id and the counts, and no guest name. A
     // template string so the winston masking formatters run (T-08-25) — the
     // audit trail for an irreversible act, not a record of who was in it.
     cmsPhotoLogger.info(
-      `Cleared photo history for event ${event.id} — ${deleted} rows deleted by a confirmed operator action`,
+      `Cleared photo history for event ${event.id} — ${deleted} rows deleted by a confirmed operator action` +
+        ` (files removed: ${files.removed}, not removed: ${files.failed})`,
     );
+    if (files.failed > 0) {
+      cmsPhotoLogger.warn(
+        `Photo bytes NOT removed for ${files.failed} job(s) of event ${event.id} — the rows are deleted but files may remain in the photo directory`,
+      );
+    }
     res.status(200).json({ cleared: true, deleted });
   });
 

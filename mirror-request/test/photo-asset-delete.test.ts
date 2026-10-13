@@ -8,6 +8,8 @@ import { LocalStore } from '../src/state/localStore';
 import { createCmsIpGate } from '../src/cms/cmsIpGate';
 import { createSessionStore, createRequireSession } from '../src/cms/cmsAuth';
 import { createCmsPhotoRoutes, cmsPhotoLogger } from '../src/cms/cmsPhotoRoutes';
+import { createCmsEventRoutes } from '../src/cms/cmsEventRoutes';
+import { labelLogger } from '../src/logging/logger';
 import { serveUploadedAsset } from '../src/cms/uploadHandler';
 import { createPhotoAssetStore, PHOTO_ROUTE_PREFIX, type PhotoAssetStore } from '../src/photos/photoAssetStore';
 
@@ -74,8 +76,18 @@ function build(store: LocalStore, photoDir: string, photoAssets: PhotoAssetStore
     express.json(),
     createRequireSession(sessions, 'cms_session'),
     createCmsPhotoRoutes(store, { photoAssets }),
+    createCmsEventRoutes(store, {
+      uploadDir: makeTmpDir('gsd-photo-del-uploads-'),
+      maxBytes: 5_242_880,
+      photoAssets,
+    }),
   );
   app.get('/photos/:filename', serveUploadedAsset(photoDir));
+  // A route that throws must surface as a plain 500 here, not as Express's
+  // stack-trace printout on stderr.
+  app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(500).json({ error: 'boom' });
+  });
   return { app, cookie: `cms_session=${token}` };
 }
 
@@ -263,5 +275,204 @@ describe('listEventPhotoJobIds (PHO-03 / H7)', () => {
     expect(store.listEventPhotoJobIds(a.id).sort()).toEqual(['a-1', 'a-2', 'a-3']);
     expect(store.listEventPhotoJobIds(b.id).sort()).toEqual(['b-1', 'b-2']);
     expect(store.listEventPhotoJobIds('no-such-event')).toEqual([]);
+  });
+});
+
+describe('the two bulk deletions remove bytes after the commit (PHO-03 / H7)', () => {
+  /** Three photos of event A and two of event B, each with row and bytes. */
+  function seedTwoEvents(store: LocalStore, photoDir: string) {
+    const a = store.createEvent({ name: 'Đám cưới A' });
+    const b = store.createEvent({ name: 'Đám cưới B' });
+    const aNames = ['a-1', 'a-2', 'a-3'].map((id) => seedPhoto(store, photoDir, a.id, id));
+    const bNames = ['b-1', 'b-2'].map((id) => seedPhoto(store, photoDir, b.id, id));
+    return { a, b, aNames, bNames };
+  }
+
+  it('Test 7: clearing event A removes A\'s files, keeps B\'s, and A\'s URLs answer 404 while B\'s answer 200', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a, b, aNames, bNames } = seedTwoEvents(store, photoDir);
+    const { app, cookie } = build(store, photoDir, makeAssets(photoDir));
+
+    const res = await request(app)
+      .post('/cms/api/photos/clear')
+      .set('Cookie', cookie)
+      .send({ eventId: a.id, confirmName: 'Đám cưới A' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ cleared: true, deleted: 3 });
+    expect(store.countEventPhotos(a.id)).toBe(0);
+    // Direction one: A's bytes are gone. A list read AFTER the delete would be
+    // empty, remove nothing, and leave every table-only assertion green.
+    for (const name of aNames) {
+      expect(fs.existsSync(path.join(photoDir, name)), `${name} must be gone`).toBe(false);
+      expect((await request(app).get(`${PHOTO_ROUTE_PREFIX}${name}`)).status).toBe(404);
+    }
+    // Direction two: B's bytes are untouched. An implementation that empties
+    // the directory instead of removing by id passes direction one.
+    expect(store.countEventPhotos(b.id)).toBe(2);
+    for (const name of bNames) {
+      expect(fs.existsSync(path.join(photoDir, name)), `${name} must remain`).toBe(true);
+      expect((await request(app).get(`${PHOTO_ROUTE_PREFIX}${name}`)).status).toBe(200);
+    }
+  });
+
+  it('Test 8: deleting an event removes its row, its photo rows and its photo files', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a, b, aNames, bNames } = seedTwoEvents(store, photoDir);
+    const { app, cookie } = build(store, photoDir, makeAssets(photoDir));
+
+    const res = await request(app)
+      .post(`/cms/api/events/${a.id}/delete`)
+      .set('Cookie', cookie)
+      .send({ confirmName: 'Đám cưới A' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ deleted: true, photosDeleted: 3 });
+    expect(store.getEventConfig(a.id)).toBeUndefined();
+    expect(store.countEventPhotos(a.id)).toBe(0);
+    for (const name of aNames) expect(fs.existsSync(path.join(photoDir, name))).toBe(false);
+    for (const name of bNames) expect(fs.existsSync(path.join(photoDir, name))).toBe(true);
+    expect(store.countEventPhotos(b.id)).toBe(2);
+  });
+
+  it('Test 9: the job ids are read BEFORE the rows are deleted, and handed on in full', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a } = seedTwoEvents(store, photoDir);
+    const assets = makeAssets(photoDir);
+    const list = vi.spyOn(store, 'listEventPhotoJobIds');
+    const del = vi.spyOn(store, 'deleteEventPhotos');
+    const files = vi.spyOn(assets, 'deleteFor');
+    const { app, cookie } = build(store, photoDir, assets);
+
+    await request(app)
+      .post('/cms/api/photos/clear')
+      .set('Cookie', cookie)
+      .send({ eventId: a.id, confirmName: 'Đám cưới A' });
+
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(list.mock.invocationCallOrder[0]).toBeLessThan(del.mock.invocationCallOrder[0]);
+    expect((list.mock.results[0].value as string[]).sort()).toEqual(['a-1', 'a-2', 'a-3']);
+    // And every one of them reached the disk layer, after the delete.
+    expect(files.mock.calls.map((call) => call[0]).sort()).toEqual(['a-1', 'a-2', 'a-3']);
+    for (const order of files.mock.invocationCallOrder) {
+      expect(order).toBeGreaterThan(del.mock.invocationCallOrder[0]);
+    }
+  });
+
+  it('Test 10: a transaction that rolls back loses no bytes', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a, aNames } = seedTwoEvents(store, photoDir);
+    const assets = makeAssets(photoDir);
+    const files = vi.spyOn(assets, 'deleteFor');
+    // Fail INSIDE deleteEvent's transaction, after the photo rows were really
+    // deleted there: better-sqlite3 then rolls the whole thing back.
+    const realDelete = store.deleteEventPhotos.bind(store);
+    vi.spyOn(store, 'deleteEventPhotos').mockImplementation((eventId: string) => {
+      realDelete(eventId);
+      throw new Error('simulated failure mid-transaction');
+    });
+    const { app, cookie } = build(store, photoDir, assets);
+
+    const res = await request(app)
+      .post(`/cms/api/events/${a.id}/delete`)
+      .set('Cookie', cookie)
+      .send({ confirmName: 'Đám cưới A' });
+
+    expect(res.status).toBe(500);
+    // The rollback really happened — otherwise this case proves nothing.
+    expect(store.getEventConfig(a.id)).toBeTruthy();
+    expect(store.listEventPhotoJobIds(a.id).sort()).toEqual(['a-1', 'a-2', 'a-3']);
+    // So no file may have been touched.
+    expect(files).not.toHaveBeenCalled();
+    for (const name of aNames) expect(fs.existsSync(path.join(photoDir, name))).toBe(true);
+  });
+
+  it('Test 11: one file that will not go does not stop the others, and the log counts 2 / 1', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a, aNames } = seedTwoEvents(store, photoDir);
+    const real = makeAssets(photoDir);
+    const stubborn: PhotoAssetStore = {
+      ...real,
+      deleteFor: (jobId) => {
+        if (jobId === 'a-2') throw new Error('EBUSY: resource busy');
+        return real.deleteFor(jobId);
+      },
+    };
+    const { app, cookie } = build(store, photoDir, stubborn);
+    const info = vi.spyOn(cmsPhotoLogger, 'info').mockImplementation(() => undefined as never);
+    const warn = vi.spyOn(cmsPhotoLogger, 'warn').mockImplementation(() => undefined as never);
+
+    const res = await request(app)
+      .post('/cms/api/photos/clear')
+      .set('Cookie', cookie)
+      .send({ eventId: a.id, confirmName: 'Đám cưới A' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ cleared: true, deleted: 3 });
+    const survivors = aNames.filter((name) => fs.existsSync(path.join(photoDir, name)));
+    expect(survivors).toEqual(['a-2.jpg']);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(String(info.mock.calls[0][0])).toContain('files removed: 2, not removed: 1');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain('EBUSY');
+  });
+
+  it('Test 11b: the same holds for deleting an event — the event delete logs its counts too', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const { a, aNames } = seedTwoEvents(store, photoDir);
+    const real = makeAssets(photoDir);
+    const stubborn: PhotoAssetStore = {
+      ...real,
+      deleteFor: (jobId) => {
+        if (jobId === 'a-1') throw new Error('EBUSY: resource busy');
+        return real.deleteFor(jobId);
+      },
+    };
+    const { app, cookie } = build(store, photoDir, stubborn);
+    const eventLog = labelLogger('cms');
+    const info = vi.spyOn(Object.getPrototypeOf(eventLog), 'info').mockImplementation(() => undefined as never);
+
+    const res = await request(app)
+      .post(`/cms/api/events/${a.id}/delete`)
+      .set('Cookie', cookie)
+      .send({ confirmName: 'Đám cưới A' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ deleted: true, photosDeleted: 3 });
+    expect(aNames.filter((name) => fs.existsSync(path.join(photoDir, name)))).toEqual(['a-1.jpg']);
+    const line = info.mock.calls.map((call) => String(call[0])).find((text) => text.includes('Deleted event'));
+    expect(line).toContain('files removed: 2, not removed: 1');
+  });
+
+  it('Test 12: an event with no photos deletes cleanly, removes nothing, and leaves other events\' files alone', async () => {
+    const photoDir = makeTmpDir('gsd-photo-del-files-');
+    const store = makeStore();
+    const empty = store.createEvent({ name: 'Sự kiện trống' });
+    const other = store.createEvent({ name: 'Sự kiện khác' });
+    const keep = seedPhoto(store, photoDir, other.id, 'other-1');
+    const { app, cookie } = build(store, photoDir, makeAssets(photoDir));
+
+    const cleared = await request(app)
+      .post('/cms/api/photos/clear')
+      .set('Cookie', cookie)
+      .send({ eventId: empty.id, confirmName: 'Sự kiện trống' });
+    const deleted = await request(app)
+      .post(`/cms/api/events/${empty.id}/delete`)
+      .set('Cookie', cookie)
+      .send({ confirmName: 'Sự kiện trống' });
+
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual({ cleared: true, deleted: 0 });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toMatchObject({ deleted: true, photosDeleted: 0 });
+    expect(fs.existsSync(path.join(photoDir, keep))).toBe(true);
+    expect(store.getEventPhoto('other-1')).toBeTruthy();
   });
 });

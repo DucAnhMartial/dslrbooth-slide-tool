@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { labelLogger } from '../logging/logger';
 import { getConfig } from '../config';
 import { handleAssetUpload, isStoredAssetUrl } from './uploadHandler';
+import { photoAssetsFromConfig } from './cmsPhotoRoutes';
+import { removeAssetFiles, type PhotoAssetStore } from '../photos/photoAssetStore';
 import {
   renderCmsEventListPage,
   renderCmsEventCreatePage,
@@ -49,6 +51,9 @@ const log = labelLogger('cms');
 export interface CmsEventStore {
   createEvent(input: { name: string }): EventSummary;
   updateEvent(id: string, patch: EventUpdatePatch): boolean;
+  // Read BEFORE deleteEvent: its transaction removes the photo rows and answers
+  // only a COUNT, while the files on disk are named after the job ids (PHO-03).
+  listEventPhotoJobIds(eventId: string): string[];
   deleteEvent(id: string): { deleted: boolean; photosDeleted: number; wasActive: boolean };
   listEvents(): EventSummary[];
   getEventConfig(id: string): EventConfig | undefined;
@@ -67,6 +72,8 @@ export interface CmsEventStore {
 export interface CmsEventRouteOptions {
   uploadDir?: string;
   maxBytes?: number;
+  /** Where the bytes of a deleted event's photos are removed from (PHO-03). */
+  photoAssets?: PhotoAssetStore;
 }
 
 /**
@@ -349,6 +356,7 @@ export function createCmsEventRoutes(
   const router = Router();
   const uploadDir = opts.uploadDir ?? getConfig().CMS_UPLOAD_DIR;
   const maxBytes = opts.maxBytes ?? getConfig().CMS_UPLOAD_MAX_BYTES;
+  const photoAssets = opts.photoAssets ?? photoAssetsFromConfig();
 
   function renderList(res: Response): void {
     res.type('html').send(
@@ -525,11 +533,28 @@ export function createCmsEventRoutes(
       return;
     }
 
+    // Read BEFORE the delete: `deleteEvent` is one SQL transaction that removes
+    // the photo rows and returns only a count (PHO-03 / H7).
+    const jobIds = store.listEventPhotoJobIds(id);
     const result = store.deleteEvent(id);
+    // The bytes go AFTER `deleteEvent` has returned, i.e. after its transaction
+    // committed — never inside it, where an `unlink` has no rollback. Keyed on
+    // the ROWS having gone (`photosDeleted`), not on the event row: the photo
+    // rows are removed first inside that transaction, and bytes whose rows are
+    // gone are orphans, while bytes whose rows survived must stay.
+    const files = result.photosDeleted > 0
+      ? removeAssetFiles(jobIds, (jobId) => photoAssets.deleteFor(jobId))
+      : { removed: 0, failed: 0 };
     log.info(
       `Deleted event ${id} and ${result.photosDeleted} photo history rows` +
-        (result.wasActive ? ' — it was the active event, screens return to the shipped defaults' : ''),
+        (result.wasActive ? ' — it was the active event, screens return to the shipped defaults' : '') +
+        ` (files removed: ${files.removed}, not removed: ${files.failed})`,
     );
+    if (files.failed > 0) {
+      log.warn(
+        `Photo bytes NOT removed for ${files.failed} job(s) of deleted event ${id} — the rows are deleted but files may remain in the photo directory`,
+      );
+    }
     res.status(200).json({ deleted: result.deleted, photosDeleted: result.photosDeleted });
   });
 
