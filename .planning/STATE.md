@@ -6,16 +6,16 @@ current_phase: 15
 current_phase_name: Photo Pipeline Integrity
 current_plan: 2
 status: executing
-stopped_at: Completed 15-02-PLAN.md
-last_updated: "2026-10-13T08:01:22.222Z"
+stopped_at: Completed 15-03-PLAN.md
+last_updated: "2026-10-13T08:34:49.936Z"
 last_activity: 2026-10-13
 last_activity_desc: Phase 15 execution started
-state_head: bc1a4c2a0443296f7adaf7642e1f4803d44367b4
+state_head: 88c5b21dc45463a1c5d0ca6a2aae207d4ec7beec
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 40
-  completed_plans: 29
+  completed_plans: 30
   percent: 0
 ---
 
@@ -619,6 +619,7 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 15]: PHO-05: thong diep tu choi do photoUrlRejectionMessage() dung, queueLogger.warn nam o chinh nhanh tu choi — Invariant nguon D11-09 doi moi return som trong onFileUpload dung sau mot loi goi queueLogger trong chinh nhanh do
 - [Phase 15]: PHO-03 đảo ngược có chủ ý Phase 8 D-10: bytes ảnh khách nay nằm trên đĩa của mình (data/photos, trong .gitignore cùng commit), event_photo.image_url trỏ /photos/<jobId>.<ext>. D-11 giữ luật không xoá tự động nhưng mất lý lẽ chỉ-lưu-URL-nên-bảng-không-phình. — Duyệt ở cấp milestone qua audit H7 + PROJECT.md target feature + ROADMAP SC2; hệ quả (có bản sao thứ hai cần bảo vệ) ghi ở 15-02-MEASUREMENTS.md mục Đảo ngược D-10; vòng đời xoá là 15-03.
 - [Phase 15]: PHO-03 tải bytes bằng sáu kiểm soát SSRF: allow-list (cả isFetchableShareUrl) trước lời gọi fetch đầu tiên, redirect manual kiểm lại mỗi hop, trần dung lượng đo theo luồng rồi cancel, sniff trước khi ghi, một deadline cho cả thao tác, ghi tạm rồi rename; lỗi tải hoặc đĩa chỉ là warn mang mã lý do và image_url giữ URL CDN. — Mỗi kiểm soát có một test làm nó đỏ khi bị gỡ (MUT-P03-i..v đều đỏ ở assertion); redirect và trần luồng được đo bằng số lời gọi fetch. Rủi ro dư: SSRF theo DNS không đóng; bằng chứng chạy trên Node v24.15.0 trong khi engines ghi 20.x.
+- [Phase 15]: 15-03: H7 decided YES - photo bytes are removed with the row at all three hand-driven delete paths, only after the DB commit, best-effort with a log line (never a 500); D-11 rule kept, its 'only URLs are stored' argument retired; no orphan sweeper (detect by hand)
 
 ## Known Issues
 
@@ -645,8 +646,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-13T08:01:21.771Z
-**Stopped at:** Completed 15-02-PLAN.md
+**Last session:** 2026-10-13T08:34:49.434Z
+**Stopped at:** Completed 15-03-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -693,6 +694,7 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 19 P07 | 10 min | 3 tasks | 9 files |
 | Phase 15 P01 | 33 min | 3 tasks | 12 files |
 | Phase 15 P02 | 25min | 3 tasks | 16 files |
+| Phase 15 P03 | 14 min | 3 tasks | 7 files |
 
 ## Current Position
 
