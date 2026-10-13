@@ -1010,7 +1010,29 @@ Ghi chú cho plan: (1) PHO-03 thêm một asset store trên đĩa (~300 KB/ảnh
   4. Một `photoUrl` không parse được, hoặc có host ngoài allow-list đọc từ `.env`, không được bền hoá và không được gửi: job đi đường `no_photo` thật kèm một dòng log nói lý do (hôm nay chỉ kiểm "không rỗng"); mã allow-list không chứa literal `fotoshare.co` (PHO-05).
   5. Ba job liên tiếp chốt với `photo_url` NULL trong khi `processing_start` vẫn tới bình thường sinh đúng một cảnh báo (hai job thì chưa); cảnh báo ghi rõ đó là suy luận và bảo mở `Settings → Sharing Status → Uploads` trên máy booth để xác nhận (PHO-06).
 
-**Plans:** TBD
+**Plans:** 7 plans — 7 wave tuần tự (mọi plan chạm `config.ts`/`queueService.ts`/`localStore.ts` nên không có hai plan nào chạy song song được). Wave 1-5 không đọc số đo nào và chạy được ngay; wave 6 và 7 là hai nhánh của cổng MEA-02 và **đúng một** trong hai thực thi (D-01, D-02), cái kia ghi `N/A — MEA-02`.
+
+Plans:
+**Wave 1**
+- [ ] 15-01-PLAN.md — PHO-05: cổng parse + allow-list host đọc từ `.env` ở cả hai điểm vào `file_upload`
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 15-02-PLAN.md — PHO-03: asset store local có SSRF-hardening + route `/photos/:filename` + `data/photos/` vào `.gitignore`
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 15-03-PLAN.md — PHO-03: vòng đời xoá bytes theo ba đường xoá tay + đảo comment D-10/D-11
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 15-04-PLAN.md — PHO-04: sweeper re-resolve `image_url` có cửa sổ hai cận, `LIMIT` và fail-closed
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 15-05-PLAN.md — PHO-06: cảnh báo streak "chụp được, upload không ra" với chuỗi riêng (né cạm bẫy OBS-02)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 15-06-PLAN.md — PHO-01 **Nhánh A** (cổng MEA-02, `autonomous: false`): gán theo `compositeStem(param1)`
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 15-07-PLAN.md — PHO-02 **Nhánh B** (cổng MEA-02, `autonomous: false`): một ngưỡng N hai lớp + D-03 bỏ walk-in
 
 ### Phase 16: Queue Safety & Scope
 

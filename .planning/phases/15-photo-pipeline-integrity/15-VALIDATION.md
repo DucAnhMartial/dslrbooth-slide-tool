@@ -62,7 +62,7 @@ Task ID gán khi plan được viết; cột `Task ID` dưới đây để trố
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
-**Cạm bẫy đo lường của SC5 (`15-RESEARCH.md` § PHO-06):** `src/ops/healthRoute.ts:295-300` (OBS-02, Phase 17) đã cảnh báo khi `countResolvedPendingPrintsWithoutPhotoUrl > 0`, tức **ngay từ job đầu tiên**. Nên test SC5 *"hai job thì chưa"* **phải** khẳng định theo chuỗi cảnh báo riêng của PHO-06, **không** theo `warnings.length` hay `status` của `/health`. Một test viết theo `warnings.length` sẽ xanh vì lý do sai.
+**Cạm bẫy đo lường của SC5 (`15-RESEARCH.md` § PHO-06):** `src/ops/healthRoute.ts:295-301` (OBS-02, Phase 17) đã cảnh báo khi `countResolvedPendingPrintsWithoutPhotoUrl > 0`, tức **ngay từ job đầu tiên**. Nên test SC5 *"hai job thì chưa"* **phải** khẳng định theo chuỗi cảnh báo riêng của PHO-06, **không** theo `warnings.length` hay `status` của `/health`. Một test viết theo `warnings.length` sẽ xanh vì lý do sai.
 
 ---
 

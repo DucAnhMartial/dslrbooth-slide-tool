@@ -115,7 +115,7 @@ nó, đừng bảo vệ nó vì nó đã được viết ra (cùng khuôn `14-CO
    sweep; và khi tải bytes lỗi thì `image_url` = URL CDN — lúc đó predicate sweep
    `PHO-04` phải mở rộng từ `image_url IS NULL` thành "NULL **hoặc** không bắt đầu
    bằng tiền tố route local", nếu không dòng đó không bao giờ được thử lại.
-3. **Cảnh báo PHO-06 vs OBS-02.** `mirror-request/src/ops/healthRoute.ts:295-300`
+3. **Cảnh báo PHO-06 vs OBS-02.** `mirror-request/src/ops/healthRoute.ts:295-301`
    (Phase 17) đã cảnh báo trên cùng dữ liệu ngay từ job đầu tiên, nên SC5
    *"hai job thì chưa"* **không thể đúng ở mức `/health.warnings`** — test phải
    khẳng định theo chuỗi cảnh báo riêng của PHO-06. Và câu
@@ -191,7 +191,7 @@ thêm cơ chế để lấp.
 ### Integration Points
 - `onFileUpload` (`queueService.ts:1512`) và `recordWalkInUpload` (`:1582`, gọi ở `:1192`) — cả hai đều phải đi qua hàm allow-list của PHO-05.
 - `resolvePhotoImageUrl` (`queueService.ts:1702-1711`) — nơi PHO-03 chen vào tải bytes; cũng là hàm sweep PHO-04 phải dùng chung để hai đường không lệch.
-- `src/ops/healthRoute.ts:295-300` — OBS-02 đã chiếm chỗ của PHO-06 trên cùng dữ liệu.
+- `src/ops/healthRoute.ts:295-301` — OBS-02 đã chiếm chỗ của PHO-06 trên cùng dữ liệu.
 - `dslrbooth-agent/src/agent.ts:211-213` (`session_end` hiện chỉ gọi `updateDisplay`) và `commands.ts:107` — hai điểm D-04 lớp Agent chạm vào.
 - `mirror-request/.gitignore` hiện **chỉ có** `data/uploads/` — thêm `data/photos/` **trong cùng commit** tạo thư mục. Ảnh khách là dữ liệu cá nhân.
 
