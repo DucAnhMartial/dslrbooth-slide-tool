@@ -47,18 +47,34 @@ interface Reply {
   body?: BodyInit | null;
 }
 
-/** A fetch stand-in that records every URL it was asked for, in order. */
+/**
+ * A fetch stand-in that records every URL it was asked for, in order.
+ *
+ * It honours the part of the fetch contract this module's safety rests on:
+ * with `redirect: 'follow'` (which is also fetch's DEFAULT when the option is
+ * absent) the redirect is followed INSIDE the call and the next host receives a
+ * request that the caller never gets to inspect — recorded here as one more
+ * entry in `calls`, because that is exactly what it is. With `redirect:
+ * 'manual'` the 3xx comes back to the caller untouched. A stub that ignored the
+ * option would stay green if someone changed the code to `follow`, and the
+ * redirect tests would prove nothing.
+ */
 function stubFetch(reply: (url: string, callIndex: number) => Reply | Promise<Reply>) {
   const calls: string[] = [];
   const inits: Array<RequestInit | undefined> = [];
-  const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+  const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const index = calls.length;
     calls.push(url);
     inits.push(init);
     const r = await reply(url, index);
-    return new Response(r.body === undefined ? null : r.body, { status: r.status ?? 200, headers: r.headers });
-  }) as typeof fetch;
+    const status = r.status ?? 200;
+    const location = r.headers?.location;
+    if (status >= 300 && status < 400 && location && (init?.redirect ?? 'follow') === 'follow') {
+      return fetchImpl(new URL(location, url).toString(), init);
+    }
+    return new Response(r.body === undefined ? null : r.body, { status, headers: r.headers });
+  };
   return { fetchImpl, calls, inits };
 }
 
