@@ -69,15 +69,20 @@ export type PhotoAssetRejection =
   | 'write_failed'
   // The network itself failed or the deadline passed. A reason of its own so
   // it is not read as a verdict on the content (`http_status`).
-  | 'fetch_failed';
+  | 'fetch_failed'
+  // `deleteFor` removed what it could and at least one file refused to go.
+  | 'delete_failed';
 
 export class PhotoAssetError extends Error {
   readonly reason: PhotoAssetRejection;
-  constructor(reason: PhotoAssetRejection) {
+  /** Only set by `deleteFor`: how many files WERE removed before one refused. */
+  readonly removed: number;
+  constructor(reason: PhotoAssetRejection, removed = 0) {
     // The message is the code and nothing else: no URL, no host, no guest.
     super(`photo asset not stored: ${reason}`);
     this.name = 'PhotoAssetError';
     this.reason = reason;
+    this.removed = removed;
   }
 }
 
@@ -88,6 +93,24 @@ export interface PhotoAssetStore {
    * (`/photos/<jobId>.<ext>`); rejects with a `PhotoAssetError`.
    */
   fetchAndStore(jobId: string, imageUrl: string): Promise<string>;
+
+  /**
+   * PHO-03 delete half: removes every file this store may have written for
+   * `jobId` — the final file under any of the four allowed extensions and any
+   * half-written `.part` temp file — and returns how many were removed.
+   *
+   * It is a CLEAN-UP path, so it never throws for a bad argument: a job id that
+   * does not match the write-side shape removes nothing and returns 0 (T-15-13;
+   * the same pattern as the write side runs BEFORE the id is joined to a path).
+   * It DOES throw `PhotoAssetError('delete_failed')`, after attempting every
+   * candidate, when a file exists and refuses to go — carrying `removed`, so the
+   * caller can still report what did go.
+   *
+   * The caller must run it AFTER the database commit that dropped the row.
+   * An `unlink` has no rollback; run before the commit, a failed transaction
+   * leaves a row pointing at bytes that are gone.
+   */
+  deleteFor(jobId: string): number;
 }
 
 export interface PhotoAssetStoreOptions {
@@ -101,6 +124,9 @@ export interface PhotoAssetStoreOptions {
 
 /** The only shape a job id may have before it is used as a file name. */
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The extensions `persist()` can choose, taken from the one table the upload path owns. */
+const FINAL_EXTENSIONS: ReadonlySet<string> = new Set(Object.values(EXTENSION_FOR_KIND));
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -215,7 +241,45 @@ export function createPhotoAssetStore(opts: PhotoAssetStoreOptions): PhotoAssetS
     }
   }
 
+  /** Every file name `persist()` can have produced for `jobId`. */
+  function isAssetOf(jobId: string, name: string): boolean {
+    for (const ext of FINAL_EXTENSIONS) {
+      if (name === `${jobId}.${ext}`) return true;
+    }
+    // `<jobId>.<ext>.<uuid>.part`. A job id holds no dot, so the first segment
+    // IS the id: `job-1` can never claim `job-10.jpg.<uuid>.part`.
+    return name.endsWith('.part') && name.startsWith(`${jobId}.`);
+  }
+
   return {
+    deleteFor(jobId: string): number {
+      if (!JOB_ID_RE.test(jobId)) return 0;
+
+      let names: string[];
+      try {
+        names = fs.readdirSync(opts.dir);
+      } catch (err) {
+        // No directory yet means nothing was ever written: that is "0 removed",
+        // not a failure. Anything else (permissions) is one.
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+        throw new PhotoAssetError('delete_failed');
+      }
+
+      let removed = 0;
+      let failed = 0;
+      for (const name of names) {
+        if (!isAssetOf(jobId, name)) continue;
+        try {
+          fs.rmSync(path.join(opts.dir, name), { force: true });
+          removed++;
+        } catch {
+          failed++;
+        }
+      }
+      if (failed > 0) throw new PhotoAssetError('delete_failed', removed);
+      return removed;
+    },
+
     async fetchAndStore(jobId: string, imageUrl: string): Promise<string> {
       if (!JOB_ID_RE.test(jobId)) throw new PhotoAssetError('bad_job_id');
 
@@ -233,4 +297,35 @@ export function createPhotoAssetStore(opts: PhotoAssetStoreOptions): PhotoAssetS
       return `${PHOTO_ROUTE_PREFIX}${jobId}.${ext}`;
     },
   };
+}
+
+/**
+ * Runs a delete over many job ids, one `try/catch` PER id, and returns the two
+ * numbers every log line about a deletion carries.
+ *
+ * One function for all three delete routes so the loop, the catch and the shape
+ * of the counts cannot drift apart. It takes the removal as a callback rather
+ * than a store so each route keeps the literal `photoAssets.deleteFor(...)` at
+ * its own call site, where the "after the DB commit" ordering is readable.
+ *
+ * A throwing id never stops the loop (T-15-14): the rows are already gone, and
+ * the remaining photographs are exactly as private as the failed one.
+ * `removed` counts files, `failed` counts job ids that refused; for a job id
+ * that fails part way, the files that did go still count as removed.
+ */
+export function removeAssetFiles(
+  jobIds: readonly string[],
+  remove: (jobId: string) => number,
+): { removed: number; failed: number } {
+  let removed = 0;
+  let failed = 0;
+  for (const jobId of jobIds) {
+    try {
+      removed += remove(jobId);
+    } catch (err) {
+      failed++;
+      if (err instanceof PhotoAssetError) removed += err.removed;
+    }
+  }
+  return { removed, failed };
 }

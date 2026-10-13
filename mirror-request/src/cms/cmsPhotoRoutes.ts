@@ -7,6 +7,8 @@ import {
   renderCmsDeletePhotoConfirmPage,
 } from './cmsPhotoPages';
 import type { EventSummary } from '../state/localStore';
+import { getConfig } from '../config';
+import { createPhotoAssetStore, removeAssetFiles, type PhotoAssetStore } from '../photos/photoAssetStore';
 
 /**
  * Exported so a test can spy on exactly the lines this surface emits, the way
@@ -35,11 +37,40 @@ export interface CmsPhotoStore {
     opts: { limit: number; offset: number },
   ): Array<{ jobId: string; photoUrl: string; guestName: string; capturedAt: number }>;
   countEventPhotos(eventId: string): number;
+  // Read BEFORE deleteEventPhotos: that returns a row count, not the ids the
+  // files on disk are named after (PHO-03).
+  listEventPhotoJobIds(eventId: string): string[];
   deleteEventPhotos(eventId: string): number;
   getEventPhoto(
     jobId: string,
   ): { jobId: string; eventId: string; photoUrl: string; guestName: string; capturedAt: number } | undefined;
   deleteEventPhoto(jobId: string): boolean;
+}
+
+/**
+ * Where the bytes of a deleted photo are removed from. Defaults to the process
+ * config — the same `opts ?? getConfig()` seam `createCmsEventRoutes` uses — so
+ * `cmsRouter.ts` needs no new wiring, while a test can point one router at its
+ * own temporary directory or at a stub that fails.
+ */
+export interface CmsPhotoRouteOptions {
+  photoAssets?: PhotoAssetStore;
+}
+
+/**
+ * The photo store the process config describes. Shared with the event routes,
+ * whose delete-event path removes photo bytes too: the three hand-driven
+ * deletions must agree on which directory they empty.
+ */
+export function photoAssetsFromConfig(): PhotoAssetStore {
+  const config = getConfig();
+  return createPhotoAssetStore({
+    dir: config.PHOTO_STORE_DIR,
+    maxBytes: config.PHOTO_FETCH_MAX_BYTES,
+    timeoutMs: config.PHOTO_FETCH_TIMEOUT_MS,
+    maxRedirects: config.PHOTO_FETCH_MAX_REDIRECTS,
+    allowedHosts: config.PHOTO_URL_ALLOWED_HOSTS,
+  });
 }
 
 /**
@@ -66,8 +97,12 @@ export function parsePageParam(raw: unknown): number {
  * exactly as it is for the event and Agent routes. The IP layer sits in front
  * of that router in `index.ts`, so a refused address never reaches this code.
  */
-export function createCmsPhotoRoutes(store: CmsPhotoStore): ReturnType<typeof Router> {
+export function createCmsPhotoRoutes(
+  store: CmsPhotoStore,
+  opts: CmsPhotoRouteOptions = {},
+): ReturnType<typeof Router> {
   const router = Router();
+  const photoAssets = opts.photoAssets ?? photoAssetsFromConfig();
 
   /**
    * Resolves which event's history is being asked for: the explicit `?event=`,
@@ -257,11 +292,28 @@ export function createCmsPhotoRoutes(store: CmsPhotoStore): ReturnType<typeof Ro
     }
 
     const deleted = store.deleteEventPhoto(jobId);
+
+    // The bytes go AFTER the row, and only if the row went (PHO-03 / H7). The
+    // route serves files by NAME, so a file left behind is still a guest's
+    // photograph at a guessable URL. It runs after the commit above — an
+    // `unlink` has no rollback — and a failure here is logged, never thrown:
+    // the row is already gone, so a 500 would report the opposite of what
+    // happened and invite a second click.
+    const files = deleted ? removeAssetFiles([jobId], (id) => photoAssets.deleteFor(id)) : { removed: 0, failed: 0 };
+
     // One line per deletion, and NO guest name — the same rule the clear-all
     // line follows (T-08-25). A template string so the masking formatters run.
     cmsPhotoLogger.info(
-      `Deleted one photo from event ${photo.eventId} — job ${jobId}, by a confirmed operator action`,
+      `Deleted one photo from event ${photo.eventId} — job ${jobId}, by a confirmed operator action` +
+        ` (files removed: ${files.removed}, not removed: ${files.failed})`,
     );
+    if (files.failed > 0) {
+      // Ids and counts only: this is the line an operator greps for when a
+      // photograph may still be on disk after its row was deleted.
+      cmsPhotoLogger.warn(
+        `Photo bytes NOT removed for job ${jobId} of event ${photo.eventId} — the row is deleted but a file may remain in the photo directory`,
+      );
+    }
     res.status(200).json({ deleted });
   });
 

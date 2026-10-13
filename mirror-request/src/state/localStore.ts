@@ -2490,6 +2490,28 @@ export class LocalStore {
   }
 
   /**
+   * The job ids of one event's photo rows — read so the BYTES behind them can
+   * be removed after the rows are (PHO-03 / H7).
+   *
+   * It exists because `deleteEventPhotos()` and `deleteEvent()` return only a
+   * COUNT of rows. The file names on disk are derived from the job ids, so the
+   * ids must be read BEFORE the delete: an implementation that reads them
+   * afterwards collects an empty list, removes no file, and still passes every
+   * test that only looks at the table.
+   *
+   * Pure SQL. Removing files is not this class's job (one module owns the
+   * disk), and it must never happen inside a transaction, where an `unlink`
+   * has no rollback. `idx_event_photo_event_captured` leads with `event_id`, so
+   * this is an index range scan.
+   */
+  listEventPhotoJobIds(eventId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT jobId FROM event_photo WHERE event_id = ?')
+      .all(eventId) as Array<{ jobId: string }>;
+    return rows.map((row) => row.jobId);
+  }
+
+  /**
    * The ONLY delete path for photo history, and it exists solely so an
    * operator can invoke it deliberately (D-11). Scoped to one event id —
    * never a global purge — and returns the count so the CMS can report what
