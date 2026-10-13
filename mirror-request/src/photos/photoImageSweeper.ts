@@ -87,6 +87,11 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
   let sweeping = false;
   // jobIds being resolved right now. See the comment in sweep().
   const inFlight = new Set<string>();
+  // True once the "sweep is OFF" warning has been written for the current run
+  // of invalid windows. The check runs every cycle (30 s by default), so
+  // warning each time would bury the one line that matters; it drops to debug
+  // until the window is valid again, then the next failure warns afresh.
+  let offWarned = false;
 
   async function sweep(): Promise<void> {
     // Defence in depth against interval re-entrancy, and explicitly NOT what
@@ -98,13 +103,16 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
     try {
       const window = resolveSweepWindow(now(), deps.minAgeMs, deps.lookbackMs);
       if (!window) {
-        photoSweepLogger.warn(
+        const message =
           'Photo image sweep is OFF: its window is empty or invalid (PHOTO_SWEEP_LOOKBACK_MS must be larger than ' +
-            'PHOTO_SWEEP_MIN_AGE_MS, and both must be numbers). Photos whose first image resolution failed are NOT ' +
-            'being retried until this is corrected.',
-        );
+          'PHOTO_SWEEP_MIN_AGE_MS, and both must be numbers). Photos whose first image resolution failed are NOT ' +
+          'being retried until this is corrected.';
+        if (offWarned) photoSweepLogger.debug(message);
+        else photoSweepLogger.warn(message);
+        offWarned = true;
         return;
       }
+      offWarned = false;
 
       const eventId = deps.store.getActiveEventId();
       if (!eventId) return;
