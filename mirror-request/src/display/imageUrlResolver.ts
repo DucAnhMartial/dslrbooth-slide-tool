@@ -39,6 +39,16 @@ const log = labelLogger('photo');
  * file changed with it: the two functions that decide what may be fetched,
  * `isFetchableShareUrl` and `extractDirectImageUrl`, are the protected
  * vendor-migration path.
+ *
+ * WHAT THIS FILE STILL DOES NOT DO. It fetches the share PAGE only, capped at
+ * MAX_BODY_BYTES below; it never downloads a photograph. The download — with its
+ * own size ceiling, redirect handling and image sniffing — is
+ * photos/photoAssetStore.ts, and the lifecycle of what that writes (removal
+ * together with the row, by hand only) is documented there and in
+ * state/localStore.ts. The two functions here deliberately carry NO host
+ * allow-list: ROADMAP protects them as the way off the current provider later,
+ * so a list baked in here would have to be edited to migrate. The allow-list
+ * lives in photos/photoUrlPolicy.ts and is applied by the caller.
  */
 
 /** Read at most this much of the share page. An og:image lives in <head>. */

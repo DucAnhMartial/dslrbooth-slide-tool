@@ -24,6 +24,20 @@ hình và lịch sử ảnh sẽ mất."*) hứa với operator rằng lịch s�
 phục vụ theo **tên file** chứ không theo hàng DB — một file mồ côi là ảnh của người thật vẫn tải được bằng một
 URL đoán ra từ `jobId`.
 
+Ba điểm gọi đã được phủ (số dòng ở `HEAD` của commit `docs(15-03)` kế tiếp):
+
+| Đường xoá | Điểm gọi | Đọc id trước | Xoá file sau commit |
+|-----------|----------|--------------|---------------------|
+| một ảnh — `POST /api/photos/delete` | `mirror-request/src/cms/cmsPhotoRoutes.ts:316` | không cần (đã có `jobId`) | `:316`, chỉ khi `deleteEventPhoto` trả `true` |
+| xoá cả lịch sử — `POST /api/photos/clear` | `mirror-request/src/cms/cmsPhotoRoutes.ts:235` (đọc), `:239` (xoá file) | `:235` | `:239`, sau `deleteEventPhotos` |
+| xoá sự kiện — `POST /api/events/:id/delete` | `mirror-request/src/cms/cmsEventRoutes.ts:538` (đọc), `:546` (xoá file) | `:538` | `:546`, sau khi `deleteEvent` (một transaction, `localStore.ts`) đã trả về |
+
+`LocalStore.listEventPhotoJobIds` ở `mirror-request/src/state/localStore.ts:2518` là SQL thuần. Xoá file nằm trong
+`mirror-request/src/photos/photoAssetStore.ts` (`deleteFor`, `removeAssetFiles`); `localStore.ts` không thêm dòng fs nào.
+Điều kiện xoá ở đường xoá sự kiện là `photosDeleted > 0` (hàng ảnh thực sự đã mất trong transaction), không phải
+`result.deleted`: các hàng ảnh bị xoá trước hàng sự kiện bên trong cùng transaction, nên một lần xoá sự kiện mà hàng sự kiện đã
+biến mất giữa chừng vẫn để lại các file mà hàng của chúng đã mất.
+
 ## PHO-03 xoá — bằng chứng mutation (15-03)
 
 Chạy trên mã đã commit (`4fea9a5` tracer, `7ed1f01` hai đường hàng loạt), mỗi mutation: sửa một chỗ → chạy
@@ -54,8 +68,63 @@ file SQLite — không liên quan `event_photo`). Ý định của plan là *"KH
 
 ## D-11 giữ luật, mất lý lẽ
 
-(điền ở Task 3)
+Nguyên văn `08-CONTEXT.md` (`.planning/milestones/v1.0-phases/08-cms-event-display/08-CONTEXT.md`):
+
+> **D-10:** Photos are stored as a **URL row in SQLite**, not downloaded. [...] No disk quota, no garbage collection, no
+> second copy of real guests' photographs to secure.
+
+> **D-11:** Photo history is **kept per event, deleted only by hand** via an explicit CMS action with confirmation.
+> **No automatic expiry or row cap** — silently deleting real guests' photos on a timer is not acceptable, and since only
+> URLs are stored the table does not grow expensively.
+
+| Phần | Số phận | Vì sao |
+|------|---------|--------|
+| D-10 "not downloaded", "no second copy ... to secure" | **Bị đảo có chủ ý** | PHO-03 (audit H7, `PROJECT.md` target feature, ROADMAP SC2). Có một bản sao thứ hai; `.gitignore`, cổng IP của route và vòng đời xoá (plan này) là ba nửa của việc bảo vệ nó. Đã ghi ở `15-02-MEASUREMENTS.md`. |
+| D-11 "kept per event, deleted only by hand", "no automatic expiry or row cap" | **Giữ nguyên luật** | Không timer, không row cap, không TTL, không xoá khi đổi sự kiện, không quét dọn theo lịch. Plan này chỉ gắn việc xoá file vào ba thao tác tay ĐÃ có. |
+| D-11 "silently deleting real guests' photos on a timer is not acceptable" | **Giữ nguyên** | Nặng hơn trước: giờ nó cũng đúng cho bytes. |
+| D-11 "since only URLs are stored the table does not grow expensively" | **Mất hiệu lực** | Mỗi hàng nay kèm theo ~300 KB bytes trên đĩa (khoảng 150 MB cho 500 khách). Lý lẽ mới: *xoá là việc của người, không của đồng hồ*, chứ không phải *xoá rẻ vì không có gì để xoá*. |
+
+Hai comment đã nói ngược được sửa trong 15-02 (một phần) và hoàn tất ở plan này, **chỉ comment**:
+
+- `mirror-request/src/display/imageUrlResolver.ts` — khối đầu file: thêm đoạn nói file này vẫn chỉ fetch *trang* share (trần
+  `MAX_BODY_BYTES`), việc tải bytes là của `photos/photoAssetStore.ts`, và hai hàm được ROADMAP bảo vệ cố ý không có
+  allow-list host (allow-list ở `photos/photoUrlPolicy.ts`). Không một dòng mã nào đổi.
+- `mirror-request/src/state/localStore.ts` — khối comment DDL của bảng `event_photo`: tách thành hai mệnh đề, **luật** D-11 giữ
+  nguyên, **lý lẽ** cũ hết đúng, kèm con số 300 KB / 150 MB và ba điểm gọi tay. Comment của `deleteEventPhotos` (câu *"it is
+  reversing a locked decision, not tidying up"*) **không bị chạm**.
 
 ## Không có quét dọn file mồ côi
 
-(điền ở Task 3)
+**Quyết định: không có bộ quét dọn file mồ côi.** Đây là một quyết định, không phải một bỏ sót. D-11 cấm mọi dọn dẹp theo lịch,
+và một bộ quét "xoá file không có hàng" chính là một đường xoá tự động mà một phase sau sẽ dễ mở rộng thành "xoá cả hàng cũ".
+
+Ca duy nhất sinh ra file mồ côi:
+
+1. **Tiến trình chết giữa hai bước** của `fetchAndStore`: hàng `event_photo` đã ghi (`recordEventPhoto`) rồi mới tải; nếu tiến
+   trình chết **sau** khi file được `rename` vào chỗ nhưng **trước** `setEventPhotoImageUrl`, file có và hàng không trỏ tới nó
+   (hàng vẫn tồn tại, nên đây chưa phải mồ côi thật cho tới khi hàng bị xoá bằng một trong ba đường trên — lúc đó `deleteFor`
+   gỡ nó vì tên file theo `jobId`). Ca mồ côi thật: một lần tải đang bay đúng lúc operator xoá hàng đó; `deleteFor` chạy xong
+   trước khi `rename` hoàn tất, và file xuất hiện sau. Cửa sổ nhỏ, chưa đo được tần suất.
+2. **Một hàng bị xoá bằng SQL tay** (như lần trước đã phải làm trên DB production trước khi CMS-05 có) không đi qua `deleteFor`.
+3. Một file `.part` sót khi tiến trình chết giữa lúc ghi tạm; `deleteFor` có gỡ nó, nhưng chỉ khi `jobId` của nó còn được xoá bằng tay.
+
+**Cách phát hiện bằng tay** (chạy ngoài giờ sự kiện, chỉ đọc):
+
+```bash
+cd mirror-request
+# số file ảnh thật trên đĩa (không tính .part)
+ls data/photos | grep -vc '\.part$'
+# số hàng ảnh của MỌI sự kiện — tổng countEventPhotos
+sqlite3 data/extension-service.sqlite "SELECT COUNT(*) FROM event_photo WHERE image_url LIKE '/photos/%';"
+# file có trên đĩa mà không có hàng nào trỏ tới
+ls data/photos | sed 's/\..*$//' | sort -u > /tmp/on-disk.txt
+sqlite3 data/extension-service.sqlite "SELECT jobId FROM event_photo;" | sort -u > /tmp/in-db.txt
+comm -23 /tmp/on-disk.txt /tmp/in-db.txt
+```
+
+Hai con số đầu lệch nhau (đĩa nhiều hơn) hoặc `comm` ra id nào thì có mồ côi. Cái này **chỉ phát hiện**; gỡ chúng là một việc tay
+của operator (một `rm` có chủ đích theo id), không phải một bộ quét. `countEventPhotos(eventId)` trong `LocalStore` là cùng con số
+đó cho từng sự kiện, nên một CMS sau này có thể hiển thị lệch này mà không thêm đường xoá.
+
+**Giảm thiểu khả dĩ, KHÔNG cài ở đây:** một lần `deleteFor` lặp lại sau khi tải xong nếu hàng đã biến mất. Nó thêm đường xoá
+thứ tư vào `fetchAndStore`, nên cần một quyết định riêng.

@@ -840,24 +840,35 @@ export class LocalStore {
       -- and a way for a replayed upload to land twice.
       --
       -- photo_url is a URL, not bytes, and it stays the provider's share page.
-      -- D-10 originally stored a reference ONLY and said the image is never
-      -- downloaded; PHO-03 (audit H7) reverses that half on purpose. The bytes
-      -- are now copied to this machine (src/photos/photoAssetStore.ts) and
-      -- image_url, below, points at /photos/<file>. So there IS a second copy of
-      -- real guests photographs to secure: data/photos/ is in .gitignore, the
-      -- route sits behind the DISPLAY and CMS address gate, and the delete
-      -- lifecycle below has to remove the files too.
+      -- Phase 8 D-10 said the image is never downloaded and that there is no
+      -- second copy of real guests photographs to secure. PHO-03 (audit H7,
+      -- approved at milestone level: the PROJECT.md target feature and ROADMAP
+      -- SC2) reverses that ON PURPOSE. The bytes are now copied to this machine
+      -- (src/photos/photoAssetStore.ts) and image_url, below, points at
+      -- /photos/<file>. So there IS a second copy of real guests photographs to
+      -- secure: data/photos/ is in .gitignore, the route sits behind the DISPLAY
+      -- and CMS address gate, and deleting a row now deletes its bytes too (see
+      -- the next paragraph).
       --
-      -- NO AUTOMATIC DELETE PATH MAY BE ADDED HERE. D-11 still stands (it lost
-      -- its old argument that rows are cheap, not its rule). D-11 is explicit: photo
-      -- history is kept per event and removed ONLY by a hand-confirmed CMS
-      -- action (deleteEventPhotos, wired to a typed confirmation in plan
-      -- 08-05; joined later by deleteEventPhoto, the same act scoped to one
-      -- row — see CMS-05). No auto-expiry, no row cap, no scheduled cleanup,
-      -- no delete-on-event-switch. This is the same discipline pending_print's
-      -- header above states for expired rows, and for a related reason: these
-      -- rows are a guest-facing record, and the operator — not a timer — owns
-      -- when a wedding's photos stop existing.
+      -- NO AUTOMATIC DELETE PATH MAY BE ADDED HERE. The D-11 RULE is unchanged;
+      -- only its ARGUMENT changed, and the two must not be confused.
+      -- The rule: photo history is kept per event and removed ONLY by a
+      -- hand-confirmed CMS action (deleteEventPhotos, wired to a typed
+      -- confirmation in plan 08-05; joined later by deleteEventPhoto, the same
+      -- act scoped to one row — see CMS-05). No auto-expiry, no row cap, no
+      -- scheduled cleanup, no delete-on-event-switch.
+      -- The old argument, that rows hold only URLs so the table stays cheap, no
+      -- longer describes this system: since PHO-03 each row is accompanied by
+      -- about 300 KB of bytes on disk (about 150 MB for 500 guests). The
+      -- argument that holds now is the one pending_print's header above states
+      -- for expired rows: these are a guest-facing record, and a person — not a
+      -- clock — owns when a wedding's photos stop existing. Deletion is not
+      -- cheap because there is nothing to delete; it is a human decision.
+      -- A hand-driven delete removes the bytes with the row: the route calls
+      -- PhotoAssetStore.deleteFor AFTER the database commit, from exactly three
+      -- places (POST /api/photos/delete, POST /api/photos/clear and
+      -- POST /api/events/:id/delete), never from a timer and never inside a
+      -- transaction (an unlink has no rollback).
       -- TWO URLs, and they are not interchangeable.
       --
       -- photo_url is dslrBooth's SHARE PAGE (param2, e.g.
