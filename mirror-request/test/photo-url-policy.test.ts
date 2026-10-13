@@ -5,6 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { LocalStore } from '../src/state/localStore';
 import { QueueService, queueLogger } from '../src/queue/queueService';
+import { isPhotoHostAllowed, parseAllowedPhotoUrl } from '../src/photos/photoUrlPolicy';
 
 // ---------------------------------------------------------------------------
 // PHO-05 (audit M9): `photoUrl` came from an unauthenticated local query
@@ -178,5 +179,212 @@ describe('PHO-05 vertical slice: a file_upload with a host outside the allow-lis
 
     expect(store.getPendingPrint(JOB)?.photoUrl).toBe(sharedUrl);
     expect(store.getPendingPrint(OTHER_JOB)?.photoUrl).toBeUndefined();
+  });
+});
+
+describe('PHO-05 host matching: "equal to an entry or a subdomain of one"', () => {
+  it('Test 5: adjacency, both directions — a CDN subdomain is accepted, a look-alike registered by someone else is not', () => {
+    const list = ['example.com'];
+    // The real CDN host differs from the page host, so one entry must cover both.
+    expect(isPhotoHostAllowed('cdn-bz-op.example.com', list)).toBe(true);
+    expect(isPhotoHostAllowed('example.com', list)).toBe(true);
+    // Case and a trailing dot (FQDN form) do not change the verdict.
+    expect(isPhotoHostAllowed('EXAMPLE.COM', list)).toBe(true);
+    expect(isPhotoHostAllowed('example.com.', list)).toBe(true);
+    // A bare suffix match would accept this one: a domain anyone can register.
+    expect(isPhotoHostAllowed('evilexample.com', list)).toBe(false);
+    // The entry appearing inside a longer, unrelated domain is not a match either.
+    expect(isPhotoHostAllowed('example.com.attacker.test', list)).toBe(false);
+    // The same verdicts through the full parser, which is what the queue calls.
+    expect(parseAllowedPhotoUrl('https://cdn-bz-op.example.com/b/x.jpg', list).ok).toBe(true);
+    expect(parseAllowedPhotoUrl('https://EXAMPLE.COM./x.jpg', list).ok).toBe(true);
+    const evil = parseAllowedPhotoUrl('https://evilexample.com/x.jpg', list);
+    expect(evil).toEqual({ ok: false, reason: 'host_not_allowed', hostname: 'evilexample.com' });
+  });
+
+  it('Test 6: a bare endsWith is wrong, and this case exists to fail the day someone "simplifies" the rule back to it', () => {
+    // The attack, stated as a fact about the language before any claim about our code:
+    expect('evilexample.com'.endsWith('example.com')).toBe(true);
+    // ...which is exactly why the rule must be label-bounded:
+    expect(isPhotoHostAllowed('evilexample.com', ['example.com'])).toBe(false);
+  });
+
+  it('Test 6b: entries are normalised the same way as the hostname, so a mixed-case or dotted entry in .env still matches', () => {
+    expect(isPhotoHostAllowed('cdn.example.com', [' Example.COM. '])).toBe(true);
+    expect(isPhotoHostAllowed('example.org', [' Example.COM. ', ''])).toBe(false);
+  });
+
+  it('Test 7: the verdict does not depend on the order of the entries, for an accepted host and for a rejected one', () => {
+    const forward = ['a.test', 'example.com'];
+    const backward = ['example.com', 'a.test'];
+    for (const host of ['cdn.example.com', 'example.com', 'sub.a.test']) {
+      expect(isPhotoHostAllowed(host, forward)).toBe(true);
+      expect(isPhotoHostAllowed(host, backward)).toBe(true);
+    }
+    for (const host of ['evilexample.com', 'other.test', 'a.test.attacker.test']) {
+      expect(isPhotoHostAllowed(host, forward)).toBe(false);
+      expect(isPhotoHostAllowed(host, backward)).toBe(false);
+    }
+  });
+
+  it('Test 7b: an EMPTY list allows any host outside production — the dev escape hatch, pinned here so it reads as a coupling and not as a hole', () => {
+    // Safe ONLY because config.ts refuses to start in production with an empty
+    // list (see the fail-fast case below). If that case is ever removed, this
+    // one stops being a convenience and becomes an open gate.
+    expect(isPhotoHostAllowed('anything.test', [])).toBe(true);
+    expect(parseAllowedPhotoUrl('https://anything.test/x.jpg', []).ok).toBe(true);
+    // The other checks still apply with an empty list.
+    expect(parseAllowedPhotoUrl('http://anything.test/x.jpg', [])).toMatchObject({ ok: false, reason: 'scheme' });
+  });
+});
+
+describe('PHO-05 rejection reasons', () => {
+  it('Test 8 (policy): an empty, blank or missing value is `empty` and carries no hostname', () => {
+    expect(parseAllowedPhotoUrl('', [ALLOWED])).toEqual({ ok: false, reason: 'empty' });
+    expect(parseAllowedPhotoUrl('   ', [ALLOWED])).toEqual({ ok: false, reason: 'empty' });
+    // What the call site passes when the payload has neither photoUrl nor param2.
+    expect(parseAllowedPhotoUrl(String(undefined ?? undefined ?? ''), [ALLOWED])).toEqual({ ok: false, reason: 'empty' });
+  });
+
+  it.each([
+    ['empty string', { param3: 'print', param2: '' }],
+    ['whitespace', { param3: 'print', param2: '   ' }],
+    ['no photoUrl and no param2 at all', { param3: 'print' }],
+  ])('Test 8 (queue): %s — slot not written, exactly one log line with the reason, and the job still takes the real no_photo path', (_label, payload) => {
+    const { store } = makeStore();
+    openSlot(store, JOB);
+    const { service, sendPhotoLink } = makeService(store, [ALLOWED]);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+    service.onAgentEvent('file_upload', JOB, payload);
+
+    const lines = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('reason=empty'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(JOB);
+    expect(store.getPendingPrint(JOB)?.photoUrl).toBeUndefined();
+    expect(sendPhotoLink).not.toHaveBeenCalled();
+
+    expect(finalizeDirectly(service, JOB, 'grace')).toBe(true);
+    expect(store.getJob(JOB)?.status).toBe('no_photo');
+  });
+
+  it('Test 9 (policy): credentials, scheme and unparseable are three different reasons', () => {
+    const list = ['example.com'];
+    // A trusted-looking host in the userinfo position would fool a human reader.
+    expect(parseAllowedPhotoUrl('https://allowed@example.com/x.jpg', list)).toEqual({
+      ok: false,
+      reason: 'credentials',
+      hostname: 'example.com',
+    });
+    expect(parseAllowedPhotoUrl('https://user:pw@example.com/x.jpg', list)).toMatchObject({ ok: false, reason: 'credentials' });
+    expect(parseAllowedPhotoUrl('http://example.com/x.jpg', list)).toEqual({
+      ok: false,
+      reason: 'scheme',
+      hostname: 'example.com',
+    });
+    expect(parseAllowedPhotoUrl('javascript:alert(1)', list)).toMatchObject({ ok: false, reason: 'scheme' });
+    expect(parseAllowedPhotoUrl('not a url', list)).toEqual({ ok: false, reason: 'unparseable' });
+  });
+
+  it('Test 9 (queue): the three reasons are three distinct strings in the log, one line each', () => {
+    const cases: Array<[string, string]> = [
+      ['https://allowed@example.com/x.jpg', 'reason=credentials'],
+      ['http://example.com/x.jpg', 'reason=scheme'],
+      ['not a url', 'reason=unparseable'],
+    ];
+    const seen = new Set<string>();
+    for (const [url, token] of cases) {
+      const { store } = makeStore();
+      openSlot(store, JOB);
+      const { service } = makeService(store, ['example.com']);
+      const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+      service.onAgentEvent('file_upload', JOB, { param2: url, param3: 'print' });
+
+      const lines = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('reason='));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(token);
+      expect(store.getPendingPrint(JOB)?.photoUrl).toBeUndefined();
+      seen.add(token);
+      warnSpy.mockRestore();
+    }
+    expect(seen.size).toBe(3);
+  });
+});
+
+describe('PHO-05 second entrance: the walk-in path', () => {
+  function walkInSetup(allowedHosts: string[]) {
+    const { store } = makeStore();
+    store.createEvent({ name: 'E' });
+    const eventId = store.listEvents()[0].id;
+    store.setActiveEvent(eventId);
+    const { service, sendPhotoLink } = makeService(store, allowedHosts);
+    // The walk-in write schedules an image-URL resolve; keep it off the network.
+    service.bindImageUrlResolver(async () => undefined);
+    return { store, eventId, service, sendPhotoLink };
+  }
+
+  it('Test 10: a rejected URL writes no event_photo row, mints no WALKIN-* id, and logs the reason', () => {
+    const { store, eventId, service, sendPhotoLink } = walkInSetup([ALLOWED]);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+    service.onAgentEvent('file_upload', undefined, { param2: REJECTED_URL, param3: 'print' });
+
+    expect(store.countEventPhotos(eventId)).toBe(0);
+    expect(store.listEventPhotos(eventId, { limit: 50, offset: 0 }).some((p) => p.jobId.startsWith('WALKIN-'))).toBe(false);
+    const lines = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('host_not_allowed'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(REJECTED_HOST);
+    expect(sendPhotoLink).not.toHaveBeenCalled();
+  });
+
+  it('Test 10b: control — an allowed URL on the same path IS recorded, so the case above is not vacuous', () => {
+    const { store, eventId, service } = walkInSetup([ALLOWED]);
+
+    service.onAgentEvent('file_upload', undefined, { param2: ALLOWED_URL, param3: 'print' });
+
+    expect(store.countEventPhotos(eventId)).toBe(1);
+    expect(store.listEventPhotos(eventId, { limit: 50, offset: 0 })[0].jobId).toMatch(/^WALKIN-[0-9a-f]{8}$/);
+  });
+});
+
+describe('PHO-05 privacy: no URL fragment reaches the log (D-13)', () => {
+  // mask() only masks digit runs of 7 or more and does not recognise URLs, so
+  // the guarantee has to hold at the call site. The path below carries a long
+  // digit run and the userinfo carries a secret: neither may appear.
+  const SECRET_URL = `https://operator:hunter2pw@${REJECTED_HOST}${REJECTED_PATH}?token=abc9876543210`;
+
+  it('Test 11: neither the bound-job rejection nor the walk-in rejection logs the URL, the path, the query or the userinfo', () => {
+    const { store } = makeStore();
+    store.createEvent({ name: 'E' });
+    store.setActiveEvent(store.listEvents()[0].id);
+    openSlot(store, JOB);
+    const { service } = makeService(store, [ALLOWED]);
+    service.bindImageUrlResolver(async () => undefined);
+    const warnSpy = vi.spyOn(queueLogger, 'warn');
+    const infoSpy = vi.spyOn(queueLogger, 'info');
+
+    // Bound-job entrance, for a host that is simply not allowed and for a URL with credentials.
+    service.onAgentEvent('file_upload', JOB, { param2: REJECTED_URL, param3: 'print' });
+    service.onAgentEvent('file_upload', JOB, { param2: SECRET_URL, param3: 'print' });
+    // Walk-in entrance (no job id, booth unbound).
+    store.setBoothIdle();
+    service.onAgentEvent('file_upload', undefined, { param2: REJECTED_URL, param3: 'print' });
+    service.onAgentEvent('file_upload', undefined, { param2: SECRET_URL, param3: 'print' });
+
+    const lines = [...warnSpy.mock.calls, ...infoSpy.mock.calls].map((c) => String(c[0]));
+    const rejections = lines.filter((m) => m.includes('reason='));
+    expect(rejections).toHaveLength(4);
+    for (const line of lines) {
+      expect(line).not.toContain(REJECTED_URL);
+      expect(line).not.toContain(SECRET_URL);
+      expect(line).not.toContain(REJECTED_PATH);
+      expect(line).not.toContain('guest-photo');
+      expect(line).not.toContain('20261013123456789');
+      expect(line).not.toContain('hunter2pw');
+      expect(line).not.toContain('operator');
+      expect(line).not.toContain('abc9876543210');
+      expect(line).not.toContain('https://');
+    }
   });
 });
