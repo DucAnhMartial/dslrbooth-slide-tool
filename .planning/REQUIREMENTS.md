@@ -174,7 +174,7 @@ chốt được phương án mà chưa có số đo.
 - [ ] **PHO-02**: Nếu MEA-02 cho thấy `param1` không tồn tại: Agent xoá `activeJobId` khi `session_end`, và server từ chối một `file_upload` không định danh được thay vì đoán — C4′ đường dự phòng; đổi "gửi sai ảnh" thành "không gửi"
 - [ ] **PHO-03**: Bytes ảnh của khách có bản sao local, được serve qua route riêng dùng lại khuôn `serveUploadedAsset()`, và `image_url` ưu tiên bản local — H7; hiện 23/23 ảnh chỉ tồn tại trên fotoshare.co, mà vendor đã gọi là "legacy" (v8.1.10)
 - [ ] **PHO-04**: Một `event_photo` chưa resolve được `image_url` được thử lại theo chu kỳ, trong cửa sổ `captured_at` giới hạn và có `LIMIT` — H8; hiện gọi đúng một lần, timeout 4s, swallow mọi lỗi, không bao giờ thử lại
-- [ ] **PHO-05**: `photoUrl` được parse và kiểm allow-list host (đọc từ `.env`, **không hardcode** `fotoshare.co`) trước khi bền hoá và gửi cho khách — M9 + REFERENCE §7.4
+- [x] **PHO-05**: `photoUrl` được parse và kiểm allow-list host (đọc từ `.env`, **không hardcode** `fotoshare.co`) trước khi bền hoá và gửi cho khách — M9 + REFERENCE §7.4
 - [ ] **PHO-06**: Operator nhận cảnh báo khi N job liên tiếp chốt mà `photo_url` NULL trong khi `processing_start` vẫn tới bình thường — H10; chữ ký của "chụp được, upload không ra" (subscription hết hạn, hàng đợi upload ùn)
 
 ## Queue safety and scope

@@ -3,19 +3,19 @@ gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 15
-current_phase_name: photo-pipeline-integrity
-current_plan: 1
+current_phase_name: Photo Pipeline Integrity
+current_plan: 2
 status: executing
-stopped_at: Phase 15 context gathered
-last_updated: "2026-10-13T06:02:08.088Z"
-last_activity: 2026-10-12
-last_activity_desc: Phase 18 execution started
-state_head: d778c0048928497c3ccda2d26fb4903eb6041f70
+stopped_at: Completed 15-01-PLAN.md
+last_updated: "2026-10-13T07:22:46.151Z"
+last_activity: 2026-10-13
+last_activity_desc: Phase 15 execution started
+state_head: e6fe1763bfa99892de73d56c0ebfc766c3bf03e9
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 40
-  completed_plans: 27
+  completed_plans: 28
   percent: 0
 ---
 
@@ -26,7 +26,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-10-02)
 
 **Core value:** Mỗi khách đăng ký đều được phục vụ đúng thứ tự, không bỏ lỡ đăng ký nào, và nhận được ảnh kết quả tự động.
-**Current focus:** Phase 18 — Agent Transport & Observability
+**Current focus:** Phase 15 — Photo Pipeline Integrity
 
 ## Milestone v1.1 — roadmap created (2026-10-02)
 
@@ -615,6 +615,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 19]: 19-07: GAP RUN BASE is 793d6b4 (the HEAD 19-06 recorded at its start) so the fenced-file gate covers the whole gap run
 - [Phase 19]: 19-07: NFR-4.3/AC-5/AC-6 say the Electron app does not restart after a crash and starts after sign-in; node-windows and service/install-service.js are recorded as leftovers, not removed
 - [Phase 19]: 19-07: pin-gate deferred item closed as status: resolved (the open-artifact scanner reads only resolved as closed)
+- [Phase 15]: PHO-05: cong parse + allow-list host (PHOTO_URL_ALLOWED_HOSTS) truoc moi lan ghi o ca hai diem vao file_upload; chi https; khop host bang-hoac-ten-mien-con co ranh gioi label — Rong o production la loi khoi dong, khong phai tu choi moi anh; khong literal ten mien trong ma; log chi co ly do + hostname (D-13); bang chung bang mutation MUT-P05-i..v
+- [Phase 15]: PHO-05: thong diep tu choi do photoUrlRejectionMessage() dung, queueLogger.warn nam o chinh nhanh tu choi — Invariant nguon D11-09 doi moi return som trong onFileUpload dung sau mot loi goi queueLogger trong chinh nhanh do
 
 ## Known Issues
 
@@ -641,9 +643,9 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-13T03:37:56.539Z
-**Stopped at:** Phase 15 context gathered
-**Resume file:** .planning/phases/15-photo-pipeline-integrity/15-CONTEXT.md
+**Last session:** 2026-10-13T07:22:24.472Z
+**Stopped at:** Completed 15-01-PLAN.md
+**Resume file:** None
 
 ## Performance Metrics
 
@@ -687,15 +689,16 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 19 P04 | 14 min | 3 tasks | 5 files |
 | Phase 19 P06 | 18 min | 3 tasks | 4 files |
 | Phase 19 P07 | 10 min | 3 tasks | 9 files |
+| Phase 15 P01 | 33 min | 3 tasks | 12 files |
 
 ## Current Position
 
-Current Plan: 1
+Current Plan: 2
 Total Plans in Phase: 7
 
-Phase: 15 (photo-pipeline-integrity) — READY TO EXECUTE
+Phase: 15 (Photo Pipeline Integrity) — EXECUTING
 Status: Ready to execute
-Last activity: 2026-10-12 — Phase 18 execution started
+Last activity: 2026-10-13 — Phase 15 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 

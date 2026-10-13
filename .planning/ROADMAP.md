@@ -882,7 +882,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 |-------|----------------|--------|-----------|
 | 13. Operator Gate | 0/5 | Planned | - |
 | 14. Durability & Integrity | 7/7 | Complete (OPS-04 một phần) | 2026-10-05 |
-| 15. Photo Pipeline Integrity | 0/TBD | Not started | - |
+| 15. Photo Pipeline Integrity | 1/7 | Not started |  |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 9/9 | Not started |  |
@@ -1010,11 +1010,11 @@ Ghi chú cho plan: (1) PHO-03 thêm một asset store trên đĩa (~300 KB/ảnh
   4. Một `photoUrl` không parse được, hoặc có host ngoài allow-list đọc từ `.env`, không được bền hoá và không được gửi: job đi đường `no_photo` thật kèm một dòng log nói lý do (hôm nay chỉ kiểm "không rỗng"); mã allow-list không chứa literal `fotoshare.co` (PHO-05).
   5. Ba job liên tiếp chốt với `photo_url` NULL trong khi `processing_start` vẫn tới bình thường sinh đúng một cảnh báo (hai job thì chưa); cảnh báo ghi rõ đó là suy luận và bảo mở `Settings → Sharing Status → Uploads` trên máy booth để xác nhận (PHO-06).
 
-**Plans:** 7 plans — 7 wave tuần tự (mọi plan chạm `config.ts`/`queueService.ts`/`localStore.ts` nên không có hai plan nào chạy song song được). Wave 1-5 không đọc số đo nào và chạy được ngay; wave 6 và 7 là hai nhánh của cổng MEA-02 và **đúng một** trong hai thực thi (D-01, D-02), cái kia ghi `N/A — MEA-02`.
+**Plans:** 1/7 plans executed — 7 wave tuần tự (mọi plan chạm `config.ts`/`queueService.ts`/`localStore.ts` nên không có hai plan nào chạy song song được). Wave 1-5 không đọc số đo nào và chạy được ngay; wave 6 và 7 là hai nhánh của cổng MEA-02 và **đúng một** trong hai thực thi (D-01, D-02), cái kia ghi `N/A — MEA-02`.
 
 Plans:
 **Wave 1**
-- [ ] 15-01-PLAN.md — PHO-05: cổng parse + allow-list host đọc từ `.env` ở cả hai điểm vào `file_upload`
+- [x] 15-01-PLAN.md — PHO-05: cổng parse + allow-list host đọc từ `.env` ở cả hai điểm vào `file_upload`
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 15-02-PLAN.md — PHO-03: asset store local có SSRF-hardening + route `/photos/:filename` + `data/photos/` vào `.gitignore`
