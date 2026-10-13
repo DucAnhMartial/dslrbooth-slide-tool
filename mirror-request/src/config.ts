@@ -161,6 +161,14 @@ export function loadConfig(): EnvConfig {
   if (isProduction && cmsIpWhitelist.length === 0) {
     errors.push('CMS_IP_WHITELIST must be configured in production with the real operator-laptop addresses (D-13) — it is NOT DISPLAY_IP_WHITELIST');
   }
+  // PHO-05 / ROADMAP note 2. An empty list must stop the service, not "reject
+  // every photo": isPhotoHostAllowed() treats an empty list as the development
+  // escape hatch (the same one security/ipAllowlist.ts has), so without this
+  // check an unconfigured production would let EVERY host through and the
+  // entrance gate would silently not exist.
+  if (isProduction && photoUrlAllowedHosts.length === 0) {
+    errors.push('PHOTO_URL_ALLOWED_HOSTS must be configured in production with the hostname(s) of the photo-sharing provider in use (PHO-05, ROADMAP note 2) — an empty list makes the gate allow EVERY host, like the empty-whitelist escape hatch in security/ipAllowlist.ts, rather than rejecting every photo');
+  }
 
   if (errors.length > 0) {
     throw new Error(`Configuration errors:\n  - ${errors.join('\n  - ')}`);

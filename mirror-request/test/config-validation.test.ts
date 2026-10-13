@@ -44,6 +44,10 @@ describe('loadConfig() — production-strict validation and Phase 1 defaults', (
     // key rather than proving anything about the webhook controls it is
     // actually about.
     process.env.CMS_IP_WHITELIST = '10.0.0.30';
+    // PHO-05: a fifth production-required key, added for the same reason as
+    // the CMS line above — without it this case would fail naming the photo
+    // allow-list instead of proving what it is actually about.
+    process.env.PHOTO_URL_ALLOWED_HOSTS = 'photos.example';
 
     expect(() => loadConfig()).not.toThrow();
   });
@@ -67,6 +71,10 @@ describe('loadConfig() — production-strict validation and Phase 1 defaults', (
     process.env.PROXY_IP_WHITELIST = '10.0.0.5,10.0.0.6';
     process.env.DISPLAY_IP_WHITELIST = '10.0.0.20,10.0.0.21';
     process.env.CMS_IP_WHITELIST = '10.0.0.30';
+    // PHO-05: a fifth production-required key, added for the same reason as
+    // the CMS line above — without it this case would fail naming the photo
+    // allow-list instead of proving what it is actually about.
+    process.env.PHOTO_URL_ALLOWED_HOSTS = 'photos.example';
 
     const config = loadConfig();
     expect(config.DISPLAY_IP_WHITELIST).toEqual(['10.0.0.20', '10.0.0.21']);
@@ -97,6 +105,10 @@ describe('loadConfig() — production-strict validation and Phase 1 defaults', (
     // The room's TVs are configured; the operator's laptop is not. RESEARCH
     // Pitfall 2's failure mode is exactly this being allowed to pass.
     process.env.DISPLAY_IP_WHITELIST = '10.0.0.20,10.0.0.21';
+    // PHO-05: a fifth production-required key, added for the same reason as
+    // the CMS line above — without it this case would fail naming the photo
+    // allow-list instead of proving what it is actually about.
+    process.env.PHOTO_URL_ALLOWED_HOSTS = 'photos.example';
     delete process.env.CMS_IP_WHITELIST;
 
     expect(() => loadConfig()).toThrowError(/CMS_IP_WHITELIST/);

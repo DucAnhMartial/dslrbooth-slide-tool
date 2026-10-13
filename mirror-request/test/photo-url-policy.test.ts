@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { LocalStore } from '../src/state/localStore';
 import { QueueService, queueLogger } from '../src/queue/queueService';
 import { isPhotoHostAllowed, parseAllowedPhotoUrl } from '../src/photos/photoUrlPolicy';
+import { loadConfig } from '../src/config';
 
 // ---------------------------------------------------------------------------
 // PHO-05 (audit M9): `photoUrl` came from an unauthenticated local query
@@ -386,5 +387,61 @@ describe('PHO-05 privacy: no URL fragment reaches the log (D-13)', () => {
       expect(line).not.toContain('abc9876543210');
       expect(line).not.toContain('https://');
     }
+  });
+});
+
+describe('PHO-05 configuration: the empty-list hatch is only safe because production refuses to start with it (T-15-04)', () => {
+  let envSnapshot: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    envSnapshot = { ...process.env };
+  });
+
+  afterEach(() => {
+    process.env = { ...envSnapshot };
+  });
+
+  /** Every OTHER production-required key, so a throw can only be about the key under test. */
+  function configureEverythingExceptPhotoHosts(): void {
+    process.env.NODE_ENV = 'production';
+    process.env.AGENT_WS_TOKEN = 'real-agent-token';
+    process.env.DB_PASSWORD = 'real-db-password';
+    process.env.WEBHOOK_HMAC_SECRET = 'real-webhook-secret';
+    process.env.PROXY_IP_WHITELIST = '10.0.0.5,10.0.0.6';
+    process.env.DISPLAY_IP_WHITELIST = '10.0.0.20';
+    process.env.CMS_IP_WHITELIST = '10.0.0.30';
+  }
+
+  it('Test 12a: an empty PHOTO_URL_ALLOWED_HOSTS in production stops the service, and the message names the key and nothing else', () => {
+    configureEverythingExceptPhotoHosts();
+    delete process.env.PHOTO_URL_ALLOWED_HOSTS;
+
+    let message = '';
+    try {
+      loadConfig();
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    // It must throw for THIS key. A throw caused by some other missing key
+    // would make this case green for the wrong reason.
+    expect(message).toMatch(/PHOTO_URL_ALLOWED_HOSTS/);
+    expect(message).toMatch(/PHO-05/);
+    expect(message.split('\n').filter((l) => l.startsWith('  - '))).toHaveLength(1);
+  });
+
+  it('Test 12b: a configured list in production starts, is split on commas, and is trimmed', () => {
+    configureEverythingExceptPhotoHosts();
+    process.env.PHOTO_URL_ALLOWED_HOSTS = ' photos.example , cdn.example ';
+
+    expect(loadConfig().PHOTO_URL_ALLOWED_HOSTS).toEqual(['photos.example', 'cdn.example']);
+  });
+
+  it('Test 12c: outside production an empty list loads as [] and the gate lets any https host through — the dev escape hatch the fail-fast above makes unreachable in production', () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.PHOTO_URL_ALLOWED_HOSTS;
+
+    const config = loadConfig();
+    expect(config.PHOTO_URL_ALLOWED_HOSTS).toEqual([]);
+    expect(isPhotoHostAllowed('anything.test', config.PHOTO_URL_ALLOWED_HOSTS)).toBe(true);
   });
 });

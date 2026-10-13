@@ -55,4 +55,30 @@ Kết quả: `passed 16 failed 2`.
 
 Khôi phục: `git checkout -- mirror-request/src/queue/queueService.ts`; `cmp` với bản gốc: sạch.
 
-<!-- gsd:write-continue -->
+### MUT-P05-iv — tên miền làm `fallback` của `toCSV` trong `config.ts`
+
+Đổi `toCSV('PHOTO_URL_ALLOWED_HOSTS', [])` thành `toCSV('PHOTO_URL_ALLOWED_HOSTS', ['fotoshare.co'])`
+(`config.ts` lúc đó còn thay đổi chưa commit nên khôi phục bằng bản sao `cp` chứ không bằng `git checkout --`).
+
+Gate tĩnh SC4 (Task 3, gate 2) đỏ, exit 1, thông điệp nguyên văn:
+
+`TEN MIEN NAM TREN DONG KHAI BAO PHOTO_URL_ALLOWED_HOSTS:   const photoUrlAllowedHosts = toCSV('PHOTO_URL_ALLOWED_HOSTS', ['fotoshare.co']); -- fallback cua toCSV phai la mang rong, neu khong khoa .env chi la trang tri`
+
+Khôi phục từ bản sao; `cmp` với bản gốc: sạch; chạy lại gate: xanh (`SC4 STATIC GATE OK`).
+
+**Phạm vi của gate tĩnh và vì sao hẹp như vậy.** `photoUrlPolicy.ts` được quét cả file (sau khi lọc dòng
+comment). `config.ts` chỉ được quét ở các dòng nhắc `PHOTO_URL_ALLOWED_HOSTS`, vì `config.ts:186,189,191`
+chứa `smtp.example.com` và `no-reply@example.com`, là mã thật và đúng của người khác; gate quét cả file sẽ
+đỏ vì văn bản chứ không vì mã. Gate cũng không quét toàn `src/`, vì `localStore.ts:858,863` và bốn file khác có
+literal trong comment. Đúng loại tình huống mà `18-CONTEXT.md` D-05 bảo phải thu hẹp gate, không uốn mã cho vừa.
+
+### MUT-P05-v (thêm ngoài plan) — bỏ nhánh fail-fast production
+
+Đổi điều kiện `if (isProduction && photoUrlAllowedHosts.length === 0)` thành `if (false && ...)`.
+
+Kết quả: `passed 20 failed 1`.
+
+- `Test 12a: an empty PHOTO_URL_ALLOWED_HOSTS in production stops the service, and the message names the key and nothing else` — `AssertionError: expected '' to match /PHOTO_URL_ALLOWED_HOSTS/`
+
+Khôi phục từ bản sao; `cmp` sạch. Mutation này chứng minh Test 12a thật sự giữ khối fail-fast, tức giữ cho
+nhánh "danh sách rỗng cho qua mọi host" không tới được ở production (T-15-04).
