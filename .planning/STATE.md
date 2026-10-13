@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 15
 current_phase_name: Photo Pipeline Integrity
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 15-03-PLAN.md
-last_updated: "2026-10-13T08:39:26.350Z"
+stopped_at: Completed 15-04-PLAN.md
+last_updated: "2026-10-13T09:56:09.704Z"
 last_activity: 2026-10-13
 last_activity_desc: Phase 15 execution started
-state_head: 5126f1611c1620fd8a082b93c8ff8573f95d32b7
+state_head: 08d80c4bea1c97838345226a41672aef832dd72b
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 40
-  completed_plans: 30
+  completed_plans: 31
   percent: 0
 ---
 
@@ -620,6 +620,8 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 15]: PHO-03 đảo ngược có chủ ý Phase 8 D-10: bytes ảnh khách nay nằm trên đĩa của mình (data/photos, trong .gitignore cùng commit), event_photo.image_url trỏ /photos/<jobId>.<ext>. D-11 giữ luật không xoá tự động nhưng mất lý lẽ chỉ-lưu-URL-nên-bảng-không-phình. — Duyệt ở cấp milestone qua audit H7 + PROJECT.md target feature + ROADMAP SC2; hệ quả (có bản sao thứ hai cần bảo vệ) ghi ở 15-02-MEASUREMENTS.md mục Đảo ngược D-10; vòng đời xoá là 15-03.
 - [Phase 15]: PHO-03 tải bytes bằng sáu kiểm soát SSRF: allow-list (cả isFetchableShareUrl) trước lời gọi fetch đầu tiên, redirect manual kiểm lại mỗi hop, trần dung lượng đo theo luồng rồi cancel, sniff trước khi ghi, một deadline cho cả thao tác, ghi tạm rồi rename; lỗi tải hoặc đĩa chỉ là warn mang mã lý do và image_url giữ URL CDN. — Mỗi kiểm soát có một test làm nó đỏ khi bị gỡ (MUT-P03-i..v đều đỏ ở assertion); redirect và trần luồng được đo bằng số lời gọi fetch. Rủi ro dư: SSRF theo DNS không đóng; bằng chứng chạy trên Node v24.15.0 trong khi engines ghi 20.x.
 - [Phase 15]: 15-03: H7 decided YES - photo bytes are removed with the row at all three hand-driven delete paths, only after the DB commit, best-effort with a log line (never a 500); D-11 rule kept, its 'only URLs are stored' argument retired; no orphan sweeper (detect by hand)
+- [Phase 15]: PHO-04 sweep calls QueueService.resolveAndStorePhotoImage (shared with the capture path); predicate is image_url NULL or not starting with the local prefix; both captured_at bounds inclusive inside WHERE; LIMIT ? unconditional in SQL; empty or NaN window turns the sweep OFF with one warning — 15-02 stores the CDN URL when the bytes fetch fails, so a NULL-only predicate would never retry the rows that most need it; two copies of the resolve chain drift apart; toMs <= fromMs is false for NaN. The four PHOTO_SWEEP_* defaults are inferred, not measured (image_url NULL is 0/23).
+- [Phase 15]: inFlight and sweeping coincide in effect on the current sequential design (MUT-P04-iv(b) is an equivalent mutant); overwrite with a different extension is not handled in 15-04 — Measured, recorded in 15-04-MEASUREMENTS.md; fixing fetchAndStore is outside this plan's files_modified and is logged in deferred-items.md.
 
 ## Known Issues
 
@@ -646,8 +648,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-13T08:34:49.434Z
-**Stopped at:** Completed 15-03-PLAN.md
+**Last session:** 2026-10-13T09:56:09.058Z
+**Stopped at:** Completed 15-04-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -695,10 +697,11 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 15 P01 | 33 min | 3 tasks | 12 files |
 | Phase 15 P02 | 25min | 3 tasks | 16 files |
 | Phase 15 P03 | 14 min | 3 tasks | 7 files |
+| Phase 15 P04 | 21 min | 3 tasks | 11 files |
 
 ## Current Position
 
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 7
 
 Phase: 15 (Photo Pipeline Integrity) — EXECUTING

@@ -882,7 +882,7 @@ Mọi phase dưới đây đóng một phát hiện **đã được đo**: khôn
 |-------|----------------|--------|-----------|
 | 13. Operator Gate | 0/5 | Planned | - |
 | 14. Durability & Integrity | 7/7 | Complete (OPS-04 một phần) | 2026-10-05 |
-| 15. Photo Pipeline Integrity | 3/7 | Not started |  |
+| 15. Photo Pipeline Integrity | 4/7 | Not started |  |
 | 16. Queue Safety & Scope | 0/TBD | Not started | - |
 | 17. Delivery Reliability | 5/5 | Complete (CMS-08 chờ UAT) | 2026-10-05 |
 | 18. Agent Transport & Observability | 9/9 | Not started |  |
@@ -1010,7 +1010,7 @@ Ghi chú cho plan: (1) PHO-03 thêm một asset store trên đĩa (~300 KB/ảnh
   4. Một `photoUrl` không parse được, hoặc có host ngoài allow-list đọc từ `.env`, không được bền hoá và không được gửi: job đi đường `no_photo` thật kèm một dòng log nói lý do (hôm nay chỉ kiểm "không rỗng"); mã allow-list không chứa literal `fotoshare.co` (PHO-05).
   5. Ba job liên tiếp chốt với `photo_url` NULL trong khi `processing_start` vẫn tới bình thường sinh đúng một cảnh báo (hai job thì chưa); cảnh báo ghi rõ đó là suy luận và bảo mở `Settings → Sharing Status → Uploads` trên máy booth để xác nhận (PHO-06).
 
-**Plans:** 3/7 plans executed — 7 wave tuần tự (mọi plan chạm `config.ts`/`queueService.ts`/`localStore.ts` nên không có hai plan nào chạy song song được). Wave 1-5 không đọc số đo nào và chạy được ngay; wave 6 và 7 là hai nhánh của cổng MEA-02 và **đúng một** trong hai thực thi (D-01, D-02), cái kia ghi `N/A — MEA-02`.
+**Plans:** 4/7 plans executed — 7 wave tuần tự (mọi plan chạm `config.ts`/`queueService.ts`/`localStore.ts` nên không có hai plan nào chạy song song được). Wave 1-5 không đọc số đo nào và chạy được ngay; wave 6 và 7 là hai nhánh của cổng MEA-02 và **đúng một** trong hai thực thi (D-01, D-02), cái kia ghi `N/A — MEA-02`.
 
 Plans:
 **Wave 1**
@@ -1023,7 +1023,7 @@ Plans:
 - [x] 15-03-PLAN.md — PHO-03: vòng đời xoá bytes theo ba đường xoá tay + đảo comment D-10/D-11
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 15-04-PLAN.md — PHO-04: sweeper re-resolve `image_url` có cửa sổ hai cận, `LIMIT` và fail-closed
+- [x] 15-04-PLAN.md — PHO-04: sweeper re-resolve `image_url` có cửa sổ hai cận, `LIMIT` và fail-closed
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 15-05-PLAN.md — PHO-06: cảnh báo streak "chụp được, upload không ra" với chuỗi riêng (né cạm bẫy OBS-02)
