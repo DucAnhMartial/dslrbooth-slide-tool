@@ -45,6 +45,16 @@ export default defineConfig({
       // production; suites that need a real list inject it through the
       // QueueService constructor.
       PHOTO_URL_ALLOWED_HOSTS: '',
+      // PHO-03: pinned for the same reason, in the commit that adds the keys.
+      // The directory is under ./data/ with a `test-` prefix so that
+      // test/global-teardown.ts removes it, and so that a run can never write
+      // guest-photo bytes into the real ./data/photos of the machine it ran on.
+      // The numeric keys are pinned to their defaults; a case that needs another
+      // value injects it through createPhotoAssetStore(...).
+      PHOTO_STORE_DIR: './data/test-photos',
+      PHOTO_FETCH_MAX_BYTES: '5242880',
+      PHOTO_FETCH_TIMEOUT_MS: '15000',
+      PHOTO_FETCH_MAX_REDIRECTS: '3',
     },
   },
 });

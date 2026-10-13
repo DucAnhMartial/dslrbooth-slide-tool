@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
 
@@ -140,5 +142,68 @@ describe('Test 6: the IP gate is the whole of the access control', () => {
     // name exists.
     const missing = await request(blocked).get('/photos/khong-ton-tai.jpg');
     expect(missing.status).toBe(403);
+  });
+});
+
+describe('route edge cases: the serving half judges the BYTES, and odd names are refused cleanly', () => {
+  it('(a) a file named .jpg whose content is an SVG is refused with the same 404', async () => {
+    // A file that reached the directory by some route other than
+    // photoAssetStore (a copy by hand, a restore from a backup) is still judged
+    // by what it contains: the route re-sniffs, it does not trust the name.
+    fs.writeFileSync(
+      path.join(photoDir, 'imposter.jpg'),
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    );
+
+    const imposter = await request(admitted).get('/photos/imposter.jpg');
+    const missing = await request(admitted).get('/photos/khong-ton-tai.jpg');
+
+    expect(imposter.status).toBe(404);
+    expect(imposter.headers['content-type']).not.toMatch(/svg/);
+    expect({ status: imposter.status, type: imposter.headers['content-type'], body: imposter.body }).toEqual({
+      status: missing.status,
+      type: missing.headers['content-type'],
+      body: missing.body,
+    });
+  });
+
+  it('(b) dot-only names get the generic 404, and an empty name is a clean 404 without a stack trace', async () => {
+    // supertest (like any WHATWG URL client) normalises `/photos/.` to
+    // `/photos/` before sending, so the dot-only names have to go over a raw
+    // socket to reach the handler at all.
+    const server = admitted.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const raw = (rawPath: string) =>
+      new Promise<{ status: number; type: string | undefined; text: string }>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path: rawPath }, (res) => {
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => (text += c));
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, type: res.headers['content-type'], text }));
+          })
+          .on('error', reject);
+      });
+
+    try {
+      const missing = await raw('/photos/khong-ton-tai.jpg');
+      const dot = await raw('/photos/.');
+      const dotdot = await raw('/photos/..');
+      const empty = await raw('/photos/');
+
+      expect(missing.status).toBe(404);
+      for (const res of [dot, dotdot]) {
+        expect(res).toEqual(missing);
+      }
+      // `/photos/` has no :filename, so it never reaches the handler; it is
+      // Express's own 404, exactly as `/uploads/` is today. What matters is that
+      // it is a 404 and carries no stack trace or file path.
+      expect(empty.status).toBe(404);
+      expect(empty.text).not.toMatch(/\bat .+\(.+:\d+:\d+\)/);
+      expect(empty.text).not.toContain(photoDir);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

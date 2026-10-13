@@ -29,9 +29,13 @@ export function teardown(): void {
 
   for (const name of entries) {
     if (!name.startsWith('test-')) continue;
-    if (!/\.sqlite(-shm|-wal)?$/.test(name)) continue;
+    // PHO-03: the pinned PHOTO_STORE_DIR (`test-photos`) and any per-file
+    // `test-photo-*` directory are test-owned too. Same prefix rule, so the real
+    // `photos/` directory can never match.
+    const isTestPhotoDir = /^test-photos?(-|$)/.test(name);
+    if (!isTestPhotoDir && !/\.sqlite(-shm|-wal)?$/.test(name)) continue;
     try {
-      rmSync(join(dataDir, name), { force: true });
+      rmSync(join(dataDir, name), { force: true, recursive: isTestPhotoDir });
     } catch {
       // A worker may still hold a handle on Windows; leaving one file behind
       // is harmless and must never fail the run.

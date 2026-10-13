@@ -23,11 +23,22 @@ const log = labelLogger('photo');
  * reads it.
  *
  * FAILURE IS ORDINARY HERE. A third party can be slow, be down, change its
- * markup, or stop serving a photo months later; D-10 accepted that cost when
- * it chose to store a reference rather than bytes. Every function here fails
- * to `undefined`, never throws at its caller, and the caller records the
- * photo either way — a resolution failure must never cost the operator a row
- * in their history.
+ * markup, or stop serving a photo months later. Every function here fails to
+ * `undefined`, never throws at its caller, and the caller records the photo
+ * either way — a resolution failure must never cost the operator a row in
+ * their history.
+ *
+ * SUPERSEDED (PHO-03, audit H7): Phase 8 D-10 once said the photo's bytes are
+ * never downloaded, so this resolver's answer was the END of the road — an
+ * address on someone else's server. That is no longer true. The address this
+ * module returns is now the INPUT to photos/photoAssetStore.ts, which copies the
+ * bytes to this machine's disk and points `event_photo.image_url` at
+ * `/photos/<file>`; the provider's address survives only as the fallback when
+ * that copy fails. D-10's "no second copy of real guests' photographs to
+ * secure" is reversed on purpose (see 15-02-MEASUREMENTS.md). Nothing in this
+ * file changed with it: the two functions that decide what may be fetched,
+ * `isFetchableShareUrl` and `extractDirectImageUrl`, are the protected
+ * vendor-migration path.
  */
 
 /** Read at most this much of the share page. An og:image lives in <head>. */

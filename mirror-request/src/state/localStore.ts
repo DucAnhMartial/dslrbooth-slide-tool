@@ -839,11 +839,17 @@ export class LocalStore {
       -- a surrogate id would only create a second way to say the same thing
       -- and a way for a replayed upload to land twice.
       --
-      -- photo_url is a URL, not bytes: D-10 stores a reference and never
-      -- downloads the image, so this table stays small and the photo's real
-      -- home stays wherever the delivery webhook put it.
+      -- photo_url is a URL, not bytes, and it stays the provider's share page.
+      -- D-10 originally stored a reference ONLY and said the image is never
+      -- downloaded; PHO-03 (audit H7) reverses that half on purpose. The bytes
+      -- are now copied to this machine (src/photos/photoAssetStore.ts) and
+      -- image_url, below, points at /photos/<file>. So there IS a second copy of
+      -- real guests photographs to secure: data/photos/ is in .gitignore, the
+      -- route sits behind the DISPLAY and CMS address gate, and the delete
+      -- lifecycle below has to remove the files too.
       --
-      -- NO AUTOMATIC DELETE PATH MAY BE ADDED HERE. D-11 is explicit: photo
+      -- NO AUTOMATIC DELETE PATH MAY BE ADDED HERE. D-11 still stands (it lost
+      -- its old argument that rows are cheap, not its rule). D-11 is explicit: photo
       -- history is kept per event and removed ONLY by a hand-confirmed CMS
       -- action (deleteEventPhotos, wired to a typed confirmation in plan
       -- 08-05; joined later by deleteEventPhoto, the same act scoped to one
