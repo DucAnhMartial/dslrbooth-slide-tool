@@ -55,6 +55,14 @@ export default defineConfig({
       PHOTO_FETCH_MAX_BYTES: '5242880',
       PHOTO_FETCH_TIMEOUT_MS: '15000',
       PHOTO_FETCH_MAX_REDIRECTS: '3',
+      // PHO-04: the four sweep keys pinned to their defaults, in the commit that
+      // adds them to .env.example, so a developer's own .env (an inverted window
+      // turns the sweep off) cannot change what the suite measures. A case that
+      // needs another value injects it through createPhotoImageSweeper({...}).
+      PHOTO_SWEEP_INTERVAL_MS: '30000',
+      PHOTO_SWEEP_LIMIT: '5',
+      PHOTO_SWEEP_MIN_AGE_MS: '10000',
+      PHOTO_SWEEP_LOOKBACK_MS: '7200000',
     },
   },
 });

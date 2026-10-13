@@ -141,6 +141,9 @@ describe('Test 2 — the sweeper is registered in the process lifecycle', () => 
     sweeper.start();
     sweeper.start();
     expect(setSpy).toHaveBeenCalledTimes(1);
+    // Observed directly rather than inferred from the source: the real timer
+    // handle must not keep the process (or this suite) alive.
+    expect((setSpy.mock.results[0].value as NodeJS.Timeout).hasRef()).toBe(false);
 
     sweeper.stop();
     expect(clearSpy).toHaveBeenCalledTimes(1);
@@ -462,5 +465,62 @@ describe('Test 14 — the window is exact integer milliseconds', () => {
     expect(toMs === NOW - MIN_AGE).toBe(true);
     expect(limit).toBe(5);
     expect(prefix).toBe(PHOTO_ROUTE_PREFIX);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3 — the lifecycle. Only the interval functions are faked, and `now` is
+// still injected, so the window arithmetic above is untouched by a fake clock.
+// ---------------------------------------------------------------------------
+
+describe('lifecycle — a stopped sweeper stays stopped', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('start() twice runs one sweep per interval, not two', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { store } = makeStore();
+    const read = vi.spyOn(store, 'getEventPhotosNeedingImageUrl');
+    const sweeper = sweeperFor(store, async () => {}, { intervalMs: 1_000 });
+
+    sweeper.start();
+    sweeper.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    sweeper.stop();
+  });
+
+  it('after stop() a scheduled cycle no longer runs, and stop() twice does not throw', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { store } = makeStore();
+    const read = vi.spyOn(store, 'getEventPhotosNeedingImageUrl');
+    const sweeper = sweeperFor(store, async () => {}, { intervalMs: 1_000 });
+
+    sweeper.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    sweeper.stop();
+    expect(() => sweeper.stop()).not.toThrow();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be started again after stop()', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { store } = makeStore();
+    const read = vi.spyOn(store, 'getEventPhotosNeedingImageUrl');
+    const sweeper = sweeperFor(store, async () => {}, { intervalMs: 1_000 });
+
+    sweeper.start();
+    sweeper.stop();
+    sweeper.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    sweeper.stop();
   });
 });

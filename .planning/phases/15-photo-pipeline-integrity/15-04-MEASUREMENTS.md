@@ -8,7 +8,7 @@ Baseline suite ở BASE (kết quả cuối của 15-03): 120 file / 1433 test x
 
 Quy trình mỗi mutation: sửa đúng một chỗ, chạy `npm --prefix mirror-request test -- --run test/photo-image-sweeper.test.ts`,
 `git checkout -- <file>`, rồi `cmp` file với bản sao trước khi sửa (`cmp_clean=True` ở mọi dòng). Baseline trước mọi mutation:
-24 test xanh. Mọi dòng đỏ dưới đây là một **assertion**, không phải timeout hay lỗi import.
+24 test xanh (27 sau Task 3, các mutation vi-viii chạy trên 27). Mọi dòng đỏ dưới đây là một **assertion**, không phải timeout hay lỗi import.
 
 | Mutation | Sửa gì | Test đỏ | Thông điệp đỏ nguyên văn |
 |----------|--------|---------|--------------------------|
@@ -18,6 +18,9 @@ Quy trình mỗi mutation: sửa đúng một chỗ, chạy `npm --prefix mirror
 | `MUT-P04-iv` (a) | `photoImageSweeper.ts`: bỏ hẳn `inFlight.delete(row.jobId)` | Test 12 và Test 8 (2/24 đỏ) | Test 12: `expected "spy" to be called 2 times, but got 1 times`; Test 8: `expected [ 'FRESH' ] to deeply equal [ 'FRESH', 'FRESH', 'FRESH' ]` |
 | `MUT-P04-iv` (b) | `photoImageSweeper.ts`: dời việc xoá `inFlight` ra cuối chu kỳ (`inFlight.clear()` sau vòng lặp, bỏ khỏi `finally` từng hàng) | **không test nào đỏ** (24/24 xanh) | — |
 | `MUT-P04-v` (thêm) | `localStore.ts`: `captured_at <= ?` thành `captured_at < ?` (cận trên) | Test 7 (1/24 đỏ) | `AssertionError: expected [] to deeply equal [ 'ON_EDGE' ]` |
+| `MUT-P04-vi` (Task 3) | `photoImageSweeper.ts`: bỏ `timer.unref()` | Test 2 `start() twice makes one timer…` (1/27 đỏ), vì `hasRef()` của timer thật được quan sát trực tiếp | `AssertionError: expected true to be false // Object.is equality` |
+| `MUT-P04-vii` (Task 3) | `photoImageSweeper.ts`: `stop()` không gọi `clearInterval` | Test 2 và hai ca vòng đời (3/27 đỏ) | `expected "clearInterval" to be called 1 times, but got 0 times`; `expected "getEventPhotosNeedingImageUrl" to be called 1 times, but got 11 times`; `... but got 2 times` |
+| `MUT-P04-viii` (Task 3) | `photoImageSweeper.ts`: bỏ `if (timer) return;` trong `start()` | Test 2 và ca `start() twice runs one sweep per interval` (2/27 đỏ) | `expected "setInterval" to be called 1 times, but got 2 times`; `expected "getEventPhotosNeedingImageUrl" to be called 1 times, but got 2 times` |
 
 **`MUT-P04-iii` đúng như plan dặn:** ca cửa sổ rỗng (`lookbackMs = minAgeMs`) và ca đảo (`minAgeMs - 1`) vẫn xanh vì `toMs <= fromMs`
 đã bắt chúng; chỉ ba ca NaN đỏ. Một mutation chỉ làm ca rỗng đỏ sẽ chứng minh sai thứ.
@@ -73,3 +76,7 @@ thay vì để người đọc tưởng sweep đã chạy trên booth thật.
 Hai điều cũng chưa được đo: (1) tần suất `image_url` NULL hay CDN thật sự trên một booth đông khách; (2) bốn mặc định `PHOTO_SWEEP_*` là suy luận (mục
 trên). Cách kiểm chứng sau khi triển khai: đếm dòng log `Resolved display image for <jobId>` xuất hiện **không** ngay sau một lần chụp, và dòng
 `Photo bytes for <jobId> not stored locally` lặp lại cho cùng một `jobId` giữa các chu kỳ (tức một ảnh tải lỗi liên tục trong cửa sổ).
+
+## Quan hệ với PHO-06
+
+Sweep này điền `image_url` (đường hiển thị, cột mà màn hình phòng đọc), **không** điền `photo_url` (đường gửi cho khách, cột mà thông báo gửi đi), nên nó **không** làm thay đổi tín hiệu streak mà 15-05 sẽ dựng trên `pending_print.photo_url`; 15-05 không phải đoán.
