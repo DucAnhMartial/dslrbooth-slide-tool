@@ -71,6 +71,9 @@ function stubFetch(reply: (url: string, callIndex: number) => Reply | Promise<Re
     const status = r.status ?? 200;
     const location = r.headers?.location;
     if (status >= 300 && status < 400 && location && (init?.redirect ?? 'follow') === 'follow') {
+      // undici gives up after 20 hops; without a bound a loop here would hang
+      // the suite instead of failing an assertion.
+      if (calls.length >= 20) throw new TypeError('fetch failed: redirect count exceeded');
       return fetchImpl(new URL(location, url).toString(), init);
     }
     return new Response(r.body === undefined ? null : r.body, { status, headers: r.headers });
@@ -270,12 +273,17 @@ describe('Test 8: a redirect to a host outside the allow-list is never followed'
         : { body: JPEG },
     );
 
-    const attempt = storeFor(dir, fetchImpl).fetchAndStore('JOB1', CDN);
+    const outcome = await storeFor(dir, fetchImpl).fetchAndStore('JOB1', CDN).then(
+      (stored) => ({ stored }),
+      (error: unknown) => error,
+    );
 
-    await expect(attempt).rejects.toMatchObject({ reason: 'url_rejected' });
-    // THE number. A second call here means the request already reached the
+    // THE number, asserted FIRST so that the failure of this control reads as
+    // what it is. A second call here means the request already reached the
     // foreign host before anyone could look at where it was going.
     expect(calls).toHaveLength(1);
+    expect(outcome).toBeInstanceOf(PhotoAssetError);
+    expect(outcome).toMatchObject({ reason: 'url_rejected' });
     expect(filesIn(dir)).toEqual([]);
   });
 });
@@ -304,10 +312,15 @@ describe('Test 10: a redirect loop stops at the configured number of hops', () =
       headers: { location: `https://cdn.photos.example/hop${i + 1}.jpg` },
     }));
 
-    const attempt = storeFor(dir, fetchImpl, { maxRedirects: 3 }).fetchAndStore('JOB1', CDN);
+    const outcome = await storeFor(dir, fetchImpl, { maxRedirects: 3 }).fetchAndStore('JOB1', CDN).then(
+      (stored) => ({ stored }),
+      (error: unknown) => error,
+    );
 
-    await expect(attempt).rejects.toMatchObject({ reason: 'too_many_redirects' });
+    // The count first: it is what separates "stopped at the configured bound"
+    // from "something else stopped it eventually".
     expect(calls).toHaveLength(4);
+    expect(outcome).toMatchObject({ reason: 'too_many_redirects' });
     expect(filesIn(dir)).toEqual([]);
   });
 });
