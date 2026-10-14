@@ -45,6 +45,8 @@ function storeWith(over: Partial<HealthDeps['store']> = {}): HealthDeps['store']
     countCompletedWithoutEventPhoto: () => 0,
     countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
     countCompletedWithUnknownCompletionTime: () => 0,
+    // PHO-06: no recent resolved print slots, so the upload-streak warning stays quiet in these fixtures.
+    getRecentResolvedPrintPhotoFlags: () => [],
     ...over,
   };
 }
@@ -61,6 +63,7 @@ function cfg(over: Partial<HealthDeps['config']> = {}): HealthDeps['config'] {
     ALERT_WEBHOOK_URL: LOOPBACK_ALERT,
     HEALTH_RECONCILE_GRACE_MS: WINDOW_GRACE_MS,
     HEALTH_RECONCILE_LOOKBACK_MS: WINDOW_LOOKBACK_MS,
+    PHOTO_STREAK_THRESHOLD: 3,
     ...over,
   };
 }

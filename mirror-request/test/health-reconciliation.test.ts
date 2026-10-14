@@ -168,6 +168,7 @@ function depsFor(
       ALERT_WEBHOOK_URL: 'http://127.0.0.1:3003/alert',
       HEALTH_RECONCILE_GRACE_MS: GRACE,
       HEALTH_RECONCILE_LOOKBACK_MS: DEFAULT_LOOKBACK,
+      PHOTO_STREAK_THRESHOLD: 3,
       ...cfgOver,
     },
     nodeEnv: 'production',

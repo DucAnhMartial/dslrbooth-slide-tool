@@ -198,6 +198,7 @@ describe('DBPoller status (OBS-04)', () => {
         countCompletedWithoutEventPhoto: () => 0,
         countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
         countCompletedWithUnknownCompletionTime: () => 0,
+        getRecentResolvedPrintPhotoFlags: () => [],
       },
       agent: { isAgentOnline: () => true },
       config: {
@@ -207,6 +208,7 @@ describe('DBPoller status (OBS-04)', () => {
         ALERT_WEBHOOK_URL: 'http://127.0.0.1:3003/alert',
         HEALTH_RECONCILE_GRACE_MS: 300_000,
         HEALTH_RECONCILE_LOOKBACK_MS: 86_400_000,
+        PHOTO_STREAK_THRESHOLD: 3,
       },
       nodeEnv: 'production',
       uptimeSeconds: () => 100_000,

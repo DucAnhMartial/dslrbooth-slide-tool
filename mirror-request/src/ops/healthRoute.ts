@@ -86,7 +86,7 @@ export interface HealthDeps {
     countCompletedWithoutEventPhoto(fromMs: number, toMs: number): number;
     countResolvedPendingPrintsWithoutPhotoUrl(fromMs: number, toMs: number): number;
     countCompletedWithUnknownCompletionTime(): number;
-  };
+  } & PhotoStreakStore;
   agent: { isAgentOnline(): boolean };
   // Every key arrives through here and never through getConfig(): this file has
   // never read configuration directly, which is what lets every test build a
@@ -151,6 +151,29 @@ const DEFAULT_INFLIGHT_WARN_MS = 150_000;
  * so a count of warnings cannot tell "two jobs" from "three".
  */
 export const PHOTO_STREAK_WARNING_PREFIX = 'Possible upload backlog on the booth:';
+
+/**
+ * The PHO-06 text. The ONLY value interpolated is the threshold N, which is
+ * configuration and not a person's data: no job id, name, e-mail, phone number
+ * or URL ever goes in here (audit H9 asked /health for numbers only).
+ *
+ * It says what it is. There is no API to ask dslrBooth about its upload queue,
+ * so this is an INFERENCE from server-side data and not a state read; N guests
+ * in a row walking away gives exactly the same shape, so it can be harmless. It
+ * points at one place to confirm (Settings -> Sharing Status -> Uploads on the
+ * booth machine) and does NOT describe what that screen looks like when things
+ * are fine: that has not been measured (MEA-03). The last sentence records the
+ * assumption the signal rests on: auto-print is OFF.
+ */
+function photoStreakWarning(threshold: number): string {
+  return (
+    `${PHOTO_STREAK_WARNING_PREFIX} the last ${threshold} finished jobs in a row have no photo link although the ` +
+    'booth kept capturing normally. This is an inference from server-side data, not a state read from dslrBooth ' +
+    '(no API can be asked for its upload status), and it may be harmless: that many guests in a row may simply ' +
+    'have walked away. To confirm, open Settings → Sharing Status → Uploads on the booth machine. ' +
+    'It assumes auto-print is OFF; with auto-print on, jobs pass through printing without a link and this can false-alarm.'
+  );
+}
 const DEFAULT_INGESTION_STALE_CYCLES = 10;
 
 export interface HealthReport {
@@ -308,6 +331,29 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
           'arrived late and was attributed to the wrong customer.',
       );
     }
+    // PHO-06 (audit H10): the SAME pair of bounds as the three reads above, so
+    // all four describe one stretch of time, and INSIDE this branch, so a window
+    // that cannot be observed never reaches it (an empty read there would mean
+    // "not observed", and be read as "fine"). Recomputed from one SQL read on
+    // every call and kept in no variable that outlives it: two concurrent polls
+    // must agree, and an in-memory "already warned" flag would reset on every
+    // restart. The length is compared with `===`, not `>=`, because the read is
+    // already cut at the threshold.
+    const streakThreshold = deps.config.PHOTO_STREAK_THRESHOLD;
+    if (!Number.isInteger(streakThreshold) || streakThreshold < 1) {
+      // A threshold of 0 would make `[].every(...)` true and raise the warning on
+      // every poll with no data at all; NaN would never raise it. Neither is a
+      // reading, so say the check is off rather than let silence read as health.
+      warnings.push(
+        'The upload-streak check is disabled: PHOTO_STREAK_THRESHOLD must be a whole number of at least 1, so a run ' +
+          'of jobs finished without a photo link would NOT be reported.',
+      );
+    } else {
+      const photoFlags = deps.store.getRecentResolvedPrintPhotoFlags(windowFrom, windowTo, streakThreshold);
+      if (photoFlags.length === streakThreshold && photoFlags.every(Boolean)) {
+        warnings.push(photoStreakWarning(streakThreshold));
+      }
+    }
   }
   // The one read with no window, on purpose: a `completed` job with no
   // completed_at lies inside no window at all, so if it were windowed too the
@@ -449,4 +495,13 @@ export function createHealthRouter(deps: HealthDeps): ReturnType<typeof Router> 
   });
 
   return router;
+}
+
+/**
+ * Declared last, deliberately: interface declarations are hoisted, so this costs
+ * nothing at run time, and it keeps the first textual mention of the PHO-06 read
+ * after the fail-closed window check, which is the order it runs in.
+ */
+interface PhotoStreakStore {
+  getRecentResolvedPrintPhotoFlags(fromMs: number, toMs: number, limit: number): boolean[];
 }

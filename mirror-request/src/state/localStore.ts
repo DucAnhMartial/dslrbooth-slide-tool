@@ -1816,9 +1816,39 @@ export class LocalStore {
     return row.n;
   }
 
-  // RED STUB (15-05 Task 1): replaced by the real read in the GREEN commit.
-  getRecentResolvedPrintPhotoFlags(_fromMs: number, _toMs: number, _limit: number): boolean[] {
-    return [];
+  // PHO-06 (audit H10): the SEQUENCE of "is the photo link missing" flags for the
+  // most recent resolved print slots, newest first. Sibling of
+  // countResolvedPendingPrintsWithoutPhotoUrl() above, and different from it in
+  // three ways that each have a reason:
+  //
+  //   - `composite_path IS NOT NULL`. markPendingPrintFinalized() inserts a
+  //     `resolved` row with composite_path NULL when no slot was ever opened for
+  //     the job (the "no row" branch). That is "never had a slot", not "the booth
+  //     captured and the upload has not come back". Measured on the production
+  //     copy: 5 of the 12 `resolved` + photo_url NULL rows are `grace` rows and
+  //     none of the 5 has a composite. Counting them would turn walk-aways into
+  //     an "upload backlog". Such a row is simply not a row here: it neither
+  //     counts towards a streak nor breaks one.
+  //   - It returns the flags in time order, not a COUNT. SC5 needs CONSECUTIVE,
+  //     and a COUNT cannot tell three in a row from three scattered over a day.
+  //   - It returns no jobId. Audit H9: /health carries numbers, and an id on a
+  //     health report is an id in every monitor that reads it.
+  //
+  // Both window bounds are INSIDE the WHERE and `LIMIT ?` is in the statement
+  // text unconditionally, exactly as for the reads above and getDueNotifications():
+  // a limit that means nothing (NaN, Infinity, < 1) is clamped to 1, never dropped.
+  getRecentResolvedPrintPhotoFlags(fromMs: number, toMs: number, limit: number): boolean[] {
+    const safeLimit = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1;
+    const rows = this.db.prepare(`
+      SELECT (photo_url IS NULL) AS missing FROM pending_print
+      WHERE status = 'resolved'
+        AND composite_path IS NOT NULL
+        AND resolved_at >= ?
+        AND resolved_at <= ?
+      ORDER BY resolved_at DESC
+      LIMIT ?
+    `).all(fromMs, toMs, safeLimit) as Array<{ missing: number }>;
+    return rows.map((r) => r.missing === 1);
   }
 
   // The fail-closed gate for the three windowed reads above. A `completed` job
