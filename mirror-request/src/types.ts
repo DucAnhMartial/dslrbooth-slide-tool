@@ -400,6 +400,11 @@ export interface EnvConfig {
   // Declared by 17-01, read by 17-04. See config.ts for why both exist (D-06).
   HEALTH_RECONCILE_GRACE_MS: number;
   HEALTH_RECONCILE_LOOKBACK_MS: number;
+  // PHO-06 (audit H10, Phase 15): how many CONSECUTIVE finished jobs that have a
+  // composite but no photo link make /health raise the upload-streak warning.
+  // 3 is the audit's suggestion and the number in ROADMAP SC5, NOT a
+  // measurement. See config.ts.
+  PHOTO_STREAK_THRESHOLD: number;
   LOCAL_STORE_PATH: string;
   // OPS-04 (phase 14): the automated database backup. All three are read by
   // scripts/backupDatabase.ts and by nothing in the running service.

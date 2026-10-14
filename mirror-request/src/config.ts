@@ -367,6 +367,18 @@ export function loadConfig(): EnvConfig {
     // page that is always red teaches people to ignore it — the very thing the
     // header of ops/healthRoute.ts is written to avoid (D-06). Default 24 h.
     HEALTH_RECONCILE_LOOKBACK_MS: toNum('HEALTH_RECONCILE_LOOKBACK_MS', 86_400_000),
+    // PHO-06 (audit H10): the number of CONSECUTIVE resolved print slots that have
+    // a composite but no photo link before /health raises the upload-streak
+    // warning. No required() and no production fail-fast, for the reason given at
+    // the HEALTH_RECONCILE_* keys above: it has a working default, and a window
+    // that makes the check meaningless is reported at run time, not at boot.
+    //
+    // 3 IS INFERRED, NOT MEASURED. It comes from the REFERENCE's H10 proposal and
+    // from the wording of ROADMAP SC5. The longest run of consecutive NULLs in
+    // the existing data (rows that carry approved_by) is 1, so this threshold does
+    // not fire on that history, and there is no evidence about its false-alarm
+    // rate. Hence a key: it can be tuned at an event without a release.
+    PHOTO_STREAK_THRESHOLD: toNum('PHOTO_STREAK_THRESHOLD', 3),
     LOCAL_STORE_PATH: get('LOCAL_STORE_PATH') ?? './data/extension-service.sqlite',
     // OPS-04 (phase 14). No required() and no production fail-fast, matching
     // CMS_UPLOAD_DIR: each has a working default, and only the backup script

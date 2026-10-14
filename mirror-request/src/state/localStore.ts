@@ -1816,6 +1816,11 @@ export class LocalStore {
     return row.n;
   }
 
+  // RED STUB (15-05 Task 1): replaced by the real read in the GREEN commit.
+  getRecentResolvedPrintPhotoFlags(_fromMs: number, _toMs: number, _limit: number): boolean[] {
+    return [];
+  }
+
   // The fail-closed gate for the three windowed reads above. A `completed` job
   // whose completed_at is NULL lies inside no window at all, so without this
   // count those three would silently skip exactly the rows that cannot be

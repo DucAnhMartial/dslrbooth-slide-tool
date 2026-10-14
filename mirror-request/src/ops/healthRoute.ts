@@ -98,6 +98,7 @@ export interface HealthDeps {
     ALERT_WEBHOOK_URL: string;
     HEALTH_RECONCILE_GRACE_MS: number;
     HEALTH_RECONCILE_LOOKBACK_MS: number;
+    PHOTO_STREAK_THRESHOLD: number;
   };
   nodeEnv?: string;
   /** Injected so a test can assert an exact uptime without waiting. */
@@ -142,6 +143,14 @@ export interface HealthDeps {
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
+
+/**
+ * PHO-06: the stable identifier of the upload-streak warning. Every assertion
+ * about that warning matches on THIS prefix, never on `warnings.length` or
+ * `status`: the OBS-02 warning below fires on the same data from the FIRST job,
+ * so a count of warnings cannot tell "two jobs" from "three".
+ */
+export const PHOTO_STREAK_WARNING_PREFIX = 'Possible upload backlog on the booth:';
 const DEFAULT_INGESTION_STALE_CYCLES = 10;
 
 export interface HealthReport {
