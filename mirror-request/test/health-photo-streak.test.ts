@@ -1,10 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LocalStore } from '../src/state/localStore';
 import {
   buildHealthReport,
+  createHealthRouter,
   PHOTO_STREAK_WARNING_PREFIX,
   type HealthDeps,
   type HealthReport,
@@ -212,5 +215,165 @@ describe('PHO-06 — N consecutive captured-but-no-photo-link jobs raise exactly
     // derived from, not appended after it.
     expect(streakWarnings(report)).toHaveLength(1);
     expect(report.status).toBe('degraded');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: no state between polls, fail-closed, and the text says what it is.
+// ---------------------------------------------------------------------------
+
+/** The real router over real deps, as a monitor polling it would see it. */
+function appFor(deps: HealthDeps): express.Express {
+  const app = express();
+  app.use((req, _res, next) => {
+    Object.defineProperty(req, 'ip', { value: '127.0.0.1', configurable: true });
+    next();
+  });
+  app.use(createHealthRouter(deps));
+  return app;
+}
+
+async function poll(app: express.Express): Promise<HealthReport> {
+  const res = await request(app).get('/health');
+  expect(res.status).toBe(200);
+  return res.body as HealthReport;
+}
+
+function seedStreak(store: LocalStore, n = 3): void {
+  for (let i = 0; i < n; i += 1) seedPrint(store, `job-${i}`, at(i), false);
+}
+
+describe('PHO-06 — recomputed from the data on every poll, remembering nothing', () => {
+  it('test 7: two polls in a row BOTH carry the warning (no "already warned" flag)', async () => {
+    const store = makeStore();
+    seedStreak(store);
+    const app = appFor(depsFor(store));
+
+    const first = await poll(app);
+    const second = await poll(app);
+
+    expect(streakWarnings(first)).toHaveLength(1);
+    expect(streakWarnings(second)).toHaveLength(1);
+  });
+
+  it('test 8: two concurrent polls agree — one warning each, none lost, none doubled', async () => {
+    const store = makeStore();
+    seedStreak(store);
+    const app = appFor(depsFor(store));
+
+    const [a, b] = await Promise.all([poll(app), poll(app)]);
+
+    expect(streakWarnings(a)).toHaveLength(1);
+    expect(streakWarnings(b)).toHaveLength(1);
+  });
+
+  it('test 9: the signal follows the data — a newer slot WITH a photo link clears it on the next poll', () => {
+    const store = makeStore();
+    seedStreak(store);
+    const deps = depsFor(store);
+    expect(streakWarnings(buildHealthReport(deps))).toHaveLength(1);
+
+    // Newer than all three (and still inside the window).
+    seedPrint(store, 'job-new', at(-1), true);
+
+    expect(streakWarnings(buildHealthReport(deps))).toEqual([]);
+  });
+});
+
+describe('PHO-06 — fail-closed: an unobservable window turns the check OFF and says so', () => {
+  const DISABLED = /The reconciliation check is disabled/;
+
+  it('test 10: an empty window (lookback <= grace) does not call the read, raises no PHO-06 warning, and says the check is disabled', () => {
+    const store = makeStore();
+    seedStreak(store);
+    const spy = vi.spyOn(store, 'getRecentResolvedPrintPhotoFlags');
+
+    const report = buildHealthReport(depsFor(store, { HEALTH_RECONCILE_LOOKBACK_MS: GRACE }));
+
+    expect(spy).toHaveBeenCalledTimes(0);
+    expect(streakWarnings(report)).toEqual([]);
+    expect(report.warnings.some((w) => DISABLED.test(w))).toBe(true);
+  });
+
+  it.each([
+    ['lookback is NaN', { HEALTH_RECONCILE_LOOKBACK_MS: Number.NaN }],
+    ['grace is NaN', { HEALTH_RECONCILE_GRACE_MS: Number.NaN }],
+  ])(
+    'test 11: %s — a separate case, because `windowTo <= windowFrom` is false for NaN; same three claims as test 10',
+    (_label, over) => {
+      const store = makeStore();
+      seedStreak(store);
+      const spy = vi.spyOn(store, 'getRecentResolvedPrintPhotoFlags');
+
+      const report = buildHealthReport(depsFor(store, over));
+
+      expect(spy).toHaveBeenCalledTimes(0);
+      expect(streakWarnings(report)).toEqual([]);
+      expect(report.warnings.some((w) => DISABLED.test(w))).toBe(true);
+    },
+  );
+
+  it.each([
+    ['0', 0],
+    ['-2', -2],
+    ['2.5', 2.5],
+    ['NaN', Number.NaN],
+  ])(
+    'test 12b: PHOTO_STREAK_THRESHOLD = %s turns the streak check off with a warning of its own, and never raises the streak warning',
+    (_label, threshold) => {
+      const store = makeStore();
+      // No rows at all: with a threshold of 0, `[].every(...)` is true and a
+      // naive implementation would warn on an empty table.
+      const spy = vi.spyOn(store, 'getRecentResolvedPrintPhotoFlags');
+
+      const report = buildHealthReport(depsFor(store, { PHOTO_STREAK_THRESHOLD: threshold }));
+
+      expect(spy).toHaveBeenCalledTimes(0);
+      expect(streakWarnings(report)).toEqual([]);
+      expect(report.warnings.some((w) => /upload-streak check is disabled/.test(w))).toBe(true);
+    },
+  );
+});
+
+describe('PHO-06 — the text says what it is, and carries no person', () => {
+  it('test 12: it calls itself an inference, names the three menu entries, and allows for the harmless reading', () => {
+    const store = makeStore();
+    seedStreak(store);
+
+    const [text] = streakWarnings(buildHealthReport(depsFor(store)));
+
+    expect(text).toMatch(/inference/i);
+    expect(text).toContain('Settings');
+    expect(text).toContain('Sharing Status');
+    expect(text).toContain('Uploads');
+    // The harmless reading: guests simply walking away.
+    expect(text).toMatch(/walked away/);
+    // It points at the screen and does NOT describe it: MEA-03 is unmeasured.
+    expect(text).not.toMatch(/should (show|read|display)|normally (shows|reads|displays)|\b0 pending\b/i);
+  });
+
+  it('test 13: no job id, no URL, no run of seven digits — the only number is the threshold', () => {
+    const store = makeStore();
+    seedPrint(store, 'ZQXJOB-AAA', at(0), false);
+    seedPrint(store, 'ZQXJOB-BBB', at(1), false);
+    seedPrint(store, 'ZQXJOB-CCC', at(2), false);
+    // An older slot WITH a distinctive link: it must not leak either.
+    seedPrint(store, 'ZQXJOB-DDD', at(3), false);
+    expect(store.setPendingPrintPhotoUrl('ZQXJOB-DDD', 'https://share.example.invalid/SECRETTOKEN9876543210/photo.jpg')).toBe(true);
+
+    const [text] = streakWarnings(buildHealthReport(depsFor(store)));
+
+    expect(text).toBeDefined();
+    // Three separate claims, not one comparison: a single whole-string check
+    // would pass a text that leaked an id in some other shape.
+    for (const id of ['ZQXJOB-AAA', 'ZQXJOB-BBB', 'ZQXJOB-CCC', 'ZQXJOB-DDD', 'ZQXJOB']) {
+      expect(text).not.toContain(id);
+    }
+    expect(text).not.toContain('SECRETTOKEN');
+    expect(text).not.toContain('share.example.invalid');
+    expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/\d{7,}/);
+    // The one number that is allowed in is the threshold.
+    expect(text.match(/\d+/g)).toEqual(['3']);
   });
 });
