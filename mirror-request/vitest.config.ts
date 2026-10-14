@@ -63,6 +63,11 @@ export default defineConfig({
       PHOTO_SWEEP_LIMIT: '5',
       PHOTO_SWEEP_MIN_AGE_MS: '10000',
       PHOTO_SWEEP_LOOKBACK_MS: '7200000',
+      // PHO-06: the streak threshold pinned to its default, in the commit that
+      // adds it to .env.example, so a developer's own .env cannot make the suite
+      // measure a different N. A case that needs another value injects it
+      // through deps.config.
+      PHOTO_STREAK_THRESHOLD: '3',
     },
   },
 });

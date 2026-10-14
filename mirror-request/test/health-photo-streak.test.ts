@@ -377,3 +377,25 @@ describe('PHO-06 — the text says what it is, and carries no person', () => {
     expect(text.match(/\d+/g)).toEqual(['3']);
   });
 });
+
+describe('PHO-06 — the threshold is configurable and the text states the one in force', () => {
+  it('test 14: N=2 warns on two slots, N=5 does not warn on three, and the text carries the N actually used', () => {
+    const storeTwo = makeStore();
+    seedStreak(storeTwo, 2);
+    const two = streakWarnings(buildHealthReport(depsFor(storeTwo, { PHOTO_STREAK_THRESHOLD: 2 })));
+    expect(two).toHaveLength(1);
+    // The number in the text is the threshold in force, not a constant: an
+    // operator who reads "3" while the system is counting 2 is misled.
+    expect(two[0].match(/\d+/g)).toEqual(['2']);
+
+    const storeThree = makeStore();
+    seedStreak(storeThree, 3);
+    expect(streakWarnings(buildHealthReport(depsFor(storeThree, { PHOTO_STREAK_THRESHOLD: 5 })))).toEqual([]);
+
+    const five = makeStore();
+    seedStreak(five, 5);
+    const fiveText = streakWarnings(buildHealthReport(depsFor(five, { PHOTO_STREAK_THRESHOLD: 5 })));
+    expect(fiveText).toHaveLength(1);
+    expect(fiveText[0].match(/\d+/g)).toEqual(['5']);
+  });
+});
