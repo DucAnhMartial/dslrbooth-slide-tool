@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Production Hardening & Audit Closure
 current_phase: 15
 current_phase_name: Photo Pipeline Integrity
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 15-04-PLAN.md
-last_updated: "2026-10-13T09:56:09.704Z"
-last_activity: 2026-10-13
+stopped_at: Completed 15-05-PLAN.md
+last_updated: "2026-10-14T04:50:04.080Z"
+last_activity: 2026-10-14
 last_activity_desc: Phase 15 execution started
-state_head: 08d80c4bea1c97838345226a41672aef832dd72b
+state_head: 45e5b9eeaa42337198661f17b57ff3560deae669
 progress:
   total_phases: 8
   completed_phases: 0
   total_plans: 40
-  completed_plans: 31
+  completed_plans: 32
   percent: 0
 ---
 
@@ -622,6 +622,9 @@ Three things about Phase 3 that differ from every phase so far:
 - [Phase 15]: 15-03: H7 decided YES - photo bytes are removed with the row at all three hand-driven delete paths, only after the DB commit, best-effort with a log line (never a 500); D-11 rule kept, its 'only URLs are stored' argument retired; no orphan sweeper (detect by hand)
 - [Phase 15]: PHO-04 sweep calls QueueService.resolveAndStorePhotoImage (shared with the capture path); predicate is image_url NULL or not starting with the local prefix; both captured_at bounds inclusive inside WHERE; LIMIT ? unconditional in SQL; empty or NaN window turns the sweep OFF with one warning — 15-02 stores the CDN URL when the bytes fetch fails, so a NULL-only predicate would never retry the rows that most need it; two copies of the resolve chain drift apart; toMs <= fromMs is false for NaN. The four PHOTO_SWEEP_* defaults are inferred, not measured (image_url NULL is 0/23).
 - [Phase 15]: inFlight and sweeping coincide in effect on the current sequential design (MUT-P04-iv(b) is an equivalent mutant); overwrite with a different extension is not handled in 15-04 — Measured, recorded in 15-04-MEASUREMENTS.md; fixing fetchAndStore is outside this plan's files_modified and is logged in deferred-items.md.
+- [Phase 15]: 15-05: every PHO-06 assertion binds to PHOTO_STREAK_WARNING_PREFIX, never warnings.length/status, because OBS-02 already warns on the same data from the first job (MUT-P06-v proves a warnings.length test stays green with PHO-06 removed)
+- [Phase 15]: 15-05: OBS-02 and PHO-06 kept as two separate warnings (Open Question 5, not yet decided by the user); OBS-02 wording untouched and handed to 15-06 (Branch A edits) / 15-07 (Branch B keeps)
+- [Phase 15]: 15-05: PHOTO_STREAK_THRESHOLD=3 is an inference, not a measurement; a threshold that is not an integer >= 1 turns the check off with its own warning
 
 ## Known Issues
 
@@ -648,8 +651,8 @@ Three things about Phase 3 that differ from every phase so far:
 
 ## Session
 
-**Last session:** 2026-10-13T09:56:09.058Z
-**Stopped at:** Completed 15-04-PLAN.md
+**Last session:** 2026-10-14T04:50:03.695Z
+**Stopped at:** Completed 15-05-PLAN.md
 **Resume file:** None
 
 ## Performance Metrics
@@ -698,15 +701,16 @@ Three things about Phase 3 that differ from every phase so far:
 | Phase 15 P02 | 25min | 3 tasks | 16 files |
 | Phase 15 P03 | 14 min | 3 tasks | 7 files |
 | Phase 15 P04 | 21 min | 3 tasks | 11 files |
+| Phase 15 P05 | 12 min | 3 tasks | 12 files |
 
 ## Current Position
 
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 7
 
 Phase: 15 (Photo Pipeline Integrity) — EXECUTING
 Status: Ready to execute
-Last activity: 2026-10-13 — Phase 15 execution started
+Last activity: 2026-10-14 — Phase 15 execution started
 
 Progress: [░░░░░░░░░░] 0% (1/8 phase hoàn tất — Phase 14 đóng 7/7; Phase 17 ở 5/5 plan)
 
