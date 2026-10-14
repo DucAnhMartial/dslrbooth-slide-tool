@@ -17,6 +17,7 @@ một `expect(spy)`, không phải timeout hay lỗi import.
 | `MUT-P06-iii` | `healthRoute.ts`: thêm `let warnedOnce = false;` ở module level, điều kiện thêm `!warnedOnce &&` và đặt cờ sau lần cảnh báo đầu | Test 7 đỏ, cùng Test 3, 4b, 6, 8, 9, 12, 13 (8/19 đỏ; cờ module-level sống qua các test nên test đầu tiên dùng hết nó) | `AssertionError: expected [] to have a length of 1 but got +0`; `AssertionError: expected undefined to be defined` |
 | `MUT-P06-iv` | `healthRoute.ts`: gọi `getRecentResolvedPrintPhotoFlags(...)` **trước** nhánh fail-closed (ngoài khối) | Test 10, hai ca Test 11 (lookback NaN, grace NaN) và bốn ca Test 12b (7/19 đỏ) | `AssertionError: expected "getRecentResolvedPrintPhotoFlags" to be called +0 times, but got 1 times` |
 | `MUT-P06-v` | `healthRoute.ts`: `if (false && photoFlags.length === ...)` — **gỡ toàn bộ tín hiệu PHO-06**, OBS-02 còn nguyên | xem dưới | xem dưới |
+| `MUT-P06-vi` (Task 3) | `healthRoute.ts`: `the last ${threshold} finished jobs` thành `the last 3 finished jobs` (hằng số thay cho ngưỡng đang dùng) | Test 14 (1/20 đỏ) | `AssertionError: expected [ '3' ] to deeply equal [ '2' ]` |
 
 **`MUT-P06-v` — bằng chứng duy nhất cho thấy suite đo đúng thứ, và là lý do tồn tại của cả plan.** Hai kết quả, cùng một mutation:
 
@@ -77,3 +78,22 @@ Tín hiệu **chạy được mà không có nó**: phát hiện dựa trên `pe
 Cái MEA-03 sẽ thêm là khả năng **mô tả** màn hình `Settings → Sharing Status → Uploads` trong văn bản cảnh báo ("0 pending" trông thế nào), không phải khả năng **phát hiện**.
 Cho tới lúc đó cảnh báo chỉ **trỏ tới** màn hình đó và không mô tả nó (Test 12 khẳng định văn bản không chứa mệnh đề mô tả). Đường dẫn menu lấy từ tài liệu hãng qua
 REFERENCE §3 (`[CITED]`, không `[VERIFIED]`).
+
+## Bàn giao: câu chữ OBS-02 chờ cổng MEA-02
+
+Plan này **không** sửa câu chữ của OBS-02. `git diff` của `healthRoute.ts` từ BASE không có dòng nào chạm chuỗi bên dưới. Chuỗi nguyên văn (một template literal ở `healthRoute.ts`, khối `else` của cửa sổ fail-closed):
+
+> `${printNoPhoto} print slot(s) were resolved with no photo link: the signature of an upload that arrived late and was attributed to the wrong customer.`
+
+Mệnh đề *"attributed to the wrong customer"* chỉ đúng như **một nguyên nhân khả dĩ** khi upload đến muộn và bị gán nhầm cho khách khác. **Sau khi PHO-01 Nhánh A chạy**
+(upload được gán theo nhãn `param1` / stem của slot, `15-01`), nguyên nhân đó **không còn khả dĩ**, và mệnh đề sẽ nói sai. **Nếu Nhánh B chạy** (không có `param1` đến Agent,
+phần dư gán sai còn nguyên theo `15-VALIDATION.md`), mệnh đề **vẫn đúng** và phải giữ nguyên.
+
+Nhánh nào thực sự chạy do cổng **MEA-02** quyết (`13-MEASUREMENTS.md` mục MEA-02: `param1` có tới Agent và trỏ vào `\Prints\` khi `param3='print'` không). Vì vậy việc sửa câu chữ thuộc về
+**plan của nhánh thực sự thực thi**, không thuộc plan này và không thuộc một plan không biết nhánh nào thắng:
+
+- **15-06 (Nhánh A)** sửa câu chữ OBS-02 để bỏ mệnh đề "attributed to the wrong customer" như một nguyên nhân khả dĩ, và cập nhật mọi test khớp chuỗi đó.
+- **15-07 (Nhánh B)** giữ nguyên câu chữ và ghi lý do (mệnh đề vẫn đúng ở Nhánh B), để plan sau không phải suy lại.
+
+Mục này tồn tại để 15-06 không phải suy lại kết luận đó. PHO-06 không phụ thuộc vào kết quả: nó đọc cùng bảng nhưng có chuỗi riêng (`PHOTO_STREAK_WARNING_PREFIX`) và test của nó không khớp chuỗi OBS-02
+ngoài Test 3 (khớp bằng regex `/print slot\(s\) were resolved with no photo link/`, phần đầu câu, **không** phần mệnh đề bị sửa).
