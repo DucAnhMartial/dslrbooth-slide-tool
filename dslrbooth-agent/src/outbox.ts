@@ -79,8 +79,24 @@ export class EventOutbox {
     const content = events.map((event) => JSON.stringify(event)).join('\n')
     // Write-then-rename: a crash mid-write must not truncate the only copy of unacked events.
     const tmp = `${this.filePath}.tmp`
-    fs.writeFileSync(tmp, content ? `${content}\n` : '', 'utf8')
-    fs.renameSync(tmp, this.filePath)
+    try {
+      // fsync before rename: NTFS may commit the rename before the data, and a
+      // booth losing power then would leave an empty outbox.
+      const fd = fs.openSync(tmp, 'w')
+      try {
+        fs.writeSync(fd, content ? `${content}\n` : '', null, 'utf8')
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      fs.renameSync(tmp, this.filePath)
+    } catch (err) {
+      // An antivirus or indexer holding the file makes rename throw EPERM/EBUSY on
+      // Windows. The original file is intact and the acked set is kept, so the
+      // next ack retries the compaction; nothing is lost by skipping this one.
+      this.logger.warn(`Event outbox compaction skipped: ${(err as Error).message}`)
+      return
+    }
     this.acked.clear()
     this.ackLines = 0
   }

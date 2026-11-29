@@ -72,6 +72,24 @@ describe('EventOutbox', () => {
     expect(warns.some((w) => w.includes('2') && w.includes('expired-1') && w.includes('expired-2'))).toBe(true)
   })
 
+  it('survives a rename refused by a file lock: no throw, a warning, nothing lost, acks kept', () => {
+    const outbox = new EventOutbox(file, logger, () => now)
+    for (let index = 0; index < 101; index++) outbox.append(event(`evt-${index}`))
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    })
+    try {
+      expect(() => {
+        for (let index = 0; index < 100; index++) outbox.markAcked(`evt-${index}`)
+      }).not.toThrow()
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('compaction'))
+      expect(outbox.pending().map((item) => item.event_id)).toEqual(['evt-100'])
+      expect(new EventOutbox(file, logger, () => now).pending().map((item) => item.event_id)).toEqual(['evt-100'])
+    } finally {
+      rename.mockRestore()
+    }
+  })
+
   it('compacts via a temp file and rename, never rewriting the outbox in place', () => {
     const outbox = new EventOutbox(file, logger, () => now)
     for (let index = 0; index < 101; index++) outbox.append(event(`evt-${index}`))
