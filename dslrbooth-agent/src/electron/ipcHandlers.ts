@@ -121,6 +121,48 @@ export interface IpcHandlerMap {
 export function createIpcHandlers(options: IpcHandlersOptions): IpcHandlerMap {
   const { store, logger, getAgent, setAgent, createAgent, pushStatus, getRecentLogLines, loginItemAdapter } = options
 
+  // Launch auto-start and a Start click can overlap; both must share one
+  // start, or two Agents race for the trigger port and dial two sockets.
+  let startInFlight: Promise<StartResult> | null = null
+
+  async function startAgent(): Promise<StartResult> {
+    const existing = getAgent()
+    if (existing && existing.isRunning()) return { ok: true }
+
+    const result = store.buildConfig()
+    if (!result.ok) {
+      // UAT-03: both failure branches were silent — they returned the reason
+      // to the renderer and wrote nothing anywhere else. Combined with the
+      // renderer overwriting its own error line, a refused start left NO
+      // trace at all: no config file, no bound port, no dialled socket, and
+      // an empty log. An operator at an event has the log and nothing else.
+      logger.warn(
+        `Start refused: the stored configuration is not usable — ${Object.entries(result.errors)
+          .map(([field, message]) => `${field}: ${message}`)
+          .join('; ')}`,
+      )
+      return { ok: false, errors: result.errors }
+    }
+
+    // A previous start that failed leaves a half-built Agent; release what it
+    // holds before building its replacement.
+    if (existing) await existing.stop()
+
+    const agent = createAgent(result.config, logger)
+    agent.onStatus((status) => pushStatus(status))
+    setAgent(agent)
+
+    await agent.start()
+    pushStatus(agent.getStatus())
+
+    if (!agent.isRunning()) {
+      const error = agent.getLastError() ?? 'The relay did not start, for an unrecorded reason.'
+      logger.warn(`Start failed: ${error}`)
+      return { ok: false, error }
+    }
+    return { ok: true }
+  }
+
   return {
     'config:get': async () => store.getSnapshot(),
 
@@ -173,38 +215,11 @@ export function createIpcHandlers(options: IpcHandlersOptions): IpcHandlerMap {
       return { ok: true, restartRequired }
     },
 
-    'agent:start': async (): Promise<StartResult> => {
-      const existing = getAgent()
-      if (existing && existing.isRunning()) return { ok: true }
-
-      const result = store.buildConfig()
-      if (!result.ok) {
-        // UAT-03: both failure branches were silent — they returned the reason
-        // to the renderer and wrote nothing anywhere else. Combined with the
-        // renderer overwriting its own error line, a refused start left NO
-        // trace at all: no config file, no bound port, no dialled socket, and
-        // an empty log. An operator at an event has the log and nothing else.
-        logger.warn(
-          `Start refused: the stored configuration is not usable — ${Object.entries(result.errors)
-            .map(([field, message]) => `${field}: ${message}`)
-            .join('; ')}`,
-        )
-        return { ok: false, errors: result.errors }
-      }
-
-      const agent = createAgent(result.config, logger)
-      agent.onStatus((status) => pushStatus(status))
-      setAgent(agent)
-
-      await agent.start()
-      pushStatus(agent.getStatus())
-
-      if (!agent.isRunning()) {
-        const error = agent.getLastError() ?? 'The relay did not start, for an unrecorded reason.'
-        logger.warn(`Start failed: ${error}`)
-        return { ok: false, error }
-      }
-      return { ok: true }
+    'agent:start': (): Promise<StartResult> => {
+      startInFlight ??= startAgent().finally(() => {
+        startInFlight = null
+      })
+      return startInFlight
     },
 
     'agent:stop': async () => {

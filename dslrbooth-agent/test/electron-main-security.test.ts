@@ -167,3 +167,24 @@ describe('the build produces every file the entry and the packaging config expec
     expect(fs.existsSync(path.join(distRoot, relativePath))).toBe(true)
   })
 })
+
+describe('the Agent is built with the user-data log directory (outbox location)', () => {
+  // The outbox lives at `${config.logDir}/event-outbox.jsonl`; the stored
+  // default `logDir: 'logs'` is relative, so without this override the outbox
+  // lands beside the executable / in the working directory.
+  it('passes the absolute userData/logs directory into every createAgent call', () => {
+    expect(mainSource).toMatch(/createAgent:\s*\(c, l\)\s*=>\s*createAgent\(\{\s*\.\.\.c,\s*logDir\s*\},\s*l\)/)
+  })
+})
+
+describe('the log tail masks with cached secrets (log-tail)', () => {
+  // buildConfig() decrypts both secrets through safeStorage; the tail must not
+  // do that on every poll — only when the stored configuration changes.
+  it('reads a cached value per poll and refreshes it after config:set and config:import-legacy', () => {
+    expect(mainSource).toMatch(/secrets:\s*\(\)\s*=>\s*maskSecrets\b/)
+    for (const channel of ['config:set', 'config:import-legacy']) {
+      const wrap = mainSource.slice(mainSource.indexOf(`handlers['${channel}'] = async`))
+      expect(wrap.slice(0, 300)).toMatch(/maskSecrets\s*=\s*readMaskSecrets\(\)/)
+    }
+  })
+})

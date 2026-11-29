@@ -114,9 +114,11 @@ The new application binds the same trigger port (`3001` by default) the
 currently-running Agent already holds. Do these in order:
 
 1. **Stop the current Agent.** Whether it is the `dslrbooth-agent.exe`
-   process running directly or the `dslrBooth Agent` Windows service
-   (`npm run service:uninstall` was never run against it, or it was —
-   check `services.msc` for a service by that name), stop it now. If you
+   process running directly or a `dslrBooth Agent` Windows service left by
+   an older install (check `services.msc` for a service by that name; stop
+   it and set it to Disabled, or remove it with
+   `sc.exe delete dslrboothagent.exe` — the id node-windows registered; the
+   service installer itself is no longer shipped), stop it now. If you
    skip this step, the new application's port bind will fail with a
    readable error rather than crash — but it will not relay anything
    until the old one is stopped. This is Plan 10-01's error-seam behavior
@@ -185,6 +187,37 @@ application's user-data directory instead of a `logs/` folder beside the
 executable, because an installed application cannot reliably write beside
 its own executable on Windows. The window's log pane tails this exact
 file — nothing about the logger itself was re-plumbed for this phase.
+
+The event outbox (events not yet acknowledged by the Extension Service,
+replayed after a reconnect) lives in the same folder:
+
+```
+%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl
+```
+
+**Upgrading from a build that wrote it elsewhere.** Earlier desktop builds
+resolved the outbox against the stored `logDir` (`logs`, relative), so it
+landed in `logs\event-outbox.jsonl` beside the executable or in the working
+directory the app was started from. Before the first start of the new build,
+with the old Agent stopped:
+
+1. Look for `logs\event-outbox.jsonl` in the install folder (the folder
+   holding `dslrBooth Agent.exe`, or `dslrbooth-agent.exe` for the CLI
+   build) and in the folder the old Agent was started from.
+2. Each line is JSON. A line with an `event_id` is an event; a line
+   `{"_acked":"<id>"}` acknowledges one. An event is **unacked** when no
+   `_acked` line carries its `event_id`. In PowerShell, run from that
+   folder:
+   ```powershell
+   $l = Get-Content logs\event-outbox.jsonl | ConvertFrom-Json
+   $acked = $l | ? { $_._acked } | % { $_._acked }
+   $l | ? { $_.event_id -and ($acked -notcontains $_.event_id) }
+   ```
+   No output means nothing is pending — delete the old file.
+3. If events are listed and the new location has no outbox yet, copy the
+   old file to `%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl`; the new
+   build replays it on connect. Events older than 24 hours are dropped by the
+   Agent anyway, so an old file from a past event day can simply be deleted.
 
 ---
 
@@ -264,9 +297,10 @@ unchecked.
 To put the booth back on it:
 
 1. Quit the new application from its tray icon (§6).
-2. Start the old `dslrbooth-agent.exe` the way this booth normally starts
-   it (double-click, or `npm run service:install` if it runs as the
-   Windows service).
+2. Start the old `dslrbooth-agent.exe` (double-click, or a shortcut in
+   `shell:startup` to start it at logon). The node-windows service
+   installer was removed; a booth that still has the old service installed
+   can simply start it from `services.msc`.
 
 Nothing on the Extension Service side changed in this phase (D10-03's
 remote-config contract is untouched, and `git -C mirror-request status

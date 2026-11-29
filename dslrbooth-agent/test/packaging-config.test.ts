@@ -29,7 +29,9 @@ function readJson(relativePath: string): unknown {
 }
 
 const packageJson = readJson('package.json') as {
+  dependencies: Record<string, string>
   devDependencies: Record<string, string>
+  scripts: Record<string, string>
 }
 const tsconfigJson = readJson('tsconfig.json') as {
   compilerOptions: { outDir: string }
@@ -126,8 +128,13 @@ describe('the packaging file set is a deliberate allow/deny list', () => {
     expect(files.some((f) => /!.*logs/.test(f))).toBe(true)
   })
 
-  it('excludes the Windows-service-only dependency (node-windows)', () => {
-    expect(files.some((f) => f.includes('!node_modules/node-windows'))).toBe(true)
+  // The node-windows service path was retired in favour of the Electron
+  // app's tray + start-with-Windows; nothing should still depend on it.
+  it('no longer carries the node-windows service path', () => {
+    expect(packageJson.dependencies).not.toHaveProperty('node-windows')
+    expect(Object.keys(packageJson.scripts).filter((k) => k.startsWith('service:'))).toEqual([])
+    expect(files.some((f) => f.includes('node-windows'))).toBe(false)
+    expect(fs.existsSync(path.join(REPO_ROOT, 'service', 'install-service.js'))).toBe(false)
   })
 
   it('does not exclude node_modules wholesale (the app still needs its runtime deps)', () => {
