@@ -94,6 +94,33 @@ describe('Agent event replay protection', () => {
     expect(store.hasSeenAgentEvent('evt-retry')).toBe(true);
   });
 
+  it('rolls back a handler that throws midway, so the replay applies exactly once', async () => {
+    let calls = 0;
+    agentServer.registerEventHandler(() => {
+      calls += 1;
+      store.enqueueJob({ id: 'job-half', queued_at: 1_000 });
+      if (calls === 1) throw new Error('crash after first write');
+    });
+    const event = { type: 'event', event_id: 'evt-half', event: 'file_upload', jobId: 'job-1' };
+
+    await sendAndExpectNoMessage(event);
+    expect(store.getJob('job-half')).toBeUndefined();
+    expect(store.hasSeenAgentEvent('evt-half')).toBe(false);
+
+    await expect(sendAndCollect(event)).resolves.toEqual({ type: 'event_ack', event_id: 'evt-half' });
+    await expect(sendAndCollect(event)).resolves.toEqual({ type: 'event_ack', event_id: 'evt-half' });
+    expect(calls).toBe(2);
+    expect(store.getJob('job-half')).toBeDefined();
+  });
+
+  it('rolls back the handler\'s writes when the replay marker cannot be persisted', async () => {
+    agentServer.registerEventHandler(() => store.enqueueJob({ id: 'job-unmarked', queued_at: 1_000 }));
+    vi.spyOn(store, 'markAgentEventSeen').mockImplementation(() => { throw new Error('disk full'); });
+
+    await sendAndExpectNoMessage({ type: 'event', event_id: 'evt-unmarked', event: 'session_start', jobId: 'job-1' });
+    expect(store.getJob('job-unmarked')).toBeUndefined();
+  });
+
   it('does not ack when replay marker persistence fails after application', async () => {
     const handler = vi.fn();
     agentServer.registerEventHandler(handler);

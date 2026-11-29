@@ -1449,6 +1449,11 @@ export class LocalStore {
     return Number(row.n);
   }
 
+  /** Runs fn in one SQLite transaction; a throw rolls back every write fn made. */
+  inTransaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
   /** Records an Agent event atomically and reports whether this delivery is new. */
   markAgentEventSeen(eventId: string, receivedAt = Date.now()): boolean {
     const result = this.db.prepare(

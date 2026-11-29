@@ -187,19 +187,23 @@ export class AgentServer {
             logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
             return;
           }
-          try {
+          const apply = (): void => {
             this.eventHandler(
               String(msg.event ?? ''),
               typeof msg.jobId === 'string' ? msg.jobId : undefined,
               msg.payload as Record<string, unknown> | undefined,
               { timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined },
             );
-            if (eventId) {
-              if (this.store && !this.store.markAgentEventSeen(eventId)) {
-                logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
-              }
-              ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
+            if (eventId && this.store && !this.store.markAgentEventSeen(eventId)) {
+              logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
             }
+          };
+          try {
+            // Handler writes and the seen-marker commit together: a throw in
+            // either rolls both back, so the Agent's replay applies it once.
+            if (eventId && this.store) this.store.inTransaction(apply);
+            else apply();
+            if (eventId) ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             logger.error(`Agent WS: event application failed (${eventId ?? 'legacy'}): ${message}`);
