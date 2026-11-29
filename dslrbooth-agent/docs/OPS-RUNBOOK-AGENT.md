@@ -409,6 +409,12 @@ Do this with no guest in the booth.
 5. Optional: uninstall the Rust build (Settings → Apps → dslrBooth Agent).
    `config-rs.json` stays in `%APPDATA%\dslrbooth-agent`; delete it to make a
    later reinstall import from Electron again.
+   Both builds are named "dslrBooth Agent", so they share the Start Menu
+   shortcut name: installing or uninstalling the Rust build can replace or
+   remove the Electron shortcut. If the Electron shortcut is gone after
+   rollback, start it from its install folder or reinstall it. (Their app
+   identifiers differ — `com.dslrbooth.agent.rs` vs `com.dslrbooth.agent` —
+   so their uninstall entries do not collide.)
 
 ### 10.4 What the Rust build was and was not verified on
 
