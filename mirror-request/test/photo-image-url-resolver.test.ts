@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { extractDirectImageUrl, isFetchableShareUrl } from '../src/display/imageUrlResolver';
+import { describe, it, expect, vi } from 'vitest';
+import { extractDirectImageUrl, isFetchableShareUrl, resolveDirectImageUrl } from '../src/display/imageUrlResolver';
 
 // ---------------------------------------------------------------------------
 // dslrBooth's `param2` is a SHARE PAGE, not an image.
@@ -119,5 +119,82 @@ describe('isFetchableShareUrl — what this service is willing to go and get', (
 
   it('accepts the public CDN host the real photos actually live on', () => {
     expect(isFetchableShareUrl('https://cdn-bz-op.fotoshare.co/b/833cf/x/y_1x.jpg')).toBe(true);
+  });
+});
+
+describe('isFetchableShareUrl — IPv6 and CGNAT forms of private addresses', () => {
+  it('refuses v4-mapped private v4, unspecified, ULA, link-local v6 and 100.64/10', () => {
+    for (const bad of [
+      'http://[::ffff:127.0.0.1]/x',
+      'http://[::ffff:10.0.0.5]/x',
+      'http://[::ffff:a9fe:a9fe]/x',
+      'http://[::]/x',
+      'http://[fc00::1]/x',
+      'http://[fd12:3456::1]/x',
+      'http://[fe80::1]/x',
+      'http://[febf::1]/x',
+      'http://100.64.0.1/x',
+      'http://100.127.255.255/x',
+    ]) {
+      expect(isFetchableShareUrl(bad), bad).toBe(false);
+    }
+  });
+
+  it('still accepts public v4, public v4-mapped and global v6', () => {
+    for (const ok of ['http://100.63.0.1/x', 'http://100.128.0.1/x', 'http://[::ffff:8.8.8.8]/x', 'http://[2606:4700::1111]/x']) {
+      expect(isFetchableShareUrl(ok), ok).toBe(true);
+    }
+  });
+});
+
+describe('resolveDirectImageUrl — redirects and body size', () => {
+  const OG = '<head><meta property="og:image" content="https://cdn.example/p.jpg"></head>';
+
+  it('refuses a redirect to a loopback address without fetching it', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/admin' } }),
+    );
+    await expect(resolveDirectImageUrl('https://share.example/i/abc', { fetchImpl: fetchImpl as never })).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ redirect: 'manual' });
+  });
+
+  it('follows a public redirect to the share page', async () => {
+    const fetchImpl = vi.fn(async (u: string) =>
+      u === 'https://share.example/i/abc'
+        ? new Response(null, { status: 301, headers: { location: '/i/abc/' } })
+        : new Response(OG, { status: 200, headers: { 'content-type': 'text/html' } }),
+    );
+    await expect(resolveDirectImageUrl('https://share.example/i/abc', { fetchImpl: fetchImpl as never })).resolves.toBe(
+      'https://cdn.example/p.jpg',
+    );
+    expect(fetchImpl.mock.calls[1][0]).toBe('https://share.example/i/abc/');
+  });
+
+  it('gives up after too many redirects', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'https://share.example/again' } }));
+    await expect(resolveDirectImageUrl('https://share.example/i/abc', { fetchImpl: fetchImpl as never })).resolves.toBeUndefined();
+    expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('reads no more than the cap of a 10 MB body', async () => {
+    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(OG));
+      },
+      pull(c) {
+        if (pulled >= 10 * 1024 * 1024) return c.close();
+        pulled += chunk.byteLength;
+        c.enqueue(chunk);
+      },
+    });
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'text/html' } }));
+    await expect(resolveDirectImageUrl('https://share.example/i/abc', { fetchImpl: fetchImpl as never })).resolves.toBe(
+      'https://cdn.example/p.jpg',
+    );
+    // 256 KB cap plus at most a little stream read-ahead.
+    expect(pulled).toBeLessThanOrEqual(512 * 1024);
   });
 });

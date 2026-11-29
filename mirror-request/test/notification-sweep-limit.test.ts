@@ -15,7 +15,7 @@ import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loop
 // answers.
 //
 // D-01 — nothing here may reach a third party: every photoUrl ends in `.jpg`
-// (so resolveDisplayableImageUrl() returns before forming a request), every
+// (so the image-resolve step returns before forming a request), every
 // webhook URL is an explicit 127.0.0.1 constructor argument, and
 // installLoopbackOnlyFetch() throws for any other host. The last test requires
 // the gate to have refused nothing.

@@ -4,22 +4,21 @@
  * WHY THIS EXISTS. `NotificationService.attemptDelivery()` has TWO ways onto
  * the network, not one:
  *
- *   1. `resolveDisplayableImageUrl(row.photoUrl, ...)` (notificationService.ts
- *      line 147), which — for any photoUrl whose path does not end in an image
- *      extension — runs `doFetch(url, { redirect: 'follow', ... })`
- *      (resolveImageUrl.ts line 76). That is a real request to the guest's OWN
+ *   1. `resolveDirectImageUrl(photoUrl, ...)` (display/imageUrlResolver.ts),
+ *      which `attemptDelivery()` calls for any photoUrl whose path does not end
+ *      in an image extension. That is a real request to the guest's OWN
  *      photo URL. The six rows that failed in production in August were all
  *      `fotoshare.co/i/<7 characters>`, and that path IS a bearer credential
  *      for one person's photo: once it appears in a third party's access log
  *      it cannot be taken back.
- *   2. The webhook POST itself (line 165).
+ *   2. The webhook POST itself.
  *
  * Pointing the webhook at a dead port closes path 2 and does nothing at all
  * about path 1. Hence this wrapper.
  *
- * WHY `globalThis.fetch` AND NOT `opts.fetchImpl`. `resolveDisplayableImageUrl`
- * does accept `opts.fetchImpl` (resolveImageUrl.ts line 74: `opts.fetchImpl ??
- * fetch`), but `attemptDelivery()` passes it only `{ timeoutMs }`, so a test
+ * WHY `globalThis.fetch` AND NOT `opts.fetchImpl`. `resolveDirectImageUrl`
+ * does accept `opts.fetchImpl`, but `attemptDelivery()` passes it only
+ * `{ timeoutMs }`, so a test
  * outside NotificationService has no way to inject one without changing
  * production code for a test's sake. Replacing `globalThis.fetch` is the one
  * seam that sees both paths.
@@ -42,15 +41,13 @@
  * WHAT IT CANNOT SEE — read this before treating `blockedCount === 0` as proof
  * of anything stronger than it is:
  *
- *   (a) Redirect hops. A `globalThis.fetch` wrapper sees only the call that
- *       went through it. When a request is made with `redirect: 'follow'`
- *       (and resolveImageUrl.ts line 76 does exactly that), undici follows the
- *       Location chain INSIDE itself, so only the FIRST URL is ever checked.
- *       An allowed loopback URL that redirected to a public host would not be
- *       counted. This is why the second layer is not redundant: every photoUrl
- *       used in this phase ends in `.jpg`, which makes resolveImageUrl return
- *       at line 70 before any request is formed, so there is no redirect chain
- *       to miss.
+ *   (a) Redirect hops made inside undici. A `globalThis.fetch` wrapper sees
+ *       only the calls that go through it; a request made with
+ *       `redirect: 'follow'` has its Location chain followed INSIDE undici.
+ *       `resolveDirectImageUrl` uses `redirect: 'manual'`, so each of its hops
+ *       is a separate call this gate sees, but other code may not. Every
+ *       photoUrl used in this phase also ends in `.jpg`, so attemptDelivery()
+ *       makes no resolve request at all.
  *   (b) A module that calls Node's `http` / `https` directly. Those never touch
  *       `globalThis.fetch`. There is no such module in `src/` today (checked),
  *       but a new one would bypass this gate without turning any test red.

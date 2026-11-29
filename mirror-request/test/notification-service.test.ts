@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { NotificationService } from '../src/notifications/notificationService';
+import { NotificationService, notifyLogger } from '../src/notifications/notificationService';
 
 describe('NotificationService', () => {
   afterEach(() => {
@@ -67,5 +67,51 @@ describe('NotificationService', () => {
     expect(body.mode).toBe('print');
     expect(typeof body.timestamp).toBe('string');
     expect(store.saveNotification).toHaveBeenCalledWith(expect.objectContaining({ status: 'delivered', attempts: 1 }));
+  });
+
+  function shareRowStore() {
+    return {
+      getJobRegistration: () => ({
+        job: { id: 'job-9' },
+        registration: { id: 'job-9', name: 'B', mode: 'print' },
+      }),
+      getDueNotifications: () => [{ jobId: 'job-9', photoUrl: 'https://share.example/i/abc', attempts: 0 }],
+      claimNotification: () => true,
+      saveNotification: vi.fn(),
+    };
+  }
+
+  it('sweep sends the og:image behind a share page, fetched with manual redirects', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === 'https://share.example/i/abc'
+        ? new Response('<meta property="og:image" content="https://cdn.example/p.jpg">', { status: 200 })
+        : new Response(null, { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NotificationService(1, shareRowStore() as never, 'https://slides.example/webhook');
+
+    await service.sweep();
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'manual' });
+    const webhookCall = fetchMock.mock.calls.find((c) => c[0] === 'https://slides.example/webhook')!;
+    expect(JSON.parse((webhookCall[1] as { body: string }).body).photoUrl).toBe('https://cdn.example/p.jpg');
+  });
+
+  it("sweep falls back to the booth's own URL, with a warning, when the share page redirects to loopback", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === 'https://share.example/i/abc'
+        ? new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } })
+        : new Response(null, { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const warn = vi.spyOn(notifyLogger, 'warn');
+    const service = new NotificationService(1, shareRowStore() as never, 'https://slides.example/webhook');
+
+    await service.sweep();
+
+    expect(fetchMock.mock.calls.map((c) => c[0])).not.toContain('http://127.0.0.1/');
+    const webhookCall = fetchMock.mock.calls.find((c) => c[0] === 'https://slides.example/webhook')!;
+    expect(JSON.parse((webhookCall[1] as { body: string }).body).photoUrl).toBe('https://share.example/i/abc');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("sending the booth's own URL"));
   });
 });

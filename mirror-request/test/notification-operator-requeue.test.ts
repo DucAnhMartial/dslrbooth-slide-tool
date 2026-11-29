@@ -17,7 +17,7 @@ import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loop
 // D-01 — nothing here may reach a third party. Same three layers as
 // notification-retry-window.test.ts: explicit 127.0.0.1 webhook URL as the
 // third constructor argument (never getConfig(), whose value in a test is
-// production's), photoUrl ending `.jpg` so resolveDisplayableImageUrl()
+// production's), photoUrl ending `.jpg` so the image-resolve step
 // returns before forming a request, and installLoopbackOnlyFetch() which throws
 // for any other host. The last test requires it to have refused nothing.
 // The six real `failed` rows of 2026-08 belong to real guests; none of their

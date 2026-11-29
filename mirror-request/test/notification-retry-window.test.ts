@@ -24,8 +24,8 @@ import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loop
 //      127.0.0.1). getConfig() is never consulted for it: dotenv reads the
 //      `.env` of the cwd, vitest's cwd is mirror-request, so the config value
 //      in a test IS production's.
-//   2. every photoUrl ends in `.jpg`, so resolveDisplayableImageUrl() returns
-//      at its line 70 without a request. Without this, each attempt would first
+//   2. every photoUrl ends in `.jpg`, so the image-resolve step
+//      is skipped without a request. Without this, each attempt would first
 //      fetch the guest's own photo URL — a bearer credential — from its host.
 //   3. installLoopbackOnlyFetch() throws for any non-loopback hostname, for
 //      BOTH egress paths. Test 0 proves it works; Test 1 requires it to have
