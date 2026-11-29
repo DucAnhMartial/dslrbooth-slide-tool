@@ -1203,17 +1203,33 @@ export class LocalStore {
   // Audit 2026-11-29 K4: the VIEW is not event-scoped, so while an event is
   // active only guests received since its activation are dispatched.
   getNextQueuedJob(): QueueJob | undefined {
-    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1 AND event_id IS NOT NULL').get() as
-      | { updated_at: string }
-      | undefined;
-    if (!active) {
+    const floor = this.eventGateFloor();
+    if (floor === undefined) {
       return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
     }
     return this.db.prepare(`
       SELECT q.* FROM queue_job q JOIN registration r ON r.id = q.registration_id
       WHERE q.status = 'queued' AND r.received_at >= ?
       ORDER BY q.queued_at ASC LIMIT 1
-    `).get(Date.parse(active.updated_at)) as QueueJob | undefined;
+    `).get(floor) as QueueJob | undefined;
+  }
+
+  /** K4: queued jobs getNextQueuedJob() will never return while this event stays active (for /health). */
+  countQueuedJobsBlockedByEventGate(): number {
+    const floor = this.eventGateFloor();
+    if (floor === undefined) return 0;
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM queue_job q LEFT JOIN registration r ON r.id = q.registration_id
+      WHERE q.status = 'queued' AND (r.received_at IS NULL OR r.received_at < ?)
+    `).get(floor) as { n: number };
+    return Number(row.n);
+  }
+
+  private eventGateFloor(): number | undefined {
+    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1 AND event_id IS NOT NULL').get() as
+      | { updated_at: string }
+      | undefined;
+    return active ? Date.parse(active.updated_at) : undefined;
   }
 
   getQueuedGuestSummaries(limit = 5): Array<{ jobId: string; name: string; position: number }> {

@@ -48,4 +48,15 @@ describe('dispatch gate on active_event activation', () => {
     ingest(store, 'NEW', Date.now() + 1);
     expect(store.getNextQueuedJob()?.id).toBe('NEW');
   });
+
+  it('counts the queued jobs the gate holds back, so /health can warn', () => {
+    const store = makeStore();
+    ingest(store, 'OLD-1', Date.now() - 86_400_000);
+    ingest(store, 'OLD-2', Date.now() - 86_400_000);
+    expect(store.countQueuedJobsBlockedByEventGate()).toBe(0);
+
+    store.setActiveEvent('evt-today');
+    ingest(store, 'NEW', Date.now() + 1);
+    expect(store.countQueuedJobsBlockedByEventGate()).toBe(2);
+  });
 });
