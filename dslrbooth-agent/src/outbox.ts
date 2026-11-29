@@ -48,7 +48,11 @@ export class EventOutbox {
     const pending = this.scan().filter((line): line is OutboxEvent => !('_acked' in line))
       .filter((event) => !this.acked.has(event.event_id))
     const live = pending.filter((event) => typeof event.timestamp !== 'number' || event.timestamp >= cutoff)
-    if (live.length !== pending.length) this.compact(live)
+    if (live.length !== pending.length) {
+      const dropped = pending.filter((event) => !live.includes(event)).map((event) => event.event_id)
+      this.logger.warn(`Event outbox dropped ${dropped.length} unacked event(s) older than 24h: ${dropped.join(', ')}`)
+      this.compact(live)
+    }
     return live
   }
 
@@ -73,7 +77,26 @@ export class EventOutbox {
     !('_acked' in line) && !this.acked.has(line.event_id)
   )): void {
     const content = events.map((event) => JSON.stringify(event)).join('\n')
-    fs.writeFileSync(this.filePath, content ? `${content}\n` : '', 'utf8')
+    // Write-then-rename: a crash mid-write must not truncate the only copy of unacked events.
+    const tmp = `${this.filePath}.tmp`
+    try {
+      // fsync before rename: NTFS may commit the rename before the data, and a
+      // booth losing power then would leave an empty outbox.
+      const fd = fs.openSync(tmp, 'w')
+      try {
+        fs.writeSync(fd, content ? `${content}\n` : '', null, 'utf8')
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      fs.renameSync(tmp, this.filePath)
+    } catch (err) {
+      // An antivirus or indexer holding the file makes rename throw EPERM/EBUSY on
+      // Windows. The original file is intact and the acked set is kept, so the
+      // next ack retries the compaction; nothing is lost by skipping this one.
+      this.logger.warn(`Event outbox compaction skipped: ${(err as Error).message}`)
+      return
+    }
     this.acked.clear()
     this.ackLines = 0
   }

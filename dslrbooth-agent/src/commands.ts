@@ -41,6 +41,12 @@ export interface CommandDeps {
    * decide whether a local session happened.
    */
   getLocalSessionGeneration(): number
+  /**
+   * Changes on every stop and every socket status change, so a reading taken
+   * when the command arrived detects a drop even after a quick reconnect: the
+   * server has requeued that dispatch by then, so the loop must stop polling.
+   */
+  getConnectionGeneration(): number
   readyPollMs: number
   readyRetryTotalMs: number
   now?(): number
@@ -54,6 +60,9 @@ export interface CommandDeps {
  * dispatch.
  */
 export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) => Promise<boolean> {
+  // One start_session at a time: a second one would overwrite activeJobId and
+  // race the first on the same booth.
+  let inFlight = false
   return async function handle(msg: CommandMessage): Promise<boolean> {
     if (msg.type !== 'command') return false
 
@@ -69,6 +78,22 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
 
     deps.logger.info(`Command received: start_session (mode=${mode}, jobId=${jobId || 'unknown'})`)
 
+    if (inFlight) {
+      const errorMessage = 'busy: a start_session is already in progress'
+      deps.logger.warn(errorMessage)
+      deps.send({ type: 'ack', jobId, ok: false, errorMessage })
+      return true
+    }
+    inFlight = true
+    try {
+      return await startSession(jobId, mode)
+    } finally {
+      inFlight = false
+    }
+  }
+
+  async function startSession(jobId: string | undefined, mode: string): Promise<true> {
+
     // AGT-08 (P12-LOCAL-START-EQUALITY): snapshot the local-session generation
     // HERE, on entry to the validated start_session branch and BEFORE the first
     // await. Any `session_start` the Agent sees after this line, whenever it
@@ -83,11 +108,20 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // timestamp EARLIER than that reading and slipped past both `>` and `>=`.
     // Snapshotting before the await is what catches it, so this line must stay
     // above `closeDisplay()`.
+    const connectionAtEntry = deps.getConnectionGeneration()
+    const connectionChanged = (): boolean => deps.getConnectionGeneration() !== connectionAtEntry
     const generationAtEntry = deps.getLocalSessionGeneration()
     const localSessionStartedSince = (): boolean => deps.getLocalSessionGeneration() !== generationAtEntry
     const abortForLocalSession = (): true => {
       deps.setActiveJobId(undefined)
       const errorMessage = 'a local session started while waiting for the start screen'
+      deps.logger.warn(errorMessage)
+      deps.send({ type: 'ack', jobId, ok: false, errorMessage })
+      return true
+    }
+    const abortForInactive = (): true => {
+      deps.setActiveJobId(undefined)
+      const errorMessage = 'agent stopped or disconnected while waiting for the start screen'
       deps.logger.warn(errorMessage)
       deps.send({ type: 'ack', jobId, ok: false, errorMessage })
       return true
@@ -112,6 +146,7 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // A local session that began while the display window was closing must stop
     // the command BEFORE it touches the booth, not after one wasted call.
     if (localSessionStartedSince()) return abortForLocalSession()
+    if (connectionChanged()) return abortForInactive()
     let result = await deps.dslrBooth.startSession(mode)
 
     while (!result.isSuccessful && /not on the start screen/i.test(result.errorMessage ?? '')) {
@@ -124,6 +159,7 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
       // more command to the booth. It reads the same generation counter AGT-08
       // builds in agent.ts, so it is not a second mechanism.
       if (localSessionStartedSince()) return abortForLocalSession()
+      if (connectionChanged()) return abortForInactive()
       result = await deps.dslrBooth.startSession(mode)
     }
 

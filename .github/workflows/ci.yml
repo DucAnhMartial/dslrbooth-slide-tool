@@ -74,6 +74,11 @@ jobs:
       - name: Kiểm tra kiểu
         run: npm run typecheck
 
+      # Một số test kiểm tra kết quả build (dist/: preload, packaging), nên phải
+      # build trước — không có bước này 11 test đỏ trên máy sạch.
+      - name: Build
+        run: npm run build
+
       - name: Test
         run: npm test
 

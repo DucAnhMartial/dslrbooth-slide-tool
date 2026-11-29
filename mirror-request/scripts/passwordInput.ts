@@ -22,7 +22,7 @@ export interface PasswordStream extends NodeJS.ReadableStream {
 
 /**
  * Resolves with the first line, minus its terminator. Rejects on an empty
- * line or a stream that closes without one.
+ * line, a stream that closes without one, or Ctrl-C / Ctrl-D at a raw TTY.
  *
  * The empty-line rejection is not politeness. Hashing `''` yields a perfectly
  * well-formed `CMS_PASSWORD_HASH` that any empty form submission satisfies,
@@ -65,11 +65,17 @@ export function readPasswordFrom(stream: PasswordStream): Promise<string> {
 
     const onData = (chunk: Buffer | string): void => {
       buffer += chunk.toString();
-      const breakAt = buffer.indexOf('\n');
+      // Raw mode has no line discipline: Enter arrives as a bare CR, and
+      // Ctrl-C / Ctrl-D arrive as bytes instead of signals. Stopping at the
+      // first CR also strips a CRLF terminator — an operator pasting from a
+      // Windows editor must not get a hash of "password\r".
+      const breakAt = buffer.search(/[\r\n\x03\x04]/);
       if (breakAt < 0) return;
-      // Strip LF, and the CR of a CRLF terminator — an operator pasting from
-      // a Windows editor must not get a hash of "password\r".
-      finish(buffer.slice(0, breakAt).replace(/\r$/, ''));
+      if (buffer[breakAt] === '\x03' || buffer[breakAt] === '\x04') {
+        onError(new Error('Password entry cancelled — nothing was hashed.'));
+        return;
+      }
+      finish(buffer.slice(0, breakAt));
     };
 
     const onEnd = (): void => {
@@ -82,6 +88,7 @@ export function readPasswordFrom(stream: PasswordStream): Promise<string> {
       if (settled) return;
       settled = true;
       restore();
+      stream.removeListener('data', onData);
       reject(err);
     };
 

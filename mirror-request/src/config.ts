@@ -79,12 +79,6 @@ export function loadConfig(): EnvConfig {
     return n;
   };
 
-  const toBool = (key: string, fallback: boolean): boolean => {
-    const val = get(key);
-    if (val === undefined) return fallback;
-    return val === 'true' || val === '1';
-  };
-
   const toCSV = (key: string, fallback: string[]): string[] => {
     const val = get(key);
     if (!val) return fallback;
@@ -109,8 +103,8 @@ export function loadConfig(): EnvConfig {
   // still unset.
   required('CMS_USERNAME', 'replace-with-cms-username');
   required('CMS_PASSWORD_HASH', 'replace-with-cms-password-hash');
-  // Delivery is handled by the optional photo webhook. SMTP/Twilio settings
-  // remain in the config type for backwards compatibility but are not needed.
+  // Delivery is handled by the optional photo webhook; there are no SMTP or
+  // Twilio settings (old .env files may still carry them — they are ignored).
 
   // D-09: "Production requires both controls [HMAC + IP allow-list]; other
   // environments may configure them." Chosen mechanism: NODE_ENV === 'production'
@@ -199,7 +193,7 @@ export function loadConfig(): EnvConfig {
     PHOTO_STORE_DIR: get('PHOTO_STORE_DIR') ?? './data/photos',
     // 5 MiB, the same number as CMS_UPLOAD_MAX_BYTES. It is an INFERENCE from
     // two measured photos (314 KB in the header of display/imageUrlResolver.ts,
-    // 522164 bytes in notifications/resolveImageUrl.ts), not from a
+    // 522164 bytes in the since-merged notifications resolver), not from a
     // distribution: a different layout or resolution could produce a larger
     // legitimate file. That is why it is a key and not a constant, and why a
     // refusal for this reason is logged as `too_large` and nothing else.
@@ -218,15 +212,6 @@ export function loadConfig(): EnvConfig {
     DB_PASSWORD: get('DB_PASSWORD') ?? '',
     DB_POLL_INTERVAL_MS: toNum('DB_POLL_INTERVAL_MS', 3000),
     DB_POLL_BATCH_SIZE:  toNum('DB_POLL_BATCH_SIZE', 50),
-    SMTP_HOST: get('SMTP_HOST') ?? 'smtp.example.com',
-    SMTP_PORT: toNum('SMTP_PORT', 587),
-    SMTP_SECURE: toBool('SMTP_SECURE', false),
-    SMTP_USER: get('SMTP_USER') ?? 'no-reply@example.com',
-    SMTP_PASS: get('SMTP_PASS') ?? '',
-    EMAIL_FROM: get('EMAIL_FROM') ?? 'Photo Booth <no-reply@example.com>',
-    TWILIO_ACCOUNT_SID: get('TWILIO_ACCOUNT_SID') ?? '',
-    TWILIO_AUTH_TOKEN: get('TWILIO_AUTH_TOKEN') ?? '',
-    TWILIO_FROM_NUMBER: get('TWILIO_FROM_NUMBER') ?? '+15550000000',
     SESSION_TIMEOUT_MS:       toNum('SESSION_TIMEOUT_MS',  300_000),
     NEXT_GUEST_COUNTDOWN_MS:  toNum('NEXT_GUEST_COUNTDOWN_MS', 7000),
     SESSION_MAX_RETRIES:      toNum('SESSION_MAX_RETRIES', 2),

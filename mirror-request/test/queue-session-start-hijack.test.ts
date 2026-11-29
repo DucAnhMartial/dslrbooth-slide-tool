@@ -92,7 +92,6 @@ function buildStore(jobIds: string[] = ['job-1', 'job-2']) {
     setBoothState: (state: string) => { booth = state; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     setBoothBusy: (jobId?: string | null) => { booth = 'BUSY'; currentJobId = jobId ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: vi.fn(() => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; }),
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (jobId: string | null) => { currentJobId = jobId ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),

@@ -14,7 +14,12 @@ const CONFIG = { SESSION_TIMEOUT_MS: 30_000, NEXT_GUEST_COUNTDOWN_MS: 7_000, SES
 
 function buildStore(queued: Array<{ id: string }>) {
   let booth = 'IDLE';
+  // onAgentAck only applies to the bound job in an ack-able status, so the
+  // fake tracks both the way setBoothBusy()/updateJobStatus() write them.
+  let boundJobId: string | undefined;
+  const statuses: Record<string, string> = {};
   const updateJobStatus = vi.fn((id: string, status: string) => {
+    statuses[id] = status;
     if (status === 'dispatched') {
       const idx = queued.findIndex(job => job.id === id);
       if (idx >= 0) queued.splice(idx, 1);
@@ -30,18 +35,17 @@ function buildStore(queued: Array<{ id: string }>) {
   const store = {
     getBoothState: () => booth,
     getNextQueuedJob: () => queued[0],
-    setBoothState: (state: string) => { booth = state; },
-    setBoothBusy: () => { booth = 'BUSY'; },
-    setBoothIdle: () => { booth = 'IDLE'; },
-    setBoothTimeout: () => { booth = 'IDLE'; },
+    setBoothState: (state: string) => { booth = state; boundJobId = undefined; },
+    setBoothBusy: (jobId?: string | null) => { booth = 'BUSY'; boundJobId = jobId ?? undefined; },
+    setBoothIdle: () => { booth = 'IDLE'; boundJobId = undefined; },
     updateJobStatus,
     getQueuedGuestSummaries: () =>
       queued.map((job, index) => ({ jobId: job.id, name: `Guest ${job.id}`, position: index + 1 })),
     getQueueLength: () => queued.length,
     completeJob: () => false,
-    getBoothCurrentJobId: () => undefined,
-    setBoothCurrentJob: () => {},
-    getJob: () => undefined,
+    getBoothCurrentJobId: () => boundJobId,
+    setBoothCurrentJob: (jobId: string | null) => { boundJobId = jobId ?? undefined; },
+    getJob: (id: string) => (statuses[id] ? { id, status: statuses[id] } : undefined),
     getJobRegistration: () => undefined,
     requeueWithRetry,
     failJob,
@@ -302,8 +306,14 @@ describe('QueueService — an Agent NAK counts against the same retry budget (BT
     vi.advanceTimersByTime(250);
     vi.advanceTimersByTime(CONFIG.NEXT_GUEST_COUNTDOWN_MS); // dispatch job-a
 
+    // Each NAK answers its own dispatch; a second NAK for the same dispatch
+    // would be a late replay and is ignored.
     service.onAgentAck('job-a', false, 'nak-1');
+    store.updateJobStatus('job-a', 'dispatched', 'dispatched_at', Date.now());
+    store.setBoothBusy('job-a');
     service.onAgentAck('job-a', false, 'nak-2');
+    store.updateJobStatus('job-a', 'dispatched', 'dispatched_at', Date.now());
+    store.setBoothBusy('job-a');
     service.onAgentAck('job-a', false, 'nak-3');
 
     expect(requeueWithRetry).toHaveBeenCalledTimes(3);

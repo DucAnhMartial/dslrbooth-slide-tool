@@ -429,8 +429,8 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
       registered_at: new Date().toISOString(),
     });
     store.enqueueJob({ id: JOB_ID, queued_at: Date.now() });
-    store.openPendingPrint({
-      jobId: JOB_ID,
+    store.openOrOverwritePendingPrint({
+      attemptNo: 1, jobId: JOB_ID,
       compositePath: 'C:\\dslrBooth\\Test_event\\Prints\\20260812_131547_837_1x.jpg',
       openedAt: Date.now() - 60_000,
       expiresAt: Date.now() + 60_000,
@@ -458,7 +458,7 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // `justCaptured` hero moment) now waits for one of the finalize gate's
     // three doors. `session_start` opens the attempt exactly as a real
     // dslrBooth session would, and the approving `printing` — whose composite
-    // stem matches the slot `openPendingPrint()` opened above — is what
+    // stem matches the slot `openOrOverwritePendingPrint()` opened above — is what
     // finalizes it, all driven over the same authenticated Agent socket
     // production uses, per this file's own "no direct store manipulation for
     // the thing under test" discipline.

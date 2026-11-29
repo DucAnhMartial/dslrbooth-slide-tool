@@ -82,8 +82,8 @@ export async function seedRegistrationsCursor(
     return { cursor: previous, previous, skipped: true };
   }
 
-  // Lazy require, matching dbPoller.ts:44 and viewHealthProbe.ts:89 — this
-  // script owns its own short-lived pool and closes it in the finally below;
+  // Lazy require (dbPoller.ts and viewHealthProbe.ts now import statically) —
+  // this script owns its own short-lived pool and closes it in the finally below;
   // it never touches DBPoller's or ViewHealthProbe's pool.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const mysql = require('mysql2/promise');

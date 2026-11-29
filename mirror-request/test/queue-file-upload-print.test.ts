@@ -99,7 +99,6 @@ function buildStore(currentJobId: string | undefined = JOB, pending: PendingSeed
     getNextQueuedJob: () => undefined,
     setBoothBusy: (jobId?: string | null) => { booth = 'BUSY'; boundJobId = jobId ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { booth = 'IDLE'; boundJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: () => { booth = 'IDLE'; boundJobId = undefined; attemptOpen = false; attemptNo = 0; },
     getBoothCurrentJobId: () => boundJobId,
     setBoothCurrentJob: (jobId: string | null) => { boundJobId = jobId ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),

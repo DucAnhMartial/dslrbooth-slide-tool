@@ -61,4 +61,51 @@ describe('EventOutbox', () => {
     expect(outbox.pending().map((item) => item.event_id)).toEqual(['one', 'two'])
     expect(logger.warn).toHaveBeenCalled()
   })
+
+  it('warns with the count and event_ids of events dropped for age', () => {
+    const outbox = new EventOutbox(file, logger, () => now)
+    outbox.append(event('expired-1', now - 24 * 60 * 60 * 1000 - 1))
+    outbox.append(event('expired-2', now - 25 * 60 * 60 * 1000))
+    outbox.append(event('live'))
+    outbox.pending()
+    const warns = vi.mocked(logger.warn).mock.calls.map((c) => String(c[0]))
+    expect(warns.some((w) => w.includes('2') && w.includes('expired-1') && w.includes('expired-2'))).toBe(true)
+  })
+
+  it('survives a rename refused by a file lock: no throw, a warning, nothing lost, acks kept', () => {
+    const outbox = new EventOutbox(file, logger, () => now)
+    for (let index = 0; index < 101; index++) outbox.append(event(`evt-${index}`))
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    })
+    try {
+      expect(() => {
+        for (let index = 0; index < 100; index++) outbox.markAcked(`evt-${index}`)
+      }).not.toThrow()
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('compaction'))
+      expect(outbox.pending().map((item) => item.event_id)).toEqual(['evt-100'])
+      expect(new EventOutbox(file, logger, () => now).pending().map((item) => item.event_id)).toEqual(['evt-100'])
+    } finally {
+      rename.mockRestore()
+    }
+  })
+
+  it('compacts via a temp file and rename, never rewriting the outbox in place', () => {
+    const outbox = new EventOutbox(file, logger, () => now)
+    for (let index = 0; index < 101; index++) outbox.append(event(`evt-${index}`))
+    const write = vi.spyOn(fs, 'writeFileSync')
+    const rename = vi.spyOn(fs, 'renameSync')
+    try {
+      for (let index = 0; index < 100; index++) outbox.markAcked(`evt-${index}`)
+      // appendFileSync delegates to writeFileSync with flag 'a'; only truncating writes matter here.
+      const inPlace = write.mock.calls.filter((c) => c[0] === file && (c[2] as { flag?: string } | undefined)?.flag !== 'a')
+      expect(inPlace).toEqual([])
+      expect(rename).toHaveBeenCalledWith(`${file}.tmp`, file)
+      expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+      expect(new EventOutbox(file, logger, () => now).pending().map((item) => item.event_id)).toEqual(['evt-100'])
+    } finally {
+      write.mockRestore()
+      rename.mockRestore()
+    }
+  })
 })

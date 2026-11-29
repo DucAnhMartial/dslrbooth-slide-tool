@@ -1376,7 +1376,7 @@ export class LocalStore {
   // line (getNextQueuedJob() orders by queued_at ASC).
   requeueWithRetry(jobId: string): { retries: number } {
     this.db.prepare(
-      "UPDATE queue_job SET status = 'queued', retries = retries + 1 WHERE id = ?"
+      "UPDATE queue_job SET status = 'queued', retries = retries + 1 WHERE id = ? AND status IN ('dispatched','in_progress')"
     ).run(jobId);
     const row = this.db.prepare('SELECT retries FROM queue_job WHERE id = ?').get(jobId) as { retries: number } | undefined;
     return { retries: row?.retries ?? 0 };
@@ -1394,12 +1394,14 @@ export class LocalStore {
   // different at the call site is what keeps the D-01 contrast visible in
   // the code.
   requeueNoRetry(jobId: string): void {
-    this.db.prepare("UPDATE queue_job SET status = 'queued' WHERE id = ?").run(jobId);
+    this.db.prepare("UPDATE queue_job SET status = 'queued' WHERE id = ? AND status IN ('dispatched','in_progress')").run(jobId);
   }
 
   failJob(jobId: string, stallReason: string): void {
     this.db.prepare(
-      "UPDATE queue_job SET status = 'failed', stall_reason = ? WHERE id = ?"
+      // 'queued' too: handleStall() fails a job right after requeueWithRetry()
+      // has put it back to queued. Terminal rows are never moved.
+      "UPDATE queue_job SET status = 'failed', stall_reason = ? WHERE id = ? AND status IN ('queued','dispatched','in_progress')"
     ).run(stallReason, jobId);
   }
 
@@ -1445,6 +1447,11 @@ export class LocalStore {
   countWebhookIds(): number {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM webhook_replay').get() as { n: number };
     return Number(row.n);
+  }
+
+  /** Runs fn in one SQLite transaction; a throw rolls back every write fn made. */
+  inTransaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
   }
 
   /** Records an Agent event atomically and reports whether this delivery is new. */
@@ -1579,7 +1586,7 @@ export class LocalStore {
   // left out of the column list silently reverts to its default. Every
   // writer below names current_job_id explicitly rather than relying on
   // that side effect — and, since D11-01 (phase 11), names attempt_open and
-  // attempt_no too, writing 0 for both in every one of these four: a booth
+  // attempt_no too, writing 0 for both in every one of these three: a booth
   // being announced, dispatched, released or timed out has no open attempt
   // and no attempt history. setBoothCurrentJob() below is the one exception
   // — it is an UPDATE, not an INSERT OR REPLACE, and must NOT touch them.
@@ -1602,11 +1609,6 @@ export class LocalStore {
   // booth next starts their own attempt count at zero.
   setBoothIdle(): void {
     this.db.prepare("INSERT OR REPLACE INTO booth_state (id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (1, 'IDLE', ?, NULL, 0, 0)").run(new Date().toISOString());
-  }
-
-  setBoothTimeout(reason: string): void {
-    this.db.prepare("INSERT OR REPLACE INTO booth_state (id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (1, 'IDLE', ?, NULL, 0, 0)").run(new Date().toISOString());
-    logger.warn(`Booth timeout reset: ${reason}`);
   }
 
   // D11-01 (phase 11): the persisted attempt flag and counter, read together
@@ -2093,21 +2095,6 @@ export class LocalStore {
   // mid-session is a documented event in this project's history: the fact
   // that a photo is owed must survive one.
   //
-  // ON CONFLICT(jobId) DO NOTHING, not an upsert. dslrBooth delivers the
-  // composite twice per session (processing_start then printing, both naming
-  // the same file), so the completion path fires twice — RESEARCH.md's
-  // Pitfall 2. This clause IS the idempotency guarantee that exactly one slot
-  // is opened; turning it into an upsert would let the second fire silently
-  // extend the first slot's deadline and reset its composite path.
-  openPendingPrint(entry: { jobId: string; compositePath: string; openedAt: number; expiresAt: number }): boolean {
-    const result = this.db.prepare(`
-      INSERT INTO pending_print (jobId, composite_path, status, opened_at, expires_at, resolved_at, updated_at)
-      VALUES (?, ?, 'awaiting', ?, ?, NULL, ?)
-      ON CONFLICT(jobId) DO NOTHING
-    `).run(entry.jobId, entry.compositePath, entry.openedAt, entry.expiresAt, new Date().toISOString());
-    return result.changes === 1;
-  }
-
   // Deliberately unfiltered by status. The caller needs all three answers —
   // 'awaiting', 'expired', and "no row at all" — because that three-way
   // distinction is exactly what keeps D-04 and D-11 apart at the resolution
@@ -2143,19 +2130,17 @@ export class LocalStore {
       : undefined;
   }
 
-  // D11-02 (phase 11): the retake-aware sibling of openPendingPrint() above,
-  // NOT a change to that method's semantics — its ON CONFLICT DO NOTHING stays
-  // load-bearing for the double-fire case (same composite path re-arriving).
-  // This one is called from processing_start instead, and tells apart the two
-  // situations a second processing_start can mean:
+  // D11-02 (phase 11): the one way a pending_print slot is opened. Called from
+  // processing_start, it tells apart the two situations a second
+  // processing_start can mean:
   //   - a genuinely new attempt (the composite path differs) → overwrite the
   //     slot with the new attempt's composite/attempt_no/deadline, and clear
   //     the discarded attempt's photo_url/approval so a later grace expiry
   //     can never send a rejected attempt's URL (the "never send a discarded
   //     attempt's URL" prohibition);
   //   - the double-fire of the SAME attempt's processing_start/printing pair
-  //     (composite path unchanged) → do nothing, matching openPendingPrint's
-  //     DO-NOTHING guarantee.
+  //     (composite path unchanged) → do nothing, so the second fire can never
+  //     extend the first slot's deadline (RESEARCH.md Pitfall 2).
   // Read-then-branch in application code, deliberately, over a single ON
   // CONFLICT ... WHERE clause: the three-way outcome report below (opened vs.
   // overwritten vs. unchanged) is what lets the caller log exactly which one

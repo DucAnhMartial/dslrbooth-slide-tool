@@ -1,9 +1,19 @@
 import { getStore, type LocalStore } from '../state/localStore';
 import { getConfig } from '../config';
 import { labelLogger } from '../logging/logger';
-import { resolveDisplayableImageUrl } from './resolveImageUrl';
+import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 
 const config = getConfig();
+
+const DIRECT_IMAGE_PATH = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
+
+function pathnameOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return '';
+  }
+}
 
 // Exported so tests can spy on the exact instance this module logs through,
 // matching queueService.ts's queueLogger convention.
@@ -147,13 +157,14 @@ export class NotificationService {
       // at delivery time rather than at enqueue time, so a transient outage at
       // the share host is retried by this same sweeper instead of being baked
       // into the stored record; the record keeps the booth's own URL, which is
-      // the honest account of what the booth said. Never throws and never
-      // returns empty — see resolveImageUrl.ts.
-      const resolved = await resolveDisplayableImageUrl(row.photoUrl, {
-        timeoutMs: this.fetchTimeoutMs,
-      });
-      if (resolved.warning) {
-        notifyLogger.warn(`Image resolve for ${row.jobId}: ${resolved.warning}; sending the booth's own URL`);
+      // the honest account of what the booth said. Same resolver (and SSRF
+      // guard) as the room screen; a URL that already names an image file
+      // needs no network call, and a failure sends the booth's own URL.
+      let photoUrl = row.photoUrl;
+      if (!DIRECT_IMAGE_PATH.test(pathnameOf(photoUrl))) {
+        const direct = await resolveDirectImageUrl(photoUrl, { timeoutMs: this.fetchTimeoutMs });
+        if (direct) photoUrl = direct;
+        else notifyLogger.warn(`Image resolve for ${row.jobId} failed; sending the booth's own URL`);
       }
 
       // Exactly the five keys the slideshow needs: the receiver performs no
@@ -163,7 +174,7 @@ export class NotificationService {
       const payload = {
         jobId: row.jobId,
         guestName: registration.name,
-        photoUrl: resolved.url,
+        photoUrl,
         timestamp: new Date().toISOString(),
         mode: registration.mode,
       };

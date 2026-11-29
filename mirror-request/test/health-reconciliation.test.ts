@@ -123,7 +123,7 @@ function seedResolvedPrint(
   withPhotoUrl: boolean,
   approvedBy: 'printing' | 'grace' | 'operator' = 'grace',
 ): void {
-  store.openPendingPrint({ jobId, compositePath: `C:\\x\\${jobId}.png`, openedAt: resolvedAt - 10, expiresAt: resolvedAt + 1_000 });
+  store.openOrOverwritePendingPrint({ attemptNo: 1, jobId, compositePath: `C:\\x\\${jobId}.png`, openedAt: resolvedAt - 10, expiresAt: resolvedAt + 1_000 });
   expect(store.markPendingPrintFinalized(jobId, approvedBy, resolvedAt).matched).toBe(true);
   if (withPhotoUrl) {
     expect(store.setPendingPrintPhotoUrl(jobId, `https://cdn.example.invalid/${jobId}.jpg`)).toBe(true);

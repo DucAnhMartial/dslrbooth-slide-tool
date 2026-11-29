@@ -6,8 +6,8 @@ import path from 'path'
  *
  * Per 10-CONTEXT's explicit instruction, this does NOT re-plumb the logger:
  * it reads the exact file `logging/logger.ts`'s `DailyRotateFile` transport
- * already writes (`${logDir}/app-<YYYY-MM-DD>.log`, `datePattern:
- * 'YYYY-MM-DD'`, `maxSize: '10m'`), and nothing here changes what winston
+ * already writes (`${logDir}/app-<YYYY-MM-DD>.log`, then `.log.1`, `.log.2`…
+ * once `maxSize: '10m'` rotates; `datePattern: 'YYYY-MM-DD'`), and nothing here changes what winston
  * does. No import of `electron` — vitest must be able to drive `poll()`
  * directly, without waiting on a real timer.
  *
@@ -70,6 +70,32 @@ function formatDate(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+/**
+ * The file winston is writing to today. `maxSize` rotation (file-stream-rotator)
+ * continues the day in `app-DATE.log.1`, `.log.2`, … and `zippedArchive` gzips
+ * the finished one, so the live file is the highest-numbered plain one.
+ */
+function newestFileName(dir: string, baseName: string): string {
+  let best = baseName
+  let bestN = -1
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return baseName
+  }
+  for (const name of names) {
+    if (!name.startsWith(baseName)) continue
+    const rest = name.slice(baseName.length)
+    const n = rest === '' ? 0 : /^\.\d+$/.test(rest) ? Number(rest.slice(1)) : -1
+    if (n > bestN) {
+      best = name
+      bestN = n
+    }
+  }
+  return best
+}
+
 function maskLine(line: string, secretValues: string[]): string {
   let masked = line
   for (const secret of secretValues) {
@@ -98,11 +124,12 @@ export function createLogTail(options: LogTailOptions): LogTail {
 
   function poll(): void {
     const dir = resolveLogDir()
-    const fileName = `app-${formatDate(clock.now())}.log`
+    const fileName = newestFileName(dir, `app-${formatDate(clock.now())}.log`)
     const filePath = path.join(dir, fileName)
 
     if (fileName !== currentFileName) {
-      // A new day's file — follow it, starting from its own beginning.
+      // A new day's file, or the next size-rotated one — follow it from its
+      // own beginning.
       currentFileName = fileName
       offset = 0
       partial = ''
@@ -117,8 +144,8 @@ export function createLogTail(options: LogTailOptions): LogTail {
     }
 
     if (stat.size < offset) {
-      // Shorter than our offset: this is what the size cap's roll looks like
-      // from here. Start over from the beginning rather than emitting
+      // Shorter than our offset: the file was truncated or replaced under
+      // the same name. Start over from the beginning rather than emitting
       // nothing forever.
       offset = 0
       partial = ''

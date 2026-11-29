@@ -46,7 +46,7 @@ import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loop
 // D-01 — nothing here reaches a third party. Both receivers bind 127.0.0.1 on
 // an ephemeral port; installLoopbackOnlyFetch() refuses any other host and the
 // run must end with blockedCount === 0; every photoUrl in the store ends in
-// `.jpg` so resolveDisplayableImageUrl() forms no request; the store is a file
+// `.jpg` so the image-resolve step forms no request; the store is a file
 // under os.tmpdir(); the pool is injected (CLAUDE.md: never the real backend
 // DB); and a webhook URL reaches NotificationService only as its explicit third
 // constructor argument.

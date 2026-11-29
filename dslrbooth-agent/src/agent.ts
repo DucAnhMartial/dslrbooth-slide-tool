@@ -105,6 +105,8 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   // of `config` or `live`, so there is no path by which the WS token or the
   // dslrBooth password could ride along.
   let socketState: 'connected' | 'disconnected' = 'disconnected'
+  // Bumped on every stop and socket status change; see CommandDeps.getConnectionGeneration.
+  let connectionGeneration = 0
   let dslrBoothReachable: 'unknown' | 'reachable' | 'unreachable' = 'unknown'
   let lastEventAt: number | null = null
   // AGT-08: counts local `session_start` triggers. Relay bookkeeping for the
@@ -170,6 +172,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     closeDisplay: () => closeDisplayWindow(logger),
     setActiveJobId: (jobId) => { activeJobId = jobId },
     getLocalSessionGeneration: () => localSessionGeneration,
+    getConnectionGeneration: () => connectionGeneration,
     readyPollMs: config.readyPollMs ?? 2_000,
     readyRetryTotalMs: config.readyRetryTotalMs ?? 45_000,
   })
@@ -180,6 +183,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
   ws.onStatusChange((status) => {
     logger.info(`WebSocket status: ${status}`)
     socketState = status
+    connectionGeneration += 1
     notifyStatusSubscribers()
     if (status === 'connected') {
       requestConfig((payload) => { ws.send(payload) })
@@ -328,6 +332,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
       // `onStatusChange` never fires here — this is the one place that must
       // set it directly.
       socketState = 'disconnected'
+      connectionGeneration += 1
       await closeDisplayWindow(logger)
       if (triggerServer) {
         await triggerServer.close()

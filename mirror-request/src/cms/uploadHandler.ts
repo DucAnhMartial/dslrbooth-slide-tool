@@ -369,6 +369,10 @@ export function serveUploadedAsset(uploadDir: string): RequestHandler {
     res.setHeader('Content-Type', ALLOWED_TYPES[kind]);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Length', String(stat.size));
-    fs.createReadStream(resolved).pipe(res);
+    // The file can vanish between stat and open; headers are already set, so
+    // tear the connection down instead of letting the error crash the process.
+    fs.createReadStream(resolved)
+      .on('error', () => res.destroy())
+      .pipe(res);
   };
 }

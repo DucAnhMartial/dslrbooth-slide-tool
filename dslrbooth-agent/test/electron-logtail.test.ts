@@ -128,6 +128,44 @@ describe('when the file shrinks, the tail restarts from the beginning rather tha
   })
 })
 
+describe('when maxSize rotates the day into numbered files, the tail follows the newest one', () => {
+  // file-stream-rotator names size rotations `app-DATE.log`, `app-DATE.log.1`,
+  // `app-DATE.log.2`…, and zippedArchive turns the finished one into `.gz`.
+  it('moves from app-DATE.log to app-DATE.log.1, then .log.2, ignoring .gz archives', () => {
+    const dir = makeTmpDir()
+    const clock = makeClock(new Date(2026, 0, 15, 10, 0, 0))
+    const base = path.join(dir, dateFileName(clock.now()))
+    fs.writeFileSync(base, 'before the roll\n')
+
+    const emitted: string[] = []
+    const tail = createLogTail({ resolveLogDir: () => dir, emit: (l) => emitted.push(l), clock })
+    tail.poll()
+
+    fs.writeFileSync(`${base}.gz`, 'not text')
+    fs.rmSync(base)
+    fs.writeFileSync(`${base}.1`, 'in file one\n')
+    tail.poll()
+
+    fs.writeFileSync(`${base}.2`, 'in file two\n')
+    fs.appendFileSync(base + '.10.gz', 'x')
+    tail.poll()
+
+    expect(emitted).toEqual(['before the roll', 'in file one', 'in file two'])
+  })
+
+  it('picks .log.10 over .log.9 (numeric, not lexical)', () => {
+    const dir = makeTmpDir()
+    const clock = makeClock(new Date(2026, 0, 15, 10, 0, 0))
+    const base = path.join(dir, dateFileName(clock.now()))
+    fs.writeFileSync(`${base}.9`, 'nine\n')
+    fs.writeFileSync(`${base}.10`, 'ten\n')
+
+    const emitted: string[] = []
+    createLogTail({ resolveLogDir: () => dir, emit: (l) => emitted.push(l), clock }).poll()
+    expect(emitted).toEqual(['ten'])
+  })
+})
+
 describe('when the directory or file does not exist yet, the tail waits quietly', () => {
   it('does not throw, and starts emitting once the file appears', () => {
     const dir = makeTmpDir()

@@ -49,8 +49,20 @@ const hero=document.querySelector('#hero'),state=document.querySelector('#state'
 export function createTriggerServer(config: TriggerServerConfig, logger: Logger) {
   const app = express()
   let displayState: AgentDisplayState = { phase: 'idle', guestName: null, endsAt: null, queueLength: 0, upNext: [] }
-  app.use(express.urlencoded({ extended: true }))
-  app.use(express.json())
+  // Loopback bind does not stop a web page in the booth PC's browser: it can
+  // hit 127.0.0.1 cross-site (CSRF) or via a rebound DNS name. dslrBooth's
+  // HTTP client sends a loopback Host and no Sec-Fetch-* header; the launcher's
+  // /display window sends `none`, its own polling `same-origin`.
+  const allowedHosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`])
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const site = req.headers['sec-fetch-site']
+    if (!allowedHosts.has((req.headers.host ?? '').toLowerCase()) || (site !== undefined && site !== 'same-origin' && site !== 'none')) {
+      logger.warn(`Trigger server rejected ${req.method} ${req.path} (host=${req.headers.host}, sec-fetch-site=${site})`)
+      res.sendStatus(403)
+      return
+    }
+    next()
+  })
 
   // Always return 200 immediately - dslrBooth expects this
   app.get('/dslrbooth-event', (req: Request, res: Response) => {

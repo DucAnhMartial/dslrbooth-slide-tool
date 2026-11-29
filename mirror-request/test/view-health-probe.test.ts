@@ -11,10 +11,9 @@ import { NAME_AUDIT_CURSOR_KEY, nameSourceWarnings } from '../src/ops/nameSource
 import { NAME_SOURCE_VALUES } from '../src/ops/registrationsViewSql';
 import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loopbackOnlyFetch';
 
-// Same rationale as test/db-poller.test.ts:11-22 — a naive `vi.mock` does not
-// intercept `viewHealthProbe.ts`'s lazy `require('mysql2/promise')` call, so
-// we spy on the real, already-installed module object's `createPool` export
-// via `createRequire`, exactly as db-poller.test.ts does.
+// Same rationale as test/db-poller.test.ts's header: we spy on the real CJS
+// module object's `createPool`, which `viewHealthProbe.ts`'s default import
+// reads at call time.
 const nodeRequire = createRequire(import.meta.url);
 const mysql2Promise = nodeRequire('mysql2/promise');
 
@@ -48,7 +47,6 @@ describe('ViewHealthProbe — two failure classes, one alert channel, never fata
   let releaseMock: ReturnType<typeof vi.fn>;
   let endMock: ReturnType<typeof vi.fn>;
   let getConnectionMock: ReturnType<typeof vi.fn>;
-  let createPoolMock: ReturnType<typeof vi.spyOn>;
   let errorSpy: ReturnType<typeof vi.spyOn>;
   let warnSpy: ReturnType<typeof vi.spyOn>;
   let alertMock: ReturnType<typeof vi.fn>;
@@ -64,7 +62,7 @@ describe('ViewHealthProbe — two failure classes, one alert channel, never fata
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
       getConnection: getConnectionMock,
       end: endMock,
     });
@@ -531,7 +529,6 @@ describe('ViewHealthProbe — D-05 name-source audit, driven by the probe cadenc
   let releaseMock: ReturnType<typeof vi.fn>;
   let endMock: ReturnType<typeof vi.fn>;
   let getConnectionMock: ReturnType<typeof vi.fn>;
-  let createPoolMock: ReturnType<typeof vi.spyOn>;
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
   const dbConfig = { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' };
@@ -556,7 +553,7 @@ describe('ViewHealthProbe — D-05 name-source audit, driven by the probe cadenc
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
       getConnection: getConnectionMock,
       end: endMock,
     });
@@ -650,7 +647,7 @@ describe('ViewHealthProbe — D-05 name-source audit, driven by the probe cadenc
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({ getConnection: getConnectionMock, end: endMock });
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({ getConnection: getConnectionMock, end: endMock });
 
     const probe = await makeProbe(); // cycle 1: health query rejects
 
@@ -672,7 +669,7 @@ describe('ViewHealthProbe — D-05 name-source audit, driven by the probe cadenc
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({ getConnection: getConnectionMock, end: endMock });
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({ getConnection: getConnectionMock, end: endMock });
 
     const probe = await makeProbe(); // cycle 1 already produced one audit-failure warn
     warnSpy.mockClear();

@@ -173,8 +173,6 @@ không bao giờ là mật khẩu thô.
 | Nhóm | Khoá |
 |---|---|
 | MySQL | `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER` |
-| Email | `SMTP_HOST` `SMTP_PORT` `SMTP_SECURE` `SMTP_USER` `SMTP_PASS` `EMAIL_FROM` |
-| SMS | `TWILIO_ACCOUNT_SID` `TWILIO_AUTH_TOKEN` `TWILIO_FROM_NUMBER` |
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
 | Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
@@ -274,7 +272,7 @@ DB poller connected: <host>:3306/photobooth
 Dòng thứ ba nhắc rằng đổi `LOG_LEVEL` chỉ cần **SIGHUP**, không cần restart.
 
 Nếu thấy `DB poller skipped: DB_USER not configured` hoặc
-`DB poller: mysql2 not available` — poller **không chạy**, và nó chỉ `warn`
+`DB poller: MySQL pool could not be created` — poller **không chạy**, và nó chỉ `warn`
 chứ không crash (D-05). Đây là kiểu lỗi im lặng nhất của hệ thống này: web
 vẫn phục vụ, CMS vẫn vào được, chỉ là không ai vào hàng chờ. Đọc log, đừng
 chỉ xem process có `online` không.

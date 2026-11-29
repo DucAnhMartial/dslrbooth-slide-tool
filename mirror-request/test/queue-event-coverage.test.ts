@@ -121,12 +121,6 @@ function buildStore(boundJobId: string | null = 'job-x') {
       attemptOpen = false;
       attemptNo = 0;
     },
-    setBoothTimeout: () => {
-      booth = 'IDLE';
-      currentJobId = undefined;
-      attemptOpen = false;
-      attemptNo = 0;
-    },
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (jobId: string | null) => {
       currentJobId = jobId ?? undefined;

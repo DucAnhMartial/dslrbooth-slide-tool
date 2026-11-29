@@ -1,4 +1,4 @@
-export type BoothState = 'IDLE' | 'ANNOUNCING' | 'BUSY' | 'TIMEOUT_RESET';
+export type BoothState = 'IDLE' | 'ANNOUNCING' | 'BUSY';
 
 export interface Registration {
   id: string;
@@ -315,15 +315,6 @@ export interface EnvConfig {
   DB_PASSWORD: string;
   DB_POLL_INTERVAL_MS: number;
   DB_POLL_BATCH_SIZE: number;
-  SMTP_HOST: string;
-  SMTP_PORT: number;
-  SMTP_SECURE: boolean;
-  SMTP_USER: string;
-  SMTP_PASS: string;
-  EMAIL_FROM: string;
-  TWILIO_ACCOUNT_SID: string;
-  TWILIO_AUTH_TOKEN: string;
-  TWILIO_FROM_NUMBER: string;
   SESSION_TIMEOUT_MS: number;
   NEXT_GUEST_COUNTDOWN_MS: number;
   // D-02 (phase 7): the booth-release fallback deadline — a guest who walks

@@ -48,6 +48,12 @@ function queueJob(store: LocalStore, jobId: string): void {
   store.enqueueJob({ id: jobId, queued_at: Date.now() });
 }
 
+/** What dispatchJob() writes before the Agent can answer: an ack only applies to the bound, dispatched job. */
+function dispatch(store: LocalStore, jobId: string): void {
+  store.updateJobStatus(jobId, 'dispatched', 'dispatched_at', Date.now());
+  store.setBoothBusy(jobId);
+}
+
 function makeService(store: LocalStore): QueueService {
   const service = new QueueService(store);
   openServices.push(service);
@@ -89,6 +95,7 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-NAK-1');
     const service = makeService(store);
 
+    dispatch(store, 'JOB-NAK-1');
     service.onAgentAck('JOB-NAK-1', false, 'dslrBooth API refused: 401 Unauthorized');
 
     expect(readJob(store, 'JOB-NAK-1').ack_error_message).toBe('dslrBooth API refused: 401 Unauthorized');
@@ -103,6 +110,7 @@ describe('a refused start_session records why (agent_nak)', () => {
     const warn = vi.spyOn(queueLogger, 'warn').mockImplementation(() => undefined as never);
     const debug = vi.spyOn(queueLogger, 'debug').mockImplementation(() => undefined as never);
 
+    dispatch(store, 'JOB-NAK-2');
     service.onAgentAck('JOB-NAK-2', false, 'trigger port already in use');
 
     const nakWarnings = warn.mock.calls.map(String).filter((line) => line.includes('trigger port already in use'));
@@ -115,6 +123,7 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-NAK-3');
     const service = makeService(store);
 
+    dispatch(store, 'JOB-NAK-3');
     service.onAgentAck('JOB-NAK-3', false, undefined);
 
     // Not null, not empty: "the Agent refused and said nothing" is itself a
@@ -130,6 +139,7 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-NAK-4');
     const service = makeService(store);
 
+    dispatch(store, 'JOB-NAK-4');
     service.onAgentAck('JOB-NAK-4', false, 'first reason');
     const afterFirst = readJob(store, 'JOB-NAK-4');
 
@@ -142,7 +152,9 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-NAK-5');
     const service = makeService(store);
 
+    dispatch(store, 'JOB-NAK-5');
     service.onAgentAck('JOB-NAK-5', false, 'first reason');
+    dispatch(store, 'JOB-NAK-5');
     service.onAgentAck('JOB-NAK-5', false, 'second reason');
 
     expect(readJob(store, 'JOB-NAK-5').ack_error_message).toBe('second reason');
@@ -155,7 +167,10 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-NAK-6');
     const service = makeService(store);
 
-    for (let i = 0; i < 5; i += 1) service.onAgentAck('JOB-NAK-6', false, 'some prose');
+    for (let i = 0; i < 5; i += 1) {
+      dispatch(store, 'JOB-NAK-6');
+      service.onAgentAck('JOB-NAK-6', false, 'some prose');
+    }
 
     const row = readJob(store, 'JOB-NAK-6');
     expect(row.status).toBe('failed');
@@ -168,6 +183,7 @@ describe('a refused start_session records why (agent_nak)', () => {
     queueJob(store, 'JOB-OK');
     const service = makeService(store);
 
+    dispatch(store, 'JOB-OK');
     service.onAgentAck('JOB-OK', true);
 
     expect(readJob(store, 'JOB-OK').ack_error_message ?? null).toBeNull();

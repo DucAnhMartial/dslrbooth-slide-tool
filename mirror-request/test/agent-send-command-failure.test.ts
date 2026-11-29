@@ -169,14 +169,12 @@ function buildStore(queuedIds: string[]) {
     if (j) j.status = 'queued';
   });
   const failJob = vi.fn();
-  const setBoothTimeout = vi.fn(() => { booth = 'IDLE'; currentJobId = undefined; });
   const store = {
     getBoothState: () => booth,
     getNextQueuedJob: () => [...jobs.values()].find((j) => j.status === 'queued'),
     setBoothState: (state: string) => { booth = state; },
     setBoothBusy: (id: string) => { booth = 'BUSY'; currentJobId = id; },
     setBoothIdle: () => { booth = 'IDLE'; currentJobId = undefined; },
-    setBoothTimeout,
     setBoothCurrentJob: (id: string) => { currentJobId = id; },
     getBoothCurrentJobId: () => currentJobId,
     updateJobStatus: (id: string, status: string) => {
@@ -201,7 +199,6 @@ function buildStore(queuedIds: string[]) {
     requeueWithRetry,
     requeueNoRetry,
     failJob,
-    setBoothTimeout,
     jobStatus: (id: string) => jobs.get(id)?.status,
     getBooth: () => booth,
     getCurrent: () => currentJobId,
@@ -256,7 +253,7 @@ describe('QueueService.onCommandWriteFailed — late-failure requeue (AGT-10 que
 
   it('Test 5: the busy timer is cleared — SESSION_TIMEOUT_MS later no retry is spent on the requeued job', () => {
     vi.useFakeTimers();
-    const { service, requeueNoRetry, requeueWithRetry, setBoothTimeout, goOffline } = dispatchOne();
+    const { service, requeueNoRetry, requeueWithRetry, goOffline } = dispatchOne();
     goOffline();
 
     service.onCommandWriteFailed('job-a', new Error('write failed'));
@@ -265,7 +262,6 @@ describe('QueueService.onCommandWriteFailed — late-failure requeue (AGT-10 que
     vi.advanceTimersByTime(CONFIG.SESSION_TIMEOUT_MS + 1);
 
     expect(requeueWithRetry).not.toHaveBeenCalled();
-    expect(setBoothTimeout).not.toHaveBeenCalled();
 
     service.stop();
   });
@@ -369,7 +365,7 @@ describe('QueueService.onCommandWriteFailed — late-failure requeue (AGT-10 que
 
   it('Test 11: a normal dispatch is untouched — no error is reported and the busy timer still runs its watchdog', () => {
     vi.useFakeTimers();
-    const { service, requeueNoRetry, requeueWithRetry, setBoothTimeout, jobStatus, getBooth } = dispatchOne();
+    const { service, requeueNoRetry, requeueWithRetry, jobStatus, getBooth } = dispatchOne();
 
     // Nothing reports a failure. The job is dispatched and the booth is busy.
     expect(jobStatus('job-a')).toBe('dispatched');
@@ -380,7 +376,6 @@ describe('QueueService.onCommandWriteFailed — late-failure requeue (AGT-10 que
     // still fire, or a misplaced clearBusyTimer() has silently disarmed it.
     vi.advanceTimersByTime(CONFIG.SESSION_TIMEOUT_MS + 1);
 
-    expect(setBoothTimeout).toHaveBeenCalledTimes(1);
     expect(requeueWithRetry).toHaveBeenCalledTimes(1);
     expect(requeueWithRetry).toHaveBeenCalledWith('job-a');
 

@@ -102,8 +102,11 @@ function shutdown(code: number): void {
   photoSweeper.stop();
   agentServer.stop();
   displayServer.stop();
-  store.close();
-  server.close(() => process.exit(code));
+  // Store last: in-flight HTTP requests may still write until server.close drains them.
+  server.close(() => {
+    store.close();
+    process.exit(code);
+  });
 }
 
 process.on('SIGTERM', () => shutdown(0));

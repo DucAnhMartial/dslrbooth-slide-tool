@@ -32,7 +32,7 @@ Agent responsibilities (stateless, no queue, no logic):
 
 ## Prerequisites
 
-- Windows 10/11 (for Windows Service)
+- Windows 10/11
 - Node.js 20 LTS
 - dslrBooth Professional for Windows v6.40+
 - Extension Service WebSocket server running
@@ -66,19 +66,13 @@ In dslrBooth **Settings → General → Triggers**:
 npm run dev
 ```
 
-### 5. Install as Windows Service (production)
-```bash
-npm run service:install
-```
-Service name: **`dslrBooth Agent`** — auto-starts on boot, restarts on crash.
-
-### 6. Uninstall service
-```bash
-npm run service:uninstall
-```
+### 5. Production
+Install the Electron app (see `docs/OPS-RUNBOOK-AGENT.md`); it auto-starts via
+its tray + "Start with Windows" preference. The old node-windows service
+installer was removed.
 
 ## Logs
-- Runtime logs: `logs/app-YYYY-MM-DD.log` (daily rotation, 14-day retention)
+- Runtime logs: `%APPDATA%\dslrbooth-agent\logs\app-YYYY-MM-DD.log` for the desktop app (`logs/` beside the exe for the CLI build); daily rotation plus size rotation (`.log.1`, `.log.2`…), 14-day retention
 - No secrets logged (password filtered)
 
 ## WebSocket Messages

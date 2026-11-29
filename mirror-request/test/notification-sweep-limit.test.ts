@@ -15,7 +15,7 @@ import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loop
 // answers.
 //
 // D-01 — nothing here may reach a third party: every photoUrl ends in `.jpg`
-// (so resolveDisplayableImageUrl() returns before forming a request), every
+// (so the image-resolve step returns before forming a request), every
 // webhook URL is an explicit 127.0.0.1 constructor argument, and
 // installLoopbackOnlyFetch() throws for any other host. The last test requires
 // the gate to have refused nothing.
@@ -141,7 +141,17 @@ describe('NOT-04 — LIMIT in the SQL, and an order that puts the booth guest fi
     const elapsed = Date.now() - started;
     await sleep(30);
 
-    expect(received).toBe(5);
+    // The exact claim is measured in the store: exactly five rows were tried.
+    // `received` can only corroborate it — the receiver shares this event loop,
+    // so under a loaded parallel run the 60 ms abort can fire before a request's
+    // bytes leave the socket, and a row the sweep DID try never reaches it
+    // (seen as received=4 with five rows at attempts=1).
+    const tried = store
+      .getDueNotifications(Date.now() + 10 * 60_000, 100)
+      .filter((r) => r.attempts === 1);
+    expect(tried).toHaveLength(5);
+    expect(received).toBeGreaterThan(0);
+    expect(received).toBeLessThanOrEqual(5);
     // 5 sequential timeouts of 60 ms = 300 ms plus per-row SQLite writes;
     // unbounded it would be 20 x 60 = 1200 ms. The plan's bound was 6 x 60 =
     // 360 ms and measured flaky (361 ms on a quiet host: the overhead is ~12 ms

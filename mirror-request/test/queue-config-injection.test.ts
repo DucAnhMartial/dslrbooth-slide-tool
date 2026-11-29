@@ -68,12 +68,6 @@ function buildStore(opts: BuildStoreOptions = {}) {
       attemptOpen = false;
       attemptNo = 0;
     },
-    setBoothTimeout: () => {
-      booth = 'IDLE';
-      currentJobId = undefined;
-      attemptOpen = false;
-      attemptNo = 0;
-    },
     updateJobStatus: (id: string, status: string) => { jobStatus[id] = status; },
     getQueuedGuestSummaries: () => (jobAlive ? [{ jobId: job.id, name: 'Guest', position: 1 }] : []),
     getQueueLength: () => (jobAlive ? 1 : 0),
