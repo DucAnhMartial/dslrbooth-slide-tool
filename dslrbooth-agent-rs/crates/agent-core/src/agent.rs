@@ -298,6 +298,8 @@ impl Inner {
         message.insert("payload".into(), Value::Object(payload));
         message.insert("timestamp".into(), json!(now_ms()));
         let message = Value::Object(message);
+        // A failed append (disk full, file locked) is logged inside and never
+        // skips the send: the server dedupes, a lost event cannot be recovered.
         lock(&self.outbox).append(&message);
         self.ws.send(&message);
     }

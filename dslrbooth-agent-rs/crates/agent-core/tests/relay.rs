@@ -668,3 +668,24 @@ async fn an_acked_event_is_not_replayed() {
     assert_eq!(r.service.of_type("event").len(), 1);
     r.agent.stop().await;
 }
+
+#[tokio::test]
+async fn a_failed_outbox_append_is_logged_and_the_event_is_still_sent() {
+    let (logs, _g) = common::capture();
+    let r = rig().await;
+    // A directory where the outbox file should be: every append fails.
+    std::fs::create_dir_all(r.dir.path().join("event-outbox.jsonl").join("locked")).unwrap();
+    let r = r.started().await;
+    r.trigger("event_type=file_upload&param1=C%3A%5Cphotos%5Ca.jpg")
+        .await;
+    r.service
+        .wait_for("event", |m| m.iter().any(|m| m["type"] == "event"))
+        .await;
+    let event = &r.service.of_type("event")[0];
+    assert_eq!(
+        event["payload"]["param1"], "C:\\photos\\a.jpg",
+        "param1 forwarded unchanged"
+    );
+    assert_eq!(logs.count("Event outbox append failed:"), 1);
+    r.agent.stop().await;
+}
