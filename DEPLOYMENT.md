@@ -173,8 +173,6 @@ không bao giờ là mật khẩu thô.
 | Nhóm | Khoá |
 |---|---|
 | MySQL | `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER` |
-| Email | `SMTP_HOST` `SMTP_PORT` `SMTP_SECURE` `SMTP_USER` `SMTP_PASS` `EMAIL_FROM` |
-| SMS | `TWILIO_ACCOUNT_SID` `TWILIO_AUTH_TOKEN` `TWILIO_FROM_NUMBER` |
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
 | Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
