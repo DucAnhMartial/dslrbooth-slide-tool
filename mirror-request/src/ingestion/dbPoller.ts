@@ -1,3 +1,4 @@
+import mysql, { type Pool, type PoolConnection } from 'mysql2/promise';
 import { getStore } from '../state/localStore';
 import logger from '../logging/logger';
 
@@ -31,7 +32,7 @@ export class DBPoller {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private polling = false;
-  private pool: any;
+  private pool: Pool | null;
   private store: ReturnType<typeof getStore>;
   private dbConfig: DBPollerDbConfig;
   // OBS-04 (audit H6): the poller's OWN health, kept apart from the stored
@@ -70,7 +71,6 @@ export class DBPoller {
     }
 
     try {
-      const mysql = require('mysql2/promise');
       this.pool = mysql.createPool({
         host: this.dbConfig.host,
         port: this.dbConfig.port,
@@ -86,7 +86,7 @@ export class DBPoller {
       // (D-05). It still only warns, matching the DB_USER-not-configured
       // branch immediately above: two adjacent "polling is disabled"
       // branches must not report at different severities.
-      logger.warn('DB poller: mysql2 not available, skipping. Install mysql2 to enable DB polling.');
+      logger.warn('DB poller: MySQL pool could not be created, skipping. Check the DB_* settings.');
       this.running = false;
       this.pollerState = 'unavailable';
       return;
@@ -149,7 +149,7 @@ export class DBPoller {
     // query would otherwise stack a new cycle every tick until the pool drains.
     if (!this.running || !this.pool || this.polling) return;
     this.polling = true;
-    let conn;
+    let conn: PoolConnection | undefined;
     try {
       conn = await this.pool.getConnection();
       const cursor = this.store.getCursor('registrations');

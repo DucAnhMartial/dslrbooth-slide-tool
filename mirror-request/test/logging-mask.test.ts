@@ -374,7 +374,7 @@ describe('Connection id survives masking (WINDOWS ledger item 5)', () => {
       await new Promise<void>((resolve) => httpServer?.close(() => resolve()));
     }
 
-    const serverB = await startServer();
+    await startServer();
     const infoSpyB = vi.spyOn(logger, 'info');
     const clientB1 = await connect();
     const idB = extractConnectedId(infoSpyB.mock.calls.map((c) => c[0]));

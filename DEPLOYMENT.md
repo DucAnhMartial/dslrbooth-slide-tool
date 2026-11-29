@@ -272,7 +272,7 @@ DB poller connected: <host>:3306/photobooth
 Dòng thứ ba nhắc rằng đổi `LOG_LEVEL` chỉ cần **SIGHUP**, không cần restart.
 
 Nếu thấy `DB poller skipped: DB_USER not configured` hoặc
-`DB poller: mysql2 not available` — poller **không chạy**, và nó chỉ `warn`
+`DB poller: MySQL pool could not be created` — poller **không chạy**, và nó chỉ `warn`
 chứ không crash (D-05). Đây là kiểu lỗi im lặng nhất của hệ thống này: web
 vẫn phục vụ, CMS vẫn vào được, chỉ là không ai vào hàng chờ. Đọc log, đừng
 chỉ xem process có `online` không.

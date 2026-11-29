@@ -2,7 +2,6 @@ import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import http from 'http';
-import fs from 'fs';
 import { WebSocket } from 'ws';
 import { clientIp, isWhitelisted } from '../src/security/ipAllowlist';
 import { renderDisplayPage } from '../src/display/displayPage';

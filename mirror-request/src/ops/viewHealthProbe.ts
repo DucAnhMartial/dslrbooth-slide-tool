@@ -1,3 +1,4 @@
+import mysql, { type Pool } from 'mysql2/promise';
 import type { LocalStore } from '../state/localStore';
 import type { DBPollerDbConfig } from '../ingestion/dbPoller';
 import { getConfig } from '../config';
@@ -54,7 +55,7 @@ export class ViewHealthProbe {
   private alertFn: (payload: AlertPayload) => Promise<void>;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
-  private pool: any;
+  private pool: Pool | null;
 
   constructor(opts: ViewHealthProbeOptions) {
     this.intervalMs = opts.intervalMs ?? config.VIEW_PROBE_INTERVAL_MS;
@@ -75,9 +76,9 @@ export class ViewHealthProbe {
   }
 
   /**
-   * Mirrors dbPoller.ts:34-78's lifecycle shape exactly: guard on `running`,
+   * Mirrors dbPoller.ts's lifecycle shape exactly: guard on `running`,
    * create the pool inside a try/catch that degrades to a single warn if
-   * mysql2 is unavailable, then run once and schedule the interval on BOTH
+   * the pool cannot be created, then run once and schedule the interval on BOTH
    * the resolve and the reject path — never `await`ed, so this method
    * returns void synchronously and never blocks app.listen()'s callback.
    */
@@ -86,13 +87,9 @@ export class ViewHealthProbe {
     this.running = true;
 
     try {
-      // Lazy require, same as dbPoller.ts:44 — the probe owns its own pool
-      // (connectionLimit: 1) rather than reusing DBPoller's, because
-      // DBPoller.pool is private and D-02 forbids modifying dbPoller.ts to
-      // add an accessor. This is a named departure from RESEARCH's
-      // recommendation, not an oversight (see 06-02-PLAN.md's
-      // <departures_from_research>).
-      const mysql = require('mysql2/promise');
+      // The probe owns its own pool (connectionLimit: 1) rather than reusing
+      // DBPoller's, because DBPoller.pool is private and D-02 forbids adding
+      // an accessor. A named departure from RESEARCH (06-02-PLAN.md).
       this.pool = mysql.createPool({
         host: this.dbConfig.host,
         port: this.dbConfig.port,
@@ -103,7 +100,7 @@ export class ViewHealthProbe {
         connectionLimit: 1,
       });
     } catch (err) {
-      opsLogger.warn('View health probe: mysql2 not available, skipping. Install mysql2 to enable the VIEW health probe.');
+      opsLogger.warn('View health probe: MySQL pool could not be created, skipping. Check the DB_* settings.');
       this.running = false;
       return;
     }
@@ -172,11 +169,11 @@ export class ViewHealthProbe {
       // try/catch (inside runNameAudit()) so an audit failure can never
       // affect the health verdict above.
       await this.runNameAudit();
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Never logs `err` itself, `this.dbConfig`, or a connection string —
       // only `err.message` — so credentials never reach the log file,
       // matching dbPoller.ts:134-144's discipline (T-01-18 lineage).
-      const code = err?.code as string | undefined;
+      const code = (err as { code?: string } | null)?.code;
       const isViewBroken = Boolean(code) && (VIEW_BROKEN_ERROR_CODES as readonly string[]).includes(code as string);
       if (isViewBroken) {
         const message = err instanceof Error ? err.message : String(err);
@@ -201,6 +198,7 @@ export class ViewHealthProbe {
    * health verdict: any failure here is caught and only warned about.
    */
   private async runNameAudit(): Promise<void> {
+    if (!this.pool) return;
     try {
       // Initialising from the 'registrations' ingestion cursor (D-06's
       // seed-to-now lineage) is what keeps pre-cutover rows out of the log;
