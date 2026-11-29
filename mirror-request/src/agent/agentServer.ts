@@ -299,9 +299,9 @@ export class AgentServer {
    *
    * WR-03 (18-08): the callback runs a tick later, outside any caller's stack,
    * and the real handler (QueueService.onCommandWriteFailed) writes SQLite via
-   * requeueNoRetry inside it. mirror-request has no uncaughtException handler
-   * (measured: grep over the service source finds none), so a throw there would
-   * take the whole service down; the try/catch below is the only net. It does
+   * requeueNoRetry inside it. A throw there reaches index.ts's uncaughtException
+   * handler, which restarts the whole service (K14); the try/catch below keeps
+   * one bad write from doing that. It does
    * NOT swallow silently: it logs one error line carrying the jobId so the
    * incident stays traceable. The line deliberately omits the command payload
    * and the raw socket error.

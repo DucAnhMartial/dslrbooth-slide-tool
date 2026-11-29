@@ -190,6 +190,9 @@ real run. Nothing in this repository installs a cron entry for it.
   operator's decision, and while it stays on the same filesystem as the
   database it protects against corruption but not against losing the disk
   (open item B-1 in `.planning/UAT-PENDING-v1.1.md`).
+- **The backup cron's own log.** `logs/db-backup.log` is appended by the
+  cron line, not by winston, so nothing rotated it (2.2 MB on 2026-11-29).
+  Install the logrotate snippet in `DEPLOYMENT.md` §5 (host action).
 - **The older hand-copied backups.** `mirror-request/data/backups/` holds
   database copies made by hand before the script existed. They sit outside
   the `BACKUP_KEEP_COUNT` rotation, nothing cleans them, and each one contains

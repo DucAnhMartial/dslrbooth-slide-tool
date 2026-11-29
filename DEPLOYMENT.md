@@ -136,7 +136,7 @@ log, không dán vào chat.
 process không chạy sai, nó **không chạy**. Đó là thiết kế (D-09/D-13) — cấu
 hình sai an ninh phải làm service chết ngay chứ không âm thầm mở cửa. Hệ quả
 thực tế: nếu bạn `pm2 start` khi chưa đủ khoá, nó crash-loop tới
-`max_restarts: 10` rồi dừng.
+`max_restarts` (có backoff, §5) — không phục vụ cho tới khi sửa `.env`.
 
 ### Bốn khoá bắt buộc — production sẽ từ chối khởi động nếu thiếu
 
@@ -163,7 +163,7 @@ dành ghi ở cột bên phải.
 
 Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
 thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
-`max_restarts: 10` — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
+`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
 Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
 `CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
 không bao giờ là mật khẩu thô.
@@ -318,6 +318,36 @@ pm2 save
 **Chưa làm** (cần sudo). Hiện tại `/etc/systemd/system/pm2-*.service` không
 tồn tại, nghĩa là **máy chủ reboot thì service không tự lên**. Làm việc này
 trước sự kiện.
+
+### Crash và khởi động lại (audit 2026-11-29, K5/K14)
+
+- Lỗi không bắt được (`uncaughtException`/`unhandledRejection`, ví dụ `SQLITE_FULL`
+  trong một timer) được ghi `error` rồi service tự `shutdown(1)` sạch (tối đa 5 s)
+  để pm2 khởi động lại, thay vì chết giữa chừng một lần ghi.
+- `ecosystem.config.js`: `max_restarts: 100000` + `exp_backoff_restart_delay: 100`
+  (100 ms nhân đôi, pm2 chặn ở 15 s, về lại 100 ms sau 30 s chạy ổn). pm2 không còn
+  bỏ cuộc sau 10 lần. Đổi file này phải `pm2 delete mirror-service && pm2 start
+  ecosystem.config.js && pm2 save` (§5 cái bẫy ở trên), `pm2 restart` không đọc lại.
+
+### Xoay `logs/db-backup.log` (việc trên host, cần sudo)
+
+Log của cron backup do dòng cron ghi nối (`>>`), winston không xoay nó. Cài
+`/etc/logrotate.d/mirror-db-backup` (sửa đường dẫn cho đúng host):
+
+```
+/opt/mirror_request_dslrobooth/mirror-request/logs/db-backup.log {
+  weekly
+  rotate 8
+  maxsize 5M
+  compress
+  missingok
+  notifempty
+  copytruncate
+}
+```
+
+`copytruncate` vì cron giữ file mở bằng `>>` chứ không mở lại theo tín hiệu.
+Kiểm: `sudo logrotate -d /etc/logrotate.d/mirror-db-backup`.
 
 ---
 
