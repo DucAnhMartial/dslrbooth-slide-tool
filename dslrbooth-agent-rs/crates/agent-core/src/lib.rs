@@ -4,6 +4,8 @@
 
 pub mod commands;
 pub mod config;
+pub mod dslrbooth;
 pub mod live_config;
 pub mod logging;
 pub mod outbox;
+pub mod reachability;
