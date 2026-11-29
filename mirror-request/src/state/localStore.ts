@@ -2430,7 +2430,10 @@ export class LocalStore {
   setActiveEvent(eventId: string | null): void {
     this.db.prepare(
       `INSERT INTO active_event (id, event_id, updated_at) VALUES (1, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET event_id = excluded.event_id, updated_at = excluded.updated_at`
+       ON CONFLICT(id) DO UPDATE SET
+         -- updated_at is the dispatch gate's cut-off: re-activating the same event must not strand waiting guests
+         updated_at = CASE WHEN active_event.event_id IS excluded.event_id THEN active_event.updated_at ELSE excluded.updated_at END,
+         event_id = excluded.event_id`
     ).run(eventId, new Date().toISOString());
   }
 

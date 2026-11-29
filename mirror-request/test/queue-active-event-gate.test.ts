@@ -49,6 +49,19 @@ describe('dispatch gate on active_event activation', () => {
     expect(store.getNextQueuedJob()?.id).toBe('NEW');
   });
 
+  it('re-activating the SAME event does not move the cut-off, so guests already waiting are still served', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000_000_000);
+    const store = makeStore();
+    store.setActiveEvent('evt-today');
+    vi.setSystemTime(1_000_000_060_000);
+    ingest(store, 'WAITING', Date.now());
+    vi.setSystemTime(1_000_000_120_000);
+    store.setActiveEvent('evt-today'); // operator re-saves / re-activates the running event
+    expect(store.getNextQueuedJob()?.id).toBe('WAITING');
+    expect(store.countQueuedJobsBlockedByEventGate()).toBe(0);
+  });
+
   it('counts the queued jobs the gate holds back, so /health can warn', () => {
     const store = makeStore();
     ingest(store, 'OLD-1', Date.now() - 86_400_000);
