@@ -132,6 +132,10 @@ currently-running Agent already holds. Do these in order:
    directory — see §5). Click **Import** if offered; the form should then
    show both secrets as set, without ever displaying their values.
 4. **Start.** Click the **Start** button in the status panel.
+5. **Trigger URL.** dslrBooth's trigger URL must be
+   `http://127.0.0.1:<port>/dslrbooth-event` or `http://localhost:<port>/…`.
+   Any other host name, and any browser cross-site request, gets `403` and a
+   `Trigger server rejected …` warning in the log (CSRF / DNS-rebinding guard).
 
 ---
 

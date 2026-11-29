@@ -11,6 +11,12 @@ interface ConnectionConfig {
   heartbeatIntervalMs: number
 }
 
+// Bodies are never logged: server `config` carries dslrBoothPassword.
+function describe(msg: unknown): string {
+  const m = (msg ?? {}) as Record<string, unknown>
+  return ['type', 'action', 'jobId'].filter((k) => m[k] !== undefined).map((k) => `${k}=${String(m[k])}`).join(' ')
+}
+
 type StatusCallback = (status: 'connected' | 'disconnected') => void
 
 export class WsConnection {
@@ -74,7 +80,7 @@ export class WsConnection {
     this.ws.on('message', (data: WebSocket.Data) => {
       try {
         const msg = JSON.parse(data.toString())
-        this.logger.debug(`Received WS message: ${JSON.stringify(msg).slice(0, 200)}`)
+        this.logger.debug(`Received WS message: ${describe(msg)}`)
         for (const handler of this.handlers) {
           handler(msg)
         }
@@ -107,16 +113,12 @@ export class WsConnection {
     }
     try {
       this.ws.send(JSON.stringify(msg))
-      this.logger.debug(`Sent WS message: ${JSON.stringify(msg).slice(0, 200)}`)
+      this.logger.debug(`Sent WS message: ${describe(msg)}`)
       return true
     } catch (err) {
       this.logger.error(`Send failed: ${(err as Error).message}`)
       return false
     }
-  }
-
-  isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN
   }
 
   disconnect(): void {
