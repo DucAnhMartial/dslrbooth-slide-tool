@@ -776,6 +776,21 @@ sqlite3 ./data/extension-service.sqlite \
 service — they are covered by §2's manual retention policy like every
 other row.
 
+### Activating an event gates dispatch (audit 2026-11-29 K4)
+
+While an event is active, only guests whose registration was received
+**at or after** the moment it was activated (`active_event.updated_at`) are
+dispatched. Older `queued` rows stay `queued` and are never called — this
+is what keeps an old backlog out of today's room. Consequences:
+
+- Activate the event **before** doors open; guests ingested earlier wait forever.
+- Switching (or re-activating) the event mid-session resets the cut-off, so
+  guests still waiting at that moment are no longer dispatched. The CMS
+  confirmation's "N guests still waiting" count is exactly who gets stranded.
+- With no event active, dispatch is unchanged (oldest `queued` first).
+
+Clean the backlog by hand (previous section) rather than relying on the gate.
+
 ### Reading the logs vs. reading the database
 
 The masking filter in `src/logging/logger.ts` replaces any run of 7 or

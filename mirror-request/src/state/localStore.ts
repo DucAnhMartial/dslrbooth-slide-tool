@@ -1200,8 +1200,20 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM queue_job WHERE id = ?').get(id) as QueueJob | undefined;
   }
 
+  // Audit 2026-11-29 K4: the VIEW is not event-scoped, so while an event is
+  // active only guests received since its activation are dispatched.
   getNextQueuedJob(): QueueJob | undefined {
-    return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
+    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1 AND event_id IS NOT NULL').get() as
+      | { updated_at: string }
+      | undefined;
+    if (!active) {
+      return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
+    }
+    return this.db.prepare(`
+      SELECT q.* FROM queue_job q JOIN registration r ON r.id = q.registration_id
+      WHERE q.status = 'queued' AND r.received_at >= ?
+      ORDER BY q.queued_at ASC LIMIT 1
+    `).get(Date.parse(active.updated_at)) as QueueJob | undefined;
   }
 
   getQueuedGuestSummaries(limit = 5): Array<{ jobId: string; name: string; position: number }> {
