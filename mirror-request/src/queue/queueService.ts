@@ -6,6 +6,7 @@ import logger, { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
 import { createPhotoAssetStore, PhotoAssetError, type PhotoAssetStore } from '../photos/photoAssetStore';
+import { compositeStem, extractCompositePath } from '../photos/compositePath';
 import { toGivenName } from '../display/displayServer';
 import { createHash } from 'node:crypto';
 
@@ -665,66 +666,6 @@ export class QueueService {
   }
 
   /**
-   * D11-07 (phase 11): the ONE place "which param is the composite" is
-   * decided — called from both onPrintComposite() below and
-   * agentEventDetail()'s log line, replacing today's independent
-   * `str('param5')`/`str('param1')` reads (the duplication that let the
-   * param5 hardcode drift unnoticed onto every layout that isn't the 4-shot
-   * one it was measured against).
-   *
-   * `printing` stays `param1` (unchanged, D11-07). `processing_start` scans
-   * every `paramN` key in ascending numeric order and keeps the LAST value
-   * whose text names a `\Prints\` path — 07-EVIDENCE conclusion 12: the
-   * vendor's own docs list originals first, composite last, and the
-   * composite's position is layout-dependent (param5 on the 4-shot layout,
-   * param2 on the 1-shot layout measured in §C/§D). If no param matches
-   * `\Prints\`, falls back to the highest-indexed non-empty param — never a
-   * hardcoded index.
-   */
-  private extractCompositePath(eventType: string, payload: Record<string, unknown>): string {
-    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-
-    if (eventType === 'printing') {
-      return str(payload.param1) ?? '';
-    }
-
-    const paramEntries: Array<{ index: number; value: string }> = [];
-    for (const key of Object.keys(payload)) {
-      const match = /^param(\d+)$/.exec(key);
-      if (!match) continue;
-      const value = str(payload[key]);
-      if (value === undefined) continue;
-      paramEntries.push({ index: Number(match[1]), value });
-    }
-    paramEntries.sort((a, b) => a.index - b.index);
-
-    let lastPrintsMatch: string | undefined;
-    for (const entry of paramEntries) {
-      if (/\\Prints\\/i.test(entry.value)) lastPrintsMatch = entry.value;
-    }
-    if (lastPrintsMatch !== undefined) return lastPrintsMatch;
-
-    return paramEntries.length > 0 ? paramEntries[paramEntries.length - 1].value : '';
-  }
-
-  /**
-   * D11-03 (phase 11), 07-EVIDENCE conclusion 15: `processing_start` and
-   * `printing` were measured to carry the SAME timestamp stem with different
-   * copy-count suffixes (`..._1x.jpg` vs `..._2x.jpg`) for one composite on
-   * the 4-shot layout. A raw string comparison would make a legitimate
-   * approval silently fail D11-03's guard, so every composite comparison in
-   * this service goes through this stem, never the raw path: the filename
-   * (Windows-or-POSIX separator, either survives a WS relay), with its
-   * extension and any trailing `_Nx` copy suffix stripped.
-   */
-  private compositeStem(compositePath: string): string {
-    const normalized = compositePath.replace(/\\/g, '/').trim();
-    const base = normalized.split('/').pop() ?? normalized;
-    const withoutExtension = base.replace(/\.[^./]+$/, '');
-    return withoutExtension.replace(/_\d+x$/i, '');
-  }
-
-  /**
    * D11-02 (phase 11): the print-composite events, split by role. Cross-check,
    * mismatch throttle and no-bound-job warn are unchanged from before this
    * phase — only what happens once a composite path is in hand changes.
@@ -738,7 +679,7 @@ export class QueueService {
       this.jobIdMismatchWarnLogged = false;
     }
 
-    const compositePath = this.extractCompositePath(eventType, payload);
+    const compositePath = extractCompositePath(eventType, payload);
     if (!compositePath) {
       // 11-04 (Rule 2 — deviation): every other warn/info line on this path
       // names the job id (or 'unknown'), following the very next branch's
@@ -802,7 +743,7 @@ export class QueueService {
 
     const pending = this.store.getPendingPrint(currentJobId);
     const heldPath = pending?.compositePath ?? '';
-    if (this.compositeStem(compositePath) !== this.compositeStem(heldPath)) {
+    if (compositeStem(compositePath) !== compositeStem(heldPath)) {
       queueLogger.info(`printing ignored: composite ${compositePath} is not this attempt's ${heldPath}`);
       return;
     }
@@ -1051,7 +992,7 @@ export class QueueService {
       // log line and the code that acts on it.
       case 'processing_start':
       case 'printing': {
-        const composite = this.extractCompositePath(eventType, payload);
+        const composite = extractCompositePath(eventType, payload);
         return composite ? `composite=${composite}` : '';
       }
       // param3 ONLY — 'original' or 'print'. param1 (the local path) and
@@ -1644,11 +1585,11 @@ export class QueueService {
     // Agent keeps the previous guest's) or the upload a discarded retake's.
     // When the payload names its \Prints\ composite, the slot holding that
     // stem owns it; no path keeps the behaviour below unchanged.
-    const uploadPath = this.extractCompositePath('file_upload', payload);
-    const uploadStem = /\\Prints\\/i.test(uploadPath) ? this.compositeStem(uploadPath) : undefined;
-    if (uploadStem !== undefined && uploadStem !== this.compositeStem(pending?.compositePath ?? '')) {
+    const uploadPath = extractCompositePath('file_upload', payload);
+    const uploadStem = /\\Prints\\/i.test(uploadPath) ? compositeStem(uploadPath) : undefined;
+    if (uploadStem !== undefined && uploadStem !== compositeStem(pending?.compositePath ?? '')) {
       const owner = this.store.findPendingPrintsByComposite(uploadStem)
-        .find((slot) => slot.jobId !== jobId && this.compositeStem(slot.compositePath) === uploadStem);
+        .find((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
       if (owner) {
         queueLogger.warn(`Print upload stamped ${jobId} belongs to ${owner.jobId} by composite ${uploadPath}; attributing it there`);
         this.onFileUpload(owner.jobId, payload);
