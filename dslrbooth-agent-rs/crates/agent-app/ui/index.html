@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dslrBooth Agent</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<svg aria-hidden="true" class="sprite">
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9 9h6v6H9z" /></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m15 9-6 6M9 9l6 6" /></symbol>
+  <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></symbol>
+</svg>
+
+<header class="topbar">
+  <span class="brand">dslrBooth Agent</span>
+  <span class="muted" id="uptime"></span>
+</header>
+
+<main>
+  <!-- The one status an operator reads from across the room. -->
+  <section class="banner" id="banner" data-tone="neutral" role="status" aria-live="polite" aria-atomic="true">
+    <svg class="banner-icon" aria-hidden="true"><use id="banner-icon" href="#i-off" /></svg>
+    <div>
+      <p class="banner-title" id="banner-title">ĐÃ DỪNG</p>
+      <p class="banner-detail" id="banner-detail">Bấm “Bắt đầu” để chạy relay.</p>
+    </div>
+  </section>
+
+  <div class="actions">
+    <button type="button" class="btn btn-primary btn-big" id="toggle-button">Bắt đầu</button>
+    <p class="action-error" id="action-error" role="alert"></p>
+  </div>
+
+  <ul class="checks" aria-label="Chi tiết trạng thái">
+    <li id="check-relay"><svg aria-hidden="true"><use href="#i-off" /></svg><span class="check-label">Relay</span><span class="check-value">Đã dừng</span></li>
+    <li id="check-server"><svg aria-hidden="true"><use href="#i-off" /></svg><span class="check-label">Máy chủ</span><span class="check-value">Chưa kết nối</span></li>
+    <li id="check-booth"><svg aria-hidden="true"><use href="#i-off" /></svg><span class="check-label">dslrBooth</span><span class="check-value">Chưa kiểm tra</span></li>
+  </ul>
+  <p class="facts muted" id="facts"></p>
+
+  <section class="notice" id="import-panel" hidden aria-labelledby="import-title">
+    <h2 id="import-title">Đã tìm thấy cấu hình cũ</h2>
+    <p>Tệp <code id="legacy-path"></code> có sẵn cấu hình. Nhập để khỏi gõ lại.</p>
+    <button type="button" class="btn" id="import-button">Nhập cấu hình</button>
+    <p id="import-result" role="status"></p>
+  </section>
+
+  <section class="notice notice-warn" id="missing-secrets" hidden>
+    <p id="missing-secrets-text"></p>
+    <button type="button" class="btn" id="goto-settings">Mở Cài đặt</button>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="Khu vực">
+    <button type="button" role="tab" id="tab-log" aria-controls="panel-log" aria-selected="true">Nhật ký</button>
+    <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Cài đặt</button>
+  </div>
+
+  <section class="panel" id="panel-log" role="tabpanel" aria-labelledby="tab-log">
+    <pre class="log" id="log-lines" tabindex="0" aria-label="Nhật ký gần đây"></pre>
+    <p class="muted small">Tệp nhật ký: <code id="log-dir"></code></p>
+  </section>
+
+  <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <form id="settings-form" autocomplete="off" novalidate>
+      <p class="form-error" id="save-error" role="alert"></p>
+
+      <fieldset>
+        <legend>Máy chủ</legend>
+        <div class="field">
+          <label for="extensionServiceWsUrl">Địa chỉ máy chủ (WebSocket)</label>
+          <input type="text" id="extensionServiceWsUrl" spellcheck="false" placeholder="wss://ten-may-chu/agent" aria-describedby="error-extensionServiceWsUrl" />
+          <p class="field-error" id="error-extensionServiceWsUrl"></p>
+        </div>
+        <div class="field">
+          <label for="extensionServiceWsToken">Mã kết nối (token)</label>
+          <input type="password" id="extensionServiceWsToken" aria-describedby="hint-extensionServiceWsToken error-extensionServiceWsToken" />
+          <p class="field-hint" id="hint-extensionServiceWsToken"></p>
+          <p class="field-error" id="error-extensionServiceWsToken"></p>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>dslrBooth trên máy này</legend>
+        <div class="field">
+          <label for="dslrBoothPassword">Mật khẩu dslrBooth</label>
+          <input type="password" id="dslrBoothPassword" aria-describedby="hint-dslrBoothPassword error-dslrBoothPassword notice-dslrBoothPassword" />
+          <p class="field-hint" id="hint-dslrBoothPassword"></p>
+          <p class="field-error" id="error-dslrBoothPassword"></p>
+          <p class="field-notice" id="notice-dslrBoothPassword"></p>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="dslrBoothApiPort">Cổng API dslrBooth</label>
+            <input type="number" inputmode="numeric" id="dslrBoothApiPort" min="1" max="65535" aria-describedby="error-dslrBoothApiPort notice-dslrBoothApiPort" />
+            <p class="field-error" id="error-dslrBoothApiPort"></p>
+            <p class="field-notice" id="notice-dslrBoothApiPort"></p>
+          </div>
+          <div class="field">
+            <label for="triggerServerPort">Cổng nhận trigger</label>
+            <input type="number" inputmode="numeric" id="triggerServerPort" min="1" max="65535" aria-describedby="hint-triggerServerPort error-triggerServerPort" />
+            <p class="field-hint" id="hint-triggerServerPort">URL trigger trong dslrBooth: http://127.0.0.1:<span id="trigger-port-echo">3001</span>/dslrbooth-event</p>
+            <p class="field-error" id="error-triggerServerPort"></p>
+          </div>
+        </div>
+        <div class="field field-check">
+          <input type="checkbox" id="autoOpenDisplay" aria-describedby="notice-autoOpenDisplay" />
+          <label for="autoOpenDisplay">Tự mở màn hình “Khách tiếp theo”</label>
+          <p class="field-notice" id="notice-autoOpenDisplay"></p>
+        </div>
+      </fieldset>
+
+      <details>
+        <summary>Nâng cao</summary>
+        <div class="field">
+          <label for="logLevel">Mức nhật ký</label>
+          <select id="logLevel" aria-describedby="notice-logLevel">
+            <option value="error">error</option>
+            <option value="warn">warn</option>
+            <option value="info">info</option>
+            <option value="http">http</option>
+            <option value="verbose">verbose</option>
+            <option value="debug">debug</option>
+            <option value="silly">silly</option>
+          </select>
+          <p class="field-notice" id="notice-logLevel"></p>
+        </div>
+        <div class="field">
+          <label for="logDir">Thư mục nhật ký (chỉ bản dòng lệnh dùng)</label>
+          <input type="text" id="logDir" spellcheck="false" aria-describedby="error-logDir" />
+          <p class="field-error" id="error-logDir"></p>
+        </div>
+      </details>
+
+      <p class="notice notice-warn" id="restart-required-notice" hidden>
+        Một số thay đổi chỉ có hiệu lực sau khi khởi động lại relay.
+        <button type="button" class="btn" id="restart-button">Khởi động lại relay</button>
+      </p>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="save-button">Lưu cài đặt</button>
+        <span id="save-result" role="status"></span>
+      </div>
+    </form>
+
+    <fieldset class="prefs">
+      <legend>Khởi động</legend>
+      <div class="field field-check">
+        <input type="checkbox" id="startRelayOnLaunch" />
+        <label for="startRelayOnLaunch">Tự chạy relay khi mở ứng dụng</label>
+      </div>
+      <div class="field field-check">
+        <input type="checkbox" id="startWithWindows" />
+        <label for="startWithWindows">Mở cùng Windows</label>
+      </div>
+      <p class="form-error" id="preferences-error" role="alert"></p>
+    </fieldset>
+    <p class="muted small">Đóng cửa sổ chỉ thu xuống khay hệ thống; relay vẫn chạy. Muốn tắt hẳn: chuột phải biểu tượng ở khay → “Thoát hẳn”.</p>
+  </section>
+</main>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
