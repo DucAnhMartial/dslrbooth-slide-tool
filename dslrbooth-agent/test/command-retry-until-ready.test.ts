@@ -9,7 +9,9 @@ function harness(results: Array<{ isSuccessful: boolean; rawResponse?: string; e
   // AGT-08: the Agent's count of local session_start triggers. Bumping it does
   // NOT move `now`: a session_start and a command can share a millisecond.
   let generation = 0
-  let active = true
+  // Bumped by the Agent on every stop / socket status change (a drop AND the
+  // reconnect that follows), so a reading taken at entry detects both.
+  let connection = 0
   let startCalls = 0
   const startHooks = new Map<number, () => void>()
   const stamps: Array<string | undefined> = []
@@ -30,7 +32,7 @@ function harness(results: Array<{ isSuccessful: boolean; rawResponse?: string; e
     closeDisplay: vi.fn(async () => {}),
     setActiveJobId: (value: string | undefined) => { activeJobId = value; stamps.push(value) },
     getLocalSessionGeneration: () => generation,
-    isActive: () => active,
+    getConnectionGeneration: () => connection,
     readyPollMs: 2_000,
     readyRetryTotalMs: 4_000,
     now: () => now,
@@ -45,7 +47,9 @@ function harness(results: Array<{ isSuccessful: boolean; rawResponse?: string; e
     /** Every value passed to setActiveJobId, in order. */
     stamps: () => stamps,
     startLocalSession: () => { generation += 1 },
-    stop: () => { active = false },
+    stop: () => { connection += 1 },
+    /** A drop and an immediate reconnect: the socket looks connected again. */
+    reconnect: () => { connection += 2 },
     advance: (ms: number) => { now += ms },
     /** Runs `fn` inside the n-th (1-based) dslrBooth.startSession call, before it returns. */
     onStartSessionCall: (n: number, fn: () => void) => { startHooks.set(n, fn) },
@@ -216,6 +220,22 @@ describe('start_session concurrency and shutdown', () => {
     h.deps.sleep = vi.fn(async (ms: number) => { h.advance(ms); h.stop() })
     await h.handle({ type: 'command', action: 'start_session', jobId: 'job-S' })
     expect(h.startSession).toHaveBeenCalledOnce()
+    expect(h.activeJobId()).toBeUndefined()
+  })
+
+  it('stops polling after a drop-and-reconnect during the wait, even though the socket is connected again', async () => {
+    const h = harness([busy, busy, busy])
+    h.deps.sleep = vi.fn(async (ms: number) => { h.advance(ms); h.reconnect() })
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-R' })
+    expect(h.startSession).toHaveBeenCalledOnce()
+    expect(h.activeJobId()).toBeUndefined()
+  })
+
+  it('does not call the booth at all when the connection changed before the first attempt', async () => {
+    const h = harness([busy])
+    h.deps.closeDisplay = vi.fn(async () => { h.reconnect() })
+    await h.handle({ type: 'command', action: 'start_session', jobId: 'job-P' })
+    expect(h.startSession).not.toHaveBeenCalled()
     expect(h.activeJobId()).toBeUndefined()
   })
 })

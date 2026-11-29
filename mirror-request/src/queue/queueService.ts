@@ -885,7 +885,10 @@ export class QueueService {
       this.store.recordAckError(jobId, reason);
       this.store.setBoothIdle();
       this.clearBusyTimer();
-      if (/not on the start screen/i.test(reason)) {
+      // The booth's own "not ready", and the Agent's two "not now" refusals
+      // (another start_session in flight; the WS changed while it waited):
+      // all are the booth's state, never the guest's, so none charges a retry.
+      if (/not on the start screen|start_session is already in progress|disconnected while waiting/i.test(reason)) {
         this.captureCounts.delete(jobId); // requeued or failed: either way this dispatch's shots are void
         const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
         if (count >= 8) {

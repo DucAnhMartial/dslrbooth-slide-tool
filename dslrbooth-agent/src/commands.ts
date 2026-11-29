@@ -41,8 +41,12 @@ export interface CommandDeps {
    * decide whether a local session happened.
    */
   getLocalSessionGeneration(): number
-  /** False once the Agent is stopped or the WS is down: the retry loop must stop polling the booth. */
-  isActive(): boolean
+  /**
+   * Changes on every stop and every socket status change, so a reading taken
+   * when the command arrived detects a drop even after a quick reconnect: the
+   * server has requeued that dispatch by then, so the loop must stop polling.
+   */
+  getConnectionGeneration(): number
   readyPollMs: number
   readyRetryTotalMs: number
   now?(): number
@@ -104,6 +108,8 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // timestamp EARLIER than that reading and slipped past both `>` and `>=`.
     // Snapshotting before the await is what catches it, so this line must stay
     // above `closeDisplay()`.
+    const connectionAtEntry = deps.getConnectionGeneration()
+    const connectionChanged = (): boolean => deps.getConnectionGeneration() !== connectionAtEntry
     const generationAtEntry = deps.getLocalSessionGeneration()
     const localSessionStartedSince = (): boolean => deps.getLocalSessionGeneration() !== generationAtEntry
     const abortForLocalSession = (): true => {
@@ -140,6 +146,7 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     // A local session that began while the display window was closing must stop
     // the command BEFORE it touches the booth, not after one wasted call.
     if (localSessionStartedSince()) return abortForLocalSession()
+    if (connectionChanged()) return abortForInactive()
     let result = await deps.dslrBooth.startSession(mode)
 
     while (!result.isSuccessful && /not on the start screen/i.test(result.errorMessage ?? '')) {
@@ -152,7 +159,7 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
       // more command to the booth. It reads the same generation counter AGT-08
       // builds in agent.ts, so it is not a second mechanism.
       if (localSessionStartedSince()) return abortForLocalSession()
-      if (!deps.isActive()) return abortForInactive()
+      if (connectionChanged()) return abortForInactive()
       result = await deps.dslrBooth.startSession(mode)
     }
 

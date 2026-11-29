@@ -76,6 +76,24 @@ describe('QueueService busy booth NAK backoff', () => {
     expect(row(store, jobId)).toMatchObject({ status: 'failed', retries: 0, stall_reason: 'booth_busy_timeout' });
   });
 
+  it('treats the Agent\'s own busy and connection-changed refusals as no-retry busy NAKs', () => {
+    // Both are the Agent saying "not now" after a WS drop and redispatch — a
+    // system-side fault (D-01), so they must not spend the guest's budget.
+    for (const reason of [
+      'busy: a start_session is already in progress',
+      'agent stopped or disconnected while waiting for the start screen',
+    ]) {
+      vi.useFakeTimers();
+      const { store, service, jobId } = setup(`JOB-${reason.slice(0, 4)}`);
+      service.start();
+      vi.advanceTimersByTime(250 + CONFIG.NEXT_GUEST_COUNTDOWN_MS);
+      service.onAgentAck(jobId, false, reason);
+      expect(row(store, jobId)).toMatchObject({ status: 'queued', retries: 0 });
+      service.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps other NAK reasons on the existing retry-charging path', () => {
     const { store, service, jobId } = setup();
     dispatch(store, jobId);
