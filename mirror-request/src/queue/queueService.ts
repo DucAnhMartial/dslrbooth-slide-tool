@@ -632,6 +632,10 @@ export class QueueService {
       // path must too.
       this.clearReleaseGraceTimer();
       this.store.openBoothAttempt();
+    } else if (currentJobId === undefined && this.store.sealPendingPrint(jobId)) {
+      // X1 (audit 2026-11-29): the Agent keeps a finished job's jobId, so this
+      // is a walk-up session; its upload must not be delivered late to that job.
+      queueLogger.warn(`Late delivery for ${jobId} sealed: a new booth session started under its jobId`);
     }
   }
 
@@ -1641,6 +1645,11 @@ export class QueueService {
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
+    if (!wrote && pending.approvedBy === 'sealed') {
+      queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
+      if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);
+      return;
+    }
     if (!wrote) {
       queueLogger.info(`Print upload for ${jobId} ignored: this attempt was already finalized with a photo already sent`);
       if (this.store.getBoothCurrentJobId() === undefined && pending.photoUrl !== photoUrl) {

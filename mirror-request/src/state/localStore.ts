@@ -2193,9 +2193,19 @@ export class LocalStore {
     const result = this.db.prepare(`
       UPDATE pending_print
       SET photo_url = ?, updated_at = ?
-      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL))
+      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL AND approved_by IS NOT 'sealed'))
     `).run(photoUrl, new Date().toISOString(), jobId);
     return result.changes === 1;
+  }
+
+  // Audit 2026-11-29 X1: closes the late-delivery door of a no_photo slot once
+  // a new dslrBooth session has started under that job's stale jobId — any
+  // upload tagged with it from then on may be a stranger's.
+  sealPendingPrint(jobId: string): boolean {
+    return this.db.prepare(`
+      UPDATE pending_print SET approved_by = 'sealed', updated_at = ?
+      WHERE jobId = ? AND status = 'resolved' AND photo_url IS NULL AND approved_by IS NOT 'sealed'
+    `).run(new Date().toISOString(), jobId).changes === 1;
   }
 
   // D11-05 (phase 11): the ONE finalize predicate — replacing the old
