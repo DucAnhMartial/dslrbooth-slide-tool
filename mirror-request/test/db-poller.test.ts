@@ -8,18 +8,11 @@ import { DBPoller } from '../src/ingestion/dbPoller';
 import logger from '../src/logging/logger';
 import { loadConfig } from '../src/config';
 
-// `dbPoller.ts` loads the driver via a lazy `require('mysql2/promise')` (kept
-// lazy on purpose so a missing driver degrades to a log instead of a crash —
-// see task 1's <action>). `vi.mock('mysql2/promise', ...)` does not intercept
-// that call: vite-node's mock interception only covers statically-analyzed
-// `import` statements, and a runtime CommonJS `require()` for an externalized
-// node_modules package resolves through Node's real module loader instead
-// (confirmed experimentally — a hoisted `vi.mock` here still let a real DNS
-// lookup through). Because Node's CJS loader shares one module-cache instance
-// keyed by resolved path regardless of how `require` was obtained, we instead
-// grab the real, already-installed `mysql2/promise` module object via
-// `createRequire` and spy on its `createPool` export directly — the same
-// object `dbPoller.ts`'s own `require('mysql2/promise')` call will return.
+// mysql2 is an externalized CommonJS package, so `vi.mock('mysql2/promise')`
+// does not reliably intercept it (a hoisted mock once let a real DNS lookup
+// through). Node's CJS loader keeps one module object per resolved path, and
+// `dbPoller.ts`'s default import reads `createPool` off that object at call
+// time — so spying on the object obtained via `createRequire` is enough.
 const nodeRequire = createRequire(import.meta.url);
 const mysql2Promise = nodeRequire('mysql2/promise');
 
@@ -134,7 +127,7 @@ describe('DBPoller — typed config + mocked-pool harness', () => {
       expect(queryMock).toHaveBeenCalled();
     });
 
-    const sql = queryMock.mock.calls[0][0] as string;
+    const { sql } = queryMock.mock.calls[0][0] as { sql: string };
     expect(sql).toMatch(/^\s*SELECT\b/i);
     expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|DROP|ALTER)\b/i);
 
@@ -150,7 +143,6 @@ describe('DBPoller — retry, reconcile, audit-skip, advance (task 2)', () => {
   let releaseMock: ReturnType<typeof vi.fn>;
   let endMock: ReturnType<typeof vi.fn>;
   let getConnectionMock: ReturnType<typeof vi.fn>;
-  let createPoolMock: ReturnType<typeof vi.spyOn>;
   let warnSpy: ReturnType<typeof vi.spyOn>;
   let infoSpy: ReturnType<typeof vi.spyOn>;
 
@@ -165,7 +157,7 @@ describe('DBPoller — retry, reconcile, audit-skip, advance (task 2)', () => {
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
       getConnection: getConnectionMock,
       end: endMock,
     });
@@ -223,6 +215,32 @@ describe('DBPoller — retry, reconcile, audit-skip, advance (task 2)', () => {
     );
     expect(cycleFailedCalls).toHaveLength(1);
 
+    poller.stop();
+  });
+
+  it('a tick whose getConnection() never settles blocks later ticks from stacking a second cycle', async () => {
+    vi.useFakeTimers();
+    getConnectionMock
+      .mockResolvedValueOnce({ query: queryMock, release: releaseMock })
+      .mockReturnValue(new Promise(() => {}));
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3000); // second cycle hangs in getConnection()
+    expect(getConnectionMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(getConnectionMock).toHaveBeenCalledTimes(2);
+    poller.stop();
+  });
+
+  it('the cursor query carries a driver-side timeout, and a timed-out query counts as a failed cycle', async () => {
+    queryMock.mockRejectedValue(Object.assign(new Error('Query inactivity timeout'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }));
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(poller.getStatus().consecutiveFailures).toBe(1));
+    expect(queryMock.mock.calls[0][0]).toMatchObject({ timeout: 10_000 });
     poller.stop();
   });
 
@@ -312,7 +330,6 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
   let releaseMock: ReturnType<typeof vi.fn>;
   let endMock: ReturnType<typeof vi.fn>;
   let getConnectionMock: ReturnType<typeof vi.fn>;
-  let createPoolMock: ReturnType<typeof vi.spyOn>;
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
   const dbConfig = { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' };
@@ -340,7 +357,7 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
     releaseMock = vi.fn();
     endMock = vi.fn().mockResolvedValue(undefined);
     getConnectionMock = vi.fn().mockResolvedValue({ query: queryMock, release: releaseMock });
-    createPoolMock = vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
       getConnection: getConnectionMock,
       end: endMock,
     });

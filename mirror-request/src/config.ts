@@ -79,12 +79,6 @@ export function loadConfig(): EnvConfig {
     return n;
   };
 
-  const toBool = (key: string, fallback: boolean): boolean => {
-    const val = get(key);
-    if (val === undefined) return fallback;
-    return val === 'true' || val === '1';
-  };
-
   const toCSV = (key: string, fallback: string[]): string[] => {
     const val = get(key);
     if (!val) return fallback;
@@ -218,15 +212,6 @@ export function loadConfig(): EnvConfig {
     DB_PASSWORD: get('DB_PASSWORD') ?? '',
     DB_POLL_INTERVAL_MS: toNum('DB_POLL_INTERVAL_MS', 3000),
     DB_POLL_BATCH_SIZE:  toNum('DB_POLL_BATCH_SIZE', 50),
-    SMTP_HOST: get('SMTP_HOST') ?? 'smtp.example.com',
-    SMTP_PORT: toNum('SMTP_PORT', 587),
-    SMTP_SECURE: toBool('SMTP_SECURE', false),
-    SMTP_USER: get('SMTP_USER') ?? 'no-reply@example.com',
-    SMTP_PASS: get('SMTP_PASS') ?? '',
-    EMAIL_FROM: get('EMAIL_FROM') ?? 'Photo Booth <no-reply@example.com>',
-    TWILIO_ACCOUNT_SID: get('TWILIO_ACCOUNT_SID') ?? '',
-    TWILIO_AUTH_TOKEN: get('TWILIO_AUTH_TOKEN') ?? '',
-    TWILIO_FROM_NUMBER: get('TWILIO_FROM_NUMBER') ?? '+15550000000',
     SESSION_TIMEOUT_MS:       toNum('SESSION_TIMEOUT_MS',  300_000),
     NEXT_GUEST_COUNTDOWN_MS:  toNum('NEXT_GUEST_COUNTDOWN_MS', 7000),
     SESSION_MAX_RETRIES:      toNum('SESSION_MAX_RETRIES', 2),

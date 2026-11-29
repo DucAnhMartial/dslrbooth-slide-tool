@@ -117,7 +117,7 @@ describe('Phase 5: Display feed', () => {
   });
 
   it('client receives snapshot on connect', async () => {
-    const msg = await new Promise<any>((resolve, reject) => {
+    const msg = await new Promise<any>((resolve) => {
       const ws = new WebSocket(wsUrl);
       const timer = setTimeout(() => {
         ws.close();

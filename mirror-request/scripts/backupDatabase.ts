@@ -110,7 +110,7 @@ function permBits(p: string): number {
   return fs.statSync(p).mode & 0o777;
 }
 
-export function runBackup(opts: BackupOptions, log: (line: string) => void = console.log): BackupResult {
+export function runBackup(opts: BackupOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): BackupResult {
   // Step 1 — the destination must not be inside the repository. A backup holds
   // real guest PII; one inside the tree is one `git add .` from git history,
   // which cannot be undone. (It also covers the old data/backups directory, which
@@ -357,9 +357,9 @@ function main(): void {
     runBackup({ sourcePath: cfg.BACKUP_SOURCE_PATH, destDir: cfg.BACKUP_DEST_DIR, keepCount: cfg.BACKUP_KEEP_COUNT });
   } catch (err) {
     if (err instanceof BackupError) {
-      console.error(`${err.step}: ${err.message}`);
+      process.stderr.write(`${err.step}: ${err.message}\n`);
     } else {
-      console.error(`UNEXPECTED: ${(err as Error).message}`);
+      process.stderr.write(`UNEXPECTED: ${(err as Error).message}\n`);
     }
     process.exit(1);
   }

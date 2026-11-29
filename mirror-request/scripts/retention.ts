@@ -167,14 +167,14 @@ function hasRecentBackup(dir: string, maxAgeHours: number, now: number): boolean
  * fails, can pass its own.
  */
 export function openLocalStore(dbPath: string): LocalStore {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { LocalStore: Store } = require('../src/state/localStore') as typeof import('../src/state/localStore');
   return new Store(dbPath);
 }
 
 export function runRetention(
   opts: RetentionOptions,
-  log: (line: string) => void = console.log,
+  log: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
   openStore: (dbPath: string) => LocalStore = openLocalStore,
 ): RetentionResult {
   const now = opts.now ?? Date.now();
@@ -255,12 +255,12 @@ function main(): void {
     // A thunk, so a missing RETENTION_DAYS is reported before any other config is read.
     const opts = readOptions(process.env, productionPath, () => loadBackupConfig().BACKUP_DEST_DIR);
     runRetention(opts);
-    console.log('RETENTION_OK');
+    process.stdout.write('RETENTION_OK\n');
   } catch (err) {
     if (err instanceof RetentionError) {
-      console.error(`${err.step}: ${err.message}`);
+      process.stderr.write(`${err.step}: ${err.message}\n`);
     } else {
-      console.error(`UNEXPECTED: ${(err as Error).message}`);
+      process.stderr.write(`UNEXPECTED: ${(err as Error).message}\n`);
     }
     process.exit(1);
   }

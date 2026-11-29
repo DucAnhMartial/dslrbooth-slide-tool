@@ -88,6 +88,36 @@ describe('WR-04: the password is read from stdin, never from argv', () => {
     expect(calls).toEqual([true, false]);
   });
 
+  // A raw-mode TTY has no line discipline: Enter arrives as a bare '\r' and
+  // the stream never ends, so waiting for '\n' hangs the prompt forever.
+  function rawTty(chunk: string): PassThrough & { isTTY?: boolean; setRawMode?: (m: boolean) => void; modes: boolean[] } {
+    const stream = new PassThrough() as PassThrough & { isTTY?: boolean; setRawMode?: (m: boolean) => void; modes: boolean[] };
+    stream.isTTY = true;
+    stream.modes = [];
+    stream.setRawMode = (mode: boolean) => {
+      stream.modes.push(mode);
+    };
+    queueMicrotask(() => stream.write(chunk));
+    return stream;
+  }
+
+  it('treats a bare CR (Enter in raw mode) as the end of the line', async () => {
+    const stream = rawTty('typed-at-a-prompt\r');
+
+    await expect(readPasswordFrom(stream)).resolves.toBe('typed-at-a-prompt');
+    expect(stream.modes).toEqual([true, false]);
+  });
+
+  it.each([
+    ['Ctrl-C', '\x03'],
+    ['Ctrl-D', '\x04'],
+  ])('rejects on %s in raw mode and restores echo', async (_name, key) => {
+    const stream = rawTty(`half-typed${key}`);
+
+    await expect(readPasswordFrom(stream)).rejects.toThrow(/cancel/i);
+    expect(stream.modes).toEqual([true, false]);
+  });
+
   // -------------------------------------------------------------------------
   // Non-vacuity: the value actually reaching hashPassword is the one typed.
   // -------------------------------------------------------------------------
