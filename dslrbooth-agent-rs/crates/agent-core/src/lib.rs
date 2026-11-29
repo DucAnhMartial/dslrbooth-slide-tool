@@ -7,5 +7,6 @@ pub mod config;
 pub mod dslrbooth;
 pub mod live_config;
 pub mod logging;
+pub mod messages;
 pub mod outbox;
 pub mod reachability;
