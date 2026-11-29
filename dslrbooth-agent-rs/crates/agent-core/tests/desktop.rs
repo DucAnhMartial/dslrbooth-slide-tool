@@ -686,3 +686,16 @@ async fn the_mask_list_is_the_two_stored_secrets() {
     configured(&s).await;
     assert_eq!(s.desktop.mask_secrets(), ["tok-PLAIN", "pw-PLAIN"]);
 }
+
+#[test]
+fn a_save_replaces_the_config_atomically_and_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-rs.json");
+    // A temp file left by an earlier interrupted save must not survive or be read.
+    std::fs::write(dir.path().join("config-rs.json.tmp"), "{ torn").unwrap();
+    let s = store(&path, true);
+    s.apply_patch(complete().as_object().unwrap()).unwrap();
+    assert!(!dir.path().join("config-rs.json.tmp").exists());
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["extensionServiceWsUrl"], "ws://svc.test/agent");
+}

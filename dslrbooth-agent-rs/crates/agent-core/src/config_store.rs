@@ -142,7 +142,11 @@ impl ConfigStore {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
-        fs::write(&self.path, text).map_err(|e| e.to_string())
+        // tmp + rename: a power cut mid-save must not leave a corrupt config, which would
+        // also skip the one-time Electron import on the next start.
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
     }
 
     /// Never set and set-but-unreadable both come back as `None`: an

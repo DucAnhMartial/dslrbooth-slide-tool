@@ -68,14 +68,16 @@ pub fn open_display_window(port: u16) {
 }
 
 pub async fn close_display_window() {
-    let pid = DISPLAY
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .map(|c| c.id());
-    let Some(pid) = pid.filter(|_| cfg!(windows)) else {
+    let child = DISPLAY.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(mut child) = child.filter(|_| cfg!(windows)) else {
         return;
     };
+    // Edge already exited: its PID may be reused, and `/T /F` would kill someone else's tree.
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    // `child` stays alive (handle held) until taskkill is done, so the PID cannot be recycled meanwhile.
+    let pid = child.id();
     let status = tokio::process::Command::new("taskkill.exe")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -87,4 +89,5 @@ pub async fn close_display_window() {
         Ok(_) => info!("Display hidden; returning control to dslrBooth"),
         Err(e) => warn!("Failed to close display window: {e}"),
     }
+    drop(child);
 }

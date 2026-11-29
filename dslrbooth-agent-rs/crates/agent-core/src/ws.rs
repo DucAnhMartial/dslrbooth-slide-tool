@@ -148,6 +148,7 @@ async fn run_loop(
             Ok(mut ws) => {
                 info!("WebSocket connected to Extension Service");
                 let (tx, mut rx) = mpsc::unbounded_channel();
+                let own_tx = tx.clone();
                 *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
                 emit(WsEvent::Connected);
 
@@ -198,7 +199,12 @@ async fn run_loop(
                         }
                     }
                 };
-                *out.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                // A quick stop/start may already have stored the next connection's sender: only clear our own.
+                let mut slot = out.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.as_ref().is_some_and(|s| s.same_channel(&own_tx)) {
+                    *slot = None;
+                }
+                drop(slot);
                 closed
             }
         };
