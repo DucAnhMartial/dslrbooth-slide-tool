@@ -336,7 +336,7 @@ govern):
 |---|---|---|
 | `VIEW_PROBE_INTERVAL_MS` | `60000` (1 min) | How often the VIEW health probe (§10) checks that `photobooth.registrations` still resolves and that its ordering backstop (`COUNT(*)` vs `COUNT(DISTINCT registered_at)`) still holds. Also the cadence of the D-05 name-fallback audit. |
 | `STATUS_RATE_LIMIT_WINDOW_MS` | `60000` (1 min) | The fixed window `GET /status/:jobId`'s rate limiter (§10) counts requests within, per client address. |
-| `STATUS_RATE_LIMIT_MAX` | `30` | Requests allowed per client address per window before the (max+1)th is refused with `429`. |
+| `STATUS_RATE_LIMIT_MAX` | `30` | Misses (unknown ids, `404`) allowed per client address per window; a lookup of a real id is refunded, so guests sharing one NAT never throttle each other. Past the limit every request from that address gets `429`, real ids included, until the window ends. |
 | `STATUS_RATE_LIMIT_MAX_KEYS` | `10000` | The upper bound on how many distinct client addresses the limiter tracks simultaneously — bounds memory under key-rotation pressure from an attacker rotating source addresses. |
 
 None of these four belongs in the fail-fast table above: all four have

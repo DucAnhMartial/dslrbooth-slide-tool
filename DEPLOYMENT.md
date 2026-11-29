@@ -206,7 +206,7 @@ hiện tại đúng là đã bỏ đi.
 Còn lại đều có mặc định đúng ngay: `PORT=3002`, `HOST=0.0.0.0`,
 `DB_POLL_INTERVAL_MS=3000`, `DB_POLL_BATCH_SIZE=50`,
 `SESSION_TIMEOUT_MS=300000`, `BOOTH_RELEASE_TIMEOUT_MS=120000` (vestigial từ
-Phase 11 — xem đoạn dưới), `STATUS_RATE_LIMIT_MAX=30`/phút/IP,
+Phase 11 — xem đoạn dưới), `STATUS_RATE_LIMIT_MAX=30` lượt **tra trượt (404)**/phút/IP,
 `CMS_LOGIN_RATE_LIMIT_MAX=10`/15 phút/IP.
 Bảng đầy đủ kèm thông điệp lỗi từng khoá: **OPS-RUNBOOK §3**.
 
@@ -565,9 +565,10 @@ thứ tự duy nhất qua 200 lần đọc), **khớp thứ tự đến**, đún
 SQLite sắp xếp. Chống trùng khi một khách bấm gửi 3 lần đồng thời: luôn ra
 đúng một jobId.
 
-Lưu ý về `STATUS_RATE_LIMIT_MAX=30`/phút/IP: nếu khán giả cùng ra Internet qua
-**một NAT**, họ dùng chung hạn mức đó. Có mạng khách kiểu vậy thì nâng giá
-trị này trước sự kiện.
+Lưu ý về `STATUS_RATE_LIMIT_MAX=30`/phút/IP: chỉ lượt tra **trượt** (jobId không
+tồn tại, trả 404) mới bị đếm — khách tra đúng mã của mình không tốn hạn mức, nên
+khán giả chung **một NAT** không chặn nhau. Một IP đã tiêu hết 30 lượt trượt thì
+bị từ chối mọi request tới hết cửa sổ, kể cả mã đúng (để 429 không lộ mã nào trúng).
 
 ---
 
@@ -661,5 +662,4 @@ Trước khi mở cửa
   [ ] Phase 11 (retake) đã xanh ở mã nguồn — gate 5 kịch bản trong 11-CONTEXT
       chưa chạy trên booth thật, xem §9 mục 5 / §11 mục 6 / OPS-RUNBOOK §14
   [ ] reboot máy booth, relay tự lên               ← chưa làm
-  [ ] cân nhắc nâng STATUS_RATE_LIMIT_MAX nếu khách đi qua một NAT
 ```

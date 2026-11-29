@@ -170,6 +170,13 @@ export function createStatusRateLimiter(
       return;
     }
 
+    // Only misses spend the budget, so guests behind one NAT polling their own
+    // ids never throttle each other. Counted on arrival and refunded on a hit,
+    // so a parallel burst of guesses is still capped before any response ends.
+    const entry = state.entries.get(key);
+    res.on('finish', () => {
+      if (res.statusCode !== 404 && entry && entry.count > 0) entry.count -= 1;
+    });
     next();
   };
 }

@@ -121,6 +121,8 @@ describe('createStatusRateLimiter — Express middleware factory, bounded memory
       res.body = b;
       return res;
     };
+    // Never emits 'finish', so each pass counts as a miss (no refund).
+    res.on = () => res;
     const calledNext = { value: false };
     return { req: { ip, socket: {} }, res, calledNext };
   }
@@ -240,12 +242,42 @@ describe('GET /status/:jobId — the limiter mounted ahead of the lookup (D-10, 
     }
   });
 
+  it('never spends the budget on a guest polling their own real id — only misses count (NAT-shared IPs)', async () => {
+    const max = 3;
+    const app = buildApp(max);
+    for (let i = 0; i < max * 4; i++) {
+      expect((await request(app).get(`/status/${REAL_JOB_ID}`)).status).toBe(200);
+    }
+  });
+
+  it('once misses exhaust the budget, every request from that client is refused, real ids included', async () => {
+    const max = 3;
+    const app = buildApp(max);
+    for (let i = 0; i < max; i++) {
+      expect((await request(app).get(`/status/${FAKE_JOB_ID}-${i}`)).status).toBe(404);
+    }
+    // A real id must look exactly like a miss once throttled, or a guesser
+    // would learn which guess hit from a 200 among the 429s.
+    expect((await request(app).get(`/status/${FAKE_JOB_ID}-x`)).status).toBe(RATE_LIMITED_STATUS);
+    expect((await request(app).get(`/status/${REAL_JOB_ID}`)).status).toBe(RATE_LIMITED_STATUS);
+  });
+
+  it('counts a concurrent burst of misses on arrival, so a parallel burst cannot slip past the budget', async () => {
+    const max = 3;
+    const app = buildApp(max);
+    const statuses = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => request(app).get(`/status/${FAKE_JOB_ID}-burst-${i}`).then((r) => r.status)),
+    );
+    expect(statuses.filter((s) => s === 404)).toHaveLength(max);
+  });
+
   it('throttles the (max+1)th request from one client with the fixed 429 body', async () => {
     const max = 3;
     const app = buildApp(max);
 
+    // Misses spend the budget; a real id is refunded (see the NAT case above).
     for (let i = 0; i < max; i++) {
-      const allowed = await request(app).get(`/status/${REAL_JOB_ID}`);
+      const allowed = await request(app).get(`/status/${FAKE_JOB_ID}`);
       expect(allowed.status).not.toBe(RATE_LIMITED_STATUS);
     }
 
@@ -257,7 +289,7 @@ describe('GET /status/:jobId — the limiter mounted ahead of the lookup (D-10, 
 
   it('produces the identical throttled response for a real id and a fabricated id — compared to each other, not to a literal', async () => {
     const appReal = buildApp(1);
-    await request(appReal).get(`/status/${REAL_JOB_ID}`); // consumes the one allowed request
+    await request(appReal).get(`/status/${FAKE_JOB_ID}`); // a miss consumes the one allowed request
     const throttledReal = await request(appReal).get(`/status/${REAL_JOB_ID}`);
 
     const appFake = buildApp(1);
@@ -274,7 +306,7 @@ describe('GET /status/:jobId — the limiter mounted ahead of the lookup (D-10, 
     const app = buildApp(1);
     const spy = vi.spyOn(store, 'getJob');
 
-    await request(app).get(`/status/${REAL_JOB_ID}`); // allowed — must call store.getJob
+    await request(app).get(`/status/${FAKE_JOB_ID}`); // allowed miss — must call store.getJob
     const callsAfterAllowed = spy.mock.calls.length;
     expect(callsAfterAllowed).toBeGreaterThan(0);
 
@@ -316,7 +348,7 @@ describe('GET /status/:jobId — the limiter mounted ahead of the lookup (D-10, 
 
   it('a fresh router carries no rate-limit state from a prior, fully-throttled case', async () => {
     const throttledApp = buildApp(1);
-    await request(throttledApp).get(`/status/${REAL_JOB_ID}`);
+    await request(throttledApp).get(`/status/${FAKE_JOB_ID}`);
     const throttled = await request(throttledApp).get(`/status/${REAL_JOB_ID}`);
     expect(throttled.status).toBe(RATE_LIMITED_STATUS);
 
