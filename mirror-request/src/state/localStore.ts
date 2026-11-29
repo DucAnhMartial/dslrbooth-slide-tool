@@ -1866,6 +1866,27 @@ export class LocalStore {
     return row.n;
   }
 
+  // D6 (audit 2026-11-29): jobs that ended `failed`. failJob() stamps no time,
+  // and every failure follows a dispatch, so the last dispatched_at stands in.
+  countFailedJobs(fromMs: number, toMs: number): number {
+    const row = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM queue_job WHERE status = 'failed' AND dispatched_at >= ? AND dispatched_at <= ?"
+    ).get(fromMs, toMs) as { n: number };
+    return row.n;
+  }
+
+  // D10 (audit 2026-11-29): a session that started but never opened a print
+  // slot (processing_start is what opens one) - the trace of a dropped trigger,
+  // or of a guest who walked away before the shot.
+  countSessionsWithoutProcessingStart(fromMs: number, toMs: number): number {
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM queue_job j
+      WHERE j.session_started_at >= ? AND j.session_started_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM pending_print p WHERE p.jobId = j.id AND p.composite_path IS NOT NULL)
+    `).get(fromMs, toMs) as { n: number };
+    return row.n;
+  }
+
   // D-02's poisoned-sample exclusion, expressed structurally. The
   // `status = 'completed'` restriction in the WHERE clause below IS the
   // exclusion — it is not one filter among several. A stalled, requeued or

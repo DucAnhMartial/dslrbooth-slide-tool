@@ -759,6 +759,12 @@ precisely enough to act on is this phase's obligation; sending the guest a
 message about it is a later phase's delivery channel (Phase 4). A `failed`
 row means somebody may need to be contacted by hand.
 
+Since the 2026-11-29 audit (D6/D10) `/health` warns, by count, when jobs
+ended `failed` inside `HEALTH_RECONCILE_LOOKBACK_MS` (dated by their last
+`dispatched_at`, since `failed` carries no timestamp of its own), and when a
+session reached `session_start` but no `processing_start` within 10 minutes
+(no print slot was opened) — a lost dslrBooth trigger or a walk-away.
+
 ### Marking a job as "do not re-dispatch"
 
 A job only re-enters the dispatch cycle while its status is `queued`. To

@@ -198,6 +198,8 @@ describe('DBPoller status (OBS-04)', () => {
         countCompletedWithoutEventPhoto: () => 0,
         countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
         countCompletedWithUnknownCompletionTime: () => 0,
+        countFailedJobs: () => 0,
+        countSessionsWithoutProcessingStart: () => 0,
         getRecentResolvedPrintPhotoFlags: () => [],
       },
       agent: { isAgentOnline: () => true },

@@ -88,6 +88,8 @@ export interface HealthDeps {
     countCompletedWithoutEventPhoto(fromMs: number, toMs: number): number;
     countResolvedPendingPrintsWithoutPhotoUrl(fromMs: number, toMs: number): number;
     countCompletedWithUnknownCompletionTime(): number;
+    countFailedJobs(fromMs: number, toMs: number): number;
+    countSessionsWithoutProcessingStart(fromMs: number, toMs: number): number;
   } & PhotoStreakStore;
   agent: { isAgentOnline(): boolean };
   // Every key arrives through here and never through getConfig(): this file has
@@ -331,6 +333,22 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
       warnings.push(
         `${printNoPhoto} print slot(s) were resolved with no photo link: the signature of an upload that ` +
           'arrived late and was attributed to the wrong customer.',
+      );
+    }
+    // D6: a failed job is final, so no grace - the window runs to now.
+    const failedJobs = deps.store.countFailedJobs(windowFrom, nowMs);
+    if (failedJobs > 0) {
+      warnings.push(
+        `${failedJobs} job(s) ended failed in the last ${Math.round(deps.config.HEALTH_RECONCILE_LOOKBACK_MS / 3_600_000)} h: ` +
+          'those guests left the queue without a photo (see stall_reason; a dslrBooth fault fails guests one by one).',
+      );
+    }
+    // D10: 10 minutes is far past any real session (30-60 s measured).
+    const untriggered = deps.store.countSessionsWithoutProcessingStart(windowFrom, nowMs - 10 * 60_000);
+    if (untriggered > 0) {
+      warnings.push(
+        `${untriggered} session(s) started but saw no processing_start within 10 minutes: a dslrBooth trigger may ` +
+          'have been lost (Agent down or not reachable on the booth), or the guest walked away before the shot.',
       );
     }
     // PHO-06 (audit H10): the SAME pair of bounds as the three reads above, so

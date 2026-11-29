@@ -45,6 +45,8 @@ function storeWith(over: Partial<HealthDeps['store']> = {}): HealthDeps['store']
     countCompletedWithoutEventPhoto: () => 0,
     countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
     countCompletedWithUnknownCompletionTime: () => 0,
+    countFailedJobs: () => 0,
+    countSessionsWithoutProcessingStart: () => 0,
     // PHO-06: no recent resolved print slots, so the upload-streak warning stays quiet in these fixtures.
     getRecentResolvedPrintPhotoFlags: () => [],
     ...over,
