@@ -186,6 +186,37 @@ executable, because an installed application cannot reliably write beside
 its own executable on Windows. The window's log pane tails this exact
 file — nothing about the logger itself was re-plumbed for this phase.
 
+The event outbox (events not yet acknowledged by the Extension Service,
+replayed after a reconnect) lives in the same folder:
+
+```
+%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl
+```
+
+**Upgrading from a build that wrote it elsewhere.** Earlier desktop builds
+resolved the outbox against the stored `logDir` (`logs`, relative), so it
+landed in `logs\event-outbox.jsonl` beside the executable or in the working
+directory the app was started from. Before the first start of the new build,
+with the old Agent stopped:
+
+1. Look for `logs\event-outbox.jsonl` in the install folder (the folder
+   holding `dslrBooth Agent.exe`, or `dslrbooth-agent.exe` for the CLI
+   build) and in the folder the old Agent was started from.
+2. Each line is JSON. A line with an `event_id` is an event; a line
+   `{"_acked":"<id>"}` acknowledges one. An event is **unacked** when no
+   `_acked` line carries its `event_id`. In PowerShell, run from that
+   folder:
+   ```powershell
+   $l = Get-Content logs\event-outbox.jsonl | ConvertFrom-Json
+   $acked = $l | ? { $_._acked } | % { $_._acked }
+   $l | ? { $_.event_id -and ($acked -notcontains $_.event_id) }
+   ```
+   No output means nothing is pending — delete the old file.
+3. If events are listed and the new location has no outbox yet, copy the
+   old file to `%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl`; the new
+   build replays it on connect. Events older than 24 hours are dropped by the
+   Agent anyway, so an old file from a past event day can simply be deleted.
+
 ---
 
 ## 6. Tray, auto-start and start-with-Windows

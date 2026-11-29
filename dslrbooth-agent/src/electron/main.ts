@@ -166,7 +166,9 @@ if (!gotLock) {
       setAgent: (next) => {
         agent = next
       },
-      createAgent,
+      // The stored `logDir` default is relative (cwd / beside the .exe); the
+      // event outbox lives under `config.logDir`, so pin it to userData/logs.
+      createAgent: (c, l) => createAgent({ ...c, logDir }, l),
       pushStatus: (status: AgentStatus) => {
         mainWindow?.webContents.send(STATUS_PUSH_CHANNEL, status)
         // The tray tooltip tracks the relay state (T-10-21's other half — an
