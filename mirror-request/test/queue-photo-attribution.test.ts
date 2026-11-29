@@ -105,20 +105,46 @@ describe('photo attribution guards (real LocalStore)', () => {
     const upload = (jobId: string, stem: string, url: string) =>
       service.onAgentEvent('file_upload', jobId, { param1: `${PRINTS}${stem}_1x.jpg`, param2: url, param3: 'print', param4: 'Event' });
 
-    it('X2: A\'s late upload stamped with B\'s jobId is refused; B\'s own upload still lands', () => {
-      shootAndCloseNoPhoto(A, '20261129_100000_000');
+    function dispatchBWithSlot(): void {
       store.enqueueJob({ id: B, queued_at: Date.now() });
       store.setBoothBusy(B);
       service.onAgentEvent('session_start', B, {});
       service.onAgentEvent('processing_start', B, { param1: `${PRINTS}20261129_100200_000.jpg` });
-      const warnSpy = vi.spyOn(queueLogger, 'warn');
+    }
+
+    it('X2: A\'s late upload stamped with B\'s jobId goes to A (stem match), not to B and not dropped', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      dispatchBWithSlot();
 
       upload(B, '20261129_100000_000', URL_A);
       expect(store.getPendingPrint(B)?.photoUrl).toBeUndefined();
-      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
+      expect(store.getJob(A)?.status).toBe('completed');
+      expect(sendPhotoLink).toHaveBeenCalledWith(A, URL_A);
+      expect(sendPhotoLink).not.toHaveBeenCalledWith(B, expect.anything());
 
       upload(B, '20261129_100200_000', URL_B);
       expect(store.getPendingPrint(B)?.photoUrl).toBe(URL_B);
+    });
+
+    it('X2 before B\'s slot opens: A\'s late upload stamped with B still goes to A', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      store.enqueueJob({ id: B, queued_at: Date.now() });
+      store.setBoothBusy(B);
+      service.onAgentEvent('session_start', B, {});
+
+      upload(B, '20261129_100000_000', URL_A);
+      expect(store.getJob(A)?.status).toBe('completed');
+      expect(sendPhotoLink).toHaveBeenCalledWith(A, URL_A);
+    });
+
+    it('an upload whose stem matches no slot at all is refused with a warn', () => {
+      dispatchBWithSlot();
+      const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+      upload(B, '20261129_090000_000', URL_STRANGER);
+      expect(store.getPendingPrint(B)?.photoUrl).toBeUndefined();
+      expect(sendPhotoLink).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
     });
 
     it('X3: a retake\'s discarded-attempt upload does not land in the new attempt\'s slot', () => {

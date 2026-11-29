@@ -1640,6 +1640,26 @@ export class QueueService {
     // moved on.
     const pending = this.store.getPendingPrint(jobId);
 
+    // X2/X3 (audit 2026-11-29, PHO-01): the frame's jobId can be stale (the
+    // Agent keeps the previous guest's) or the upload a discarded retake's.
+    // When the payload names its \Prints\ composite, the slot holding that
+    // stem owns it; no path keeps the behaviour below unchanged.
+    const uploadPath = this.extractCompositePath('file_upload', payload);
+    const uploadStem = /\\Prints\\/i.test(uploadPath) ? this.compositeStem(uploadPath) : undefined;
+    if (uploadStem !== undefined && uploadStem !== this.compositeStem(pending?.compositePath ?? '')) {
+      const owner = this.store.findPendingPrintsByComposite(uploadStem)
+        .find((slot) => slot.jobId !== jobId && this.compositeStem(slot.compositePath) === uploadStem);
+      if (owner) {
+        queueLogger.warn(`Print upload stamped ${jobId} belongs to ${owner.jobId} by composite ${uploadPath}; attributing it there`);
+        this.onFileUpload(owner.jobId, payload);
+        return;
+      }
+      if (pending?.compositePath) {
+        queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
+        return;
+      }
+    }
+
     if (pending === undefined) {
       // D-04: no slot was ever opened for this job, so no session was awaiting
       // a print for it. Deliver nothing. Without this, a stranger pressing
@@ -1664,16 +1684,6 @@ export class QueueService {
     // a photo_url already — a double delivery / replay of the upload the
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
-    // X2/X3 (audit 2026-11-29): the frame's jobId can be stale (previous guest)
-    // or the upload can be a discarded retake's; when the payload names its
-    // \Prints\ composite, it must be this slot's. No path: unchanged behaviour.
-    const uploadPath = this.extractCompositePath('file_upload', payload);
-    if (/\\Prints\\/i.test(uploadPath) && pending.compositePath
-      && this.compositeStem(uploadPath) !== this.compositeStem(pending.compositePath)) {
-      queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
-      return;
-    }
-
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
     if (!wrote && pending.approvedBy === 'sealed') {
       queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
