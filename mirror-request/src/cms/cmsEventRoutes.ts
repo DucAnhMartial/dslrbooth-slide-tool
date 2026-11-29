@@ -503,7 +503,8 @@ export function createCmsEventRoutes(
     }
 
     // D-01: replaces the pointer; never appends. Nothing below this line reads
-    // or writes queue_job or booth_state — the waiting guests are still served.
+    // or writes queue_job or booth_state, but switching to a DIFFERENT event moves
+    // the dispatch gate's cut-off, so guests received before it are held (counted in /health).
     store.setActiveEvent(id);
     // One masked line per switch is the audit trail T-08-18 accepts in place
     // of a block.
