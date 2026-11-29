@@ -392,6 +392,7 @@ export interface EnvConfig {
   // reconciliation window — grace is the upper bound, look-back the lower.
   // Declared by 17-01, read by 17-04. See config.ts for why both exist (D-06).
   HEALTH_RECONCILE_GRACE_MS: number;
+  HEALTH_DISK_MIN_FREE_PCT: number;
   HEALTH_RECONCILE_LOOKBACK_MS: number;
   // PHO-06 (audit H10, Phase 15): how many CONSECUTIVE finished jobs that have a
   // composite but no photo link make /health raise the upload-streak warning.

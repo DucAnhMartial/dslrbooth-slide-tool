@@ -348,6 +348,8 @@ export function loadConfig(): EnvConfig {
     // hop in the chain (audit H9), so a job that completed milliseconds ago
     // does not raise a false alarm.
     HEALTH_RECONCILE_GRACE_MS: toNum('HEALTH_RECONCILE_GRACE_MS', 300_000),
+    // /health warns when the data disk (dirname of LOCAL_STORE_PATH) has less free space than this.
+    HEALTH_DISK_MIN_FREE_PCT: toNum('HEALTH_DISK_MIN_FREE_PCT', 10),
     // OBS-01/OBS-02 — read by 17-04. The LOWER bound: jobs that completed
     // longer ago than this are not examined. The database holds 33 completed
     // jobs from before any of this with no notification row at all; an

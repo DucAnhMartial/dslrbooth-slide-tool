@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import type { EnvConfig } from './types';
 import type { LocalStore } from './state/localStore';
 import type { QueueService } from './queue/queueService';
@@ -237,7 +238,15 @@ export function createApp(deps: ServiceDeps): express.Express {
   // ∪ CMS list) — see src/ops/healthRoute.ts for why that union and not either
   // list alone. Mounting it under '/cms' instead would have inherited the
   // session requirement and made the loopback case unusable.
-  app.use(createHealthRouter({ store, agent: agentServer, config, ingestion }));
+  const dataDir = path.dirname(config.LOCAL_STORE_PATH);
+  const disk = {
+    freeRatio: () => {
+      const s = fs.statfsSync(dataDir);
+      return s.bavail / s.blocks;
+    },
+    minFreePct: config.HEALTH_DISK_MIN_FREE_PCT,
+  };
+  app.use(createHealthRouter({ store, agent: agentServer, config, ingestion, disk }));
 
   // D-13's two layers, in the ONE order that makes them two layers: the IP
   // allow-list gate is mounted BEFORE the router, so a non-whitelisted peer is

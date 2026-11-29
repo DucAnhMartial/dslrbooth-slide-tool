@@ -531,6 +531,25 @@ describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
   });
 });
 
+describe('disk space on /health (audit 2026-11-29 follow-up)', () => {
+  const disk = (freeRatio: () => number) => ({ freeRatio, minFreePct: 10 });
+
+  it('warns when the data disk has less free space than HEALTH_DISK_MIN_FREE_PCT', () => {
+    const report = buildHealthReport(makeDeps({ disk: disk(() => 0.07) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toEqual([expect.stringMatching(/^Only 7% of the data disk is free/)]);
+  });
+
+  it('is quiet above the threshold', () => {
+    expect(buildHealthReport(makeDeps({ disk: disk(() => 0.5) })).warnings).toEqual([]);
+  });
+
+  it('says so when free space cannot be read, instead of passing silently', () => {
+    const report = buildHealthReport(makeDeps({ disk: disk(() => { throw new Error('ENOENT'); }) }));
+    expect(report.warnings).toEqual([expect.stringContaining('could not be read')]);
+  });
+});
+
 describe('K6: refused second Agent connections on /health', () => {
   const NOW = 1_800_000_000_000;
   const agent = (count: number, lastAt: number | null) => ({

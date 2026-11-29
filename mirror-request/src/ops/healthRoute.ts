@@ -146,6 +146,12 @@ export interface HealthDeps {
    * Too small gives false alarms when MySQL is merely slow; too large detects late.
    */
   ingestionStaleCycles?: number;
+  /**
+   * Free space on the disk holding the SQLite file. A full disk makes every
+   * write throw (SQLITE_FULL) and crash-loops the service. Optional so
+   * hand-built fixtures without it stay quiet; app.ts always passes it.
+   */
+  disk?: { freeRatio(): number; minFreePct: number };
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
@@ -272,6 +278,23 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
       `The booth has held job ${inFlight.id} in "${inFlight.status}" for ${heldSec}s — ` +
         `far longer than a session takes. The queue is not advancing behind it.`,
     );
+  }
+
+  if (deps.disk) {
+    let freePct: number | null;
+    try {
+      freePct = Math.floor(deps.disk.freeRatio() * 100);
+    } catch {
+      freePct = null;
+    }
+    if (freePct === null || !Number.isFinite(freePct)) {
+      warnings.push('Free space on the data disk could not be read, so a filling disk would NOT be reported.');
+    } else if (freePct < deps.disk.minFreePct) {
+      warnings.push(
+        `Only ${freePct}% of the data disk is free (threshold ${deps.disk.minFreePct}%): when it fills, every ` +
+          'database write fails and the service crash-loops. Free space (old logs, backups, photos) now.',
+      );
+    }
   }
 
   // K6: a refused Agent connection means a second Agent on the same token (or
