@@ -906,7 +906,8 @@ Every line below is quoted verbatim from the source as it now stands.
 | `Agent heartbeat timeout (<elapsed>ms > <timeout>ms)` | warn | No heartbeat arrived within `HEARTBEAT_TIMEOUT_MS` (default 30 s, §3). The connection is torn down and treated as a disconnect. |
 | `Skipping dispatch: Agent not connected (job <id> stays queued)` | warn | The queue found a job ready to announce, but the Agent is not connected, so nothing was dispatched. This logs **once per outage**, not once per 250 ms tick — its absence during a long outage is the tick working correctly, not a lost log line. |
 | `Skipping dispatch: Agent disconnected during announcement (job <id> stays queued)` | warn | The Agent dropped during the 5-10 s announcement countdown, after the tick-gate above already passed. Same no-retry outcome as the tick-gate case. |
-| `Job <id> requeued after Agent disconnect (no retry charged)` | warn | The Agent disconnected while a job was dispatched or in progress. The job returns to `queued` immediately. |
+| `Job <id> requeued after Agent disconnect (no retry charged)` | warn | The Agent disconnected after dispatch but before `session_start`. The job returns to `queued` immediately. |
+| `Agent disconnected mid-session for job <id>; booth kept bound, awaiting replayed events` | warn | The Agent disconnected after `session_start` — the guest is at the camera. The booth stays `BUSY` and bound; the Agent's outbox replays the session's events on reconnect. While the attempt is open the session timeout still applies; a grace window that expires while the Agent is offline is postponed (`Grace postponed for <id>: Agent offline`) until it returns, or the operator releases the booth from the CMS. |
 
 **The one fact an operator would otherwise misread**, tying back to §6's
 `stall_reason` vocabulary: a requeue caused by the Agent disconnecting or

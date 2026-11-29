@@ -60,6 +60,8 @@ function buildStore(jobs: MockJob[]) {
     getQueueLength: () => jobs.filter((j) => j.status === 'queued').length,
     completeJob: () => false,
     getBoothCurrentJobId: () => undefined,
+    // No session_start in these fixtures: dispatch-time shape (attempt 0).
+    getBoothAttempt: () => ({ attemptOpen: false, attemptNo: 0 }),
     setBoothCurrentJob: () => {},
     getJob: (id: string) => jobs.find((j) => j.id === id),
     getQueuePosition: () => 1,

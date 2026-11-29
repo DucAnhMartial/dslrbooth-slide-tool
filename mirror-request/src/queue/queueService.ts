@@ -920,13 +920,19 @@ export class QueueService {
    */
   onAgentDisconnected(): void {
     if (this.store.getBoothState() !== 'BUSY') return;
+    // Once session_start opened an attempt the guest is at the camera and the
+    // Agent's outbox replays the session's events on reconnect, so keep the
+    // binding and both timers; the grace timer postpones while offline.
+    if (this.store.getBoothAttempt().attemptNo >= 1) {
+      queueLogger.warn(
+        `Agent disconnected mid-session for job ${this.store.getBoothCurrentJobId() ?? 'unknown'}; booth kept bound, awaiting replayed events`,
+      );
+      return;
+    }
     this.clearBusyTimer();
-    // D11-06 (phase 11): a disconnect during a grace window (the booth stays
-    // BUSY throughout grace — Pattern A3, no 5th BoothState value — so this
-    // guard already covers it unmodified) must clear the grace timer BEFORE
-    // the requeue below, or it fires later via finalizePendingPrint() against
-    // a job that has since been requeued and possibly re-dispatched to
-    // someone else.
+    // Before session_start nothing is in front of the camera yet, so the
+    // dispatch is requeued; the grace timer is cleared for symmetry (none can
+    // be open before an attempt).
     this.clearReleaseGraceTimer();
     this.store.setBoothIdle();
     for (const job of this.store.getInFlightJobs()) {

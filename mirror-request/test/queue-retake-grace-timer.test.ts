@@ -232,12 +232,12 @@ describe('QueueService — retake grace timer lifecycle (D11-06)', () => {
     service.stop();
   });
 
-  it('an Agent disconnect during a grace window clears the timer, so advancing past the window afterward fires nothing', () => {
+  it('an Agent disconnect during a grace window keeps the booth bound; grace postpones while offline and finalizes once back', () => {
     vi.useFakeTimers();
     const { store, jobStatus } = buildStore();
     const service = new QueueService(store, CONFIG);
-    const sendPhotoLink = vi.fn(async () => {});
-    service.bindNotificationService({ sendPhotoLink });
+    let online = true;
+    service.bindIsAgentOnline(() => online);
     service.bindSendCommand(() => {});
     service.bindAnnouncement(() => {});
 
@@ -246,17 +246,18 @@ describe('QueueService — retake grace timer lifecycle (D11-06)', () => {
     service.onAgentEvent('session_end'); // unapproved — opens grace
     expect(store.getBoothState()).toBe('BUSY');
 
+    online = false;
     service.onAgentDisconnected();
-    // Released — no longer bound to job-1. (tick()'s own final statement
-    // immediately re-announces job-2, since it is already queued, so the
-    // observable state right after this call is 'ANNOUNCING', not 'IDLE' —
-    // the queue correctly keeps moving rather than sitting idle.)
-    expect(store.getBoothState()).not.toBe('BUSY');
-    expect(store.getBoothCurrentJobId()).not.toBe('job-1');
-    expect(jobStatus['job-1']).toBe('queued'); // requeued, no retry charged
+    expect(store.getBoothState()).toBe('BUSY');
+    expect(store.getBoothCurrentJobId()).toBe('job-1');
+    expect(jobStatus['job-1']).toBe('in_progress');
 
-    vi.advanceTimersByTime(RETAKE_GRACE_MS + 1_000);
-    expect(sendPhotoLink).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RETAKE_GRACE_MS * 3); // offline: postponed, not finalized
+    expect(jobStatus['job-1']).toBe('in_progress');
+
+    online = true;
+    vi.advanceTimersByTime(RETAKE_GRACE_MS);
+    expect(jobStatus['job-1']).toBe('no_photo');
 
     service.stop();
   });
