@@ -48,7 +48,11 @@ export class EventOutbox {
     const pending = this.scan().filter((line): line is OutboxEvent => !('_acked' in line))
       .filter((event) => !this.acked.has(event.event_id))
     const live = pending.filter((event) => typeof event.timestamp !== 'number' || event.timestamp >= cutoff)
-    if (live.length !== pending.length) this.compact(live)
+    if (live.length !== pending.length) {
+      const dropped = pending.filter((event) => !live.includes(event)).map((event) => event.event_id)
+      this.logger.warn(`Event outbox dropped ${dropped.length} unacked event(s) older than 24h: ${dropped.join(', ')}`)
+      this.compact(live)
+    }
     return live
   }
 
@@ -73,7 +77,10 @@ export class EventOutbox {
     !('_acked' in line) && !this.acked.has(line.event_id)
   )): void {
     const content = events.map((event) => JSON.stringify(event)).join('\n')
-    fs.writeFileSync(this.filePath, content ? `${content}\n` : '', 'utf8')
+    // Write-then-rename: a crash mid-write must not truncate the only copy of unacked events.
+    const tmp = `${this.filePath}.tmp`
+    fs.writeFileSync(tmp, content ? `${content}\n` : '', 'utf8')
+    fs.renameSync(tmp, this.filePath)
     this.acked.clear()
     this.ackLines = 0
   }
