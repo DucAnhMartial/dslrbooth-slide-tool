@@ -288,3 +288,42 @@ describe('WS /display — IP allow-list before handshake (D-09/D-10)', () => {
     await closeServer(httpServer);
   });
 });
+
+describe('WS /display — resource limits', () => {
+  async function startDisplay() {
+    const httpServer = http.createServer();
+    const display = new DisplayServer(makeMockQueue() as QueueService, makeMockAgent() as AgentServer, makeStore(), {
+      displayWhitelist: [],
+      pollIntervalMs: 10_000,
+    });
+    display.start(httpServer);
+    const port = await listen(httpServer);
+    return { httpServer, display, port };
+  }
+
+  it('closes a client that sends a frame larger than 1 KB (1009)', async () => {
+    const { httpServer, display, port } = await startDisplay();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/display`);
+    await new Promise((resolve) => ws.once('message', resolve));
+    const code = await new Promise<number>((resolve) => {
+      ws.once('close', (c) => resolve(c));
+      ws.send('x'.repeat(2048));
+    });
+    expect(code).toBe(1009);
+    display.stop();
+    await closeServer(httpServer);
+  });
+
+  it('refuses the upgrade with 503 once 50 screens are connected', async () => {
+    const { httpServer, display, port } = await startDisplay();
+    const clients = (display as unknown as { clients: Set<unknown> }).clients;
+    for (let i = 0; i < 50; i++) clients.add({ close: () => undefined });
+
+    const result = await attemptConnection(`ws://127.0.0.1:${port}/display`);
+    expect(result.opened).toBe(false);
+    expect(result.statusCode).toBe(503);
+
+    display.stop();
+    await closeServer(httpServer);
+  });
+});
