@@ -136,7 +136,7 @@ log, không dán vào chat.
 process không chạy sai, nó **không chạy**. Đó là thiết kế (D-09/D-13) — cấu
 hình sai an ninh phải làm service chết ngay chứ không âm thầm mở cửa. Hệ quả
 thực tế: nếu bạn `pm2 start` khi chưa đủ khoá, nó crash-loop tới
-`max_restarts: 10` rồi dừng.
+`max_restarts` (có backoff, §5) — không phục vụ cho tới khi sửa `.env`.
 
 ### Bốn khoá bắt buộc — production sẽ từ chối khởi động nếu thiếu
 
@@ -163,7 +163,7 @@ dành ghi ở cột bên phải.
 
 Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
 thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
-`max_restarts: 10` — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
+`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
 Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
 `CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
 không bao giờ là mật khẩu thô.
@@ -176,6 +176,8 @@ không bao giờ là mật khẩu thô.
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
 | Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
+| Ký webhook giao ảnh | `NOTIFY_WEBHOOK_SECRET` — đặt thì mỗi POST giao ảnh có `X-Webhook-Timestamp`, `X-Webhook-Id`, `X-Webhook-Signature` = HMAC-SHA256 hex của `` `${timestamp}.${id}.${body}` `` (đúng sơ đồ `/on-register` kiểm, OPS-RUNBOOK §1); receiver nên kiểm. Để trống thì gửi không ký như trước |
+| Đĩa | `HEALTH_DISK_MIN_FREE_PCT` (mặc định `10`) — `/health` cảnh báo khi đĩa chứa `LOCAL_STORE_PATH` còn trống dưới mức này; đĩa đầy thì mọi lần ghi SQLite hỏng và service crash-loop |
 | Webhook cảnh báo | `ALERT_WEBHOOK_URL` — để trống thì cảnh báo hệ thống không tới ai và `/health` đọc `degraded`; không fallback sang khoá giao ảnh |
 
 #### `RETAKE_GRACE_MS` — ân hạn retake (Phase 11)
@@ -318,6 +320,62 @@ pm2 save
 tồn tại, nghĩa là **máy chủ reboot thì service không tự lên**. Làm việc này
 trước sự kiện.
 
+### Crash và khởi động lại (audit 2026-11-29, K5/K14)
+
+- Lỗi không bắt được (`uncaughtException`/`unhandledRejection`, ví dụ `SQLITE_FULL`
+  trong một timer) được ghi `error` rồi service tự `shutdown(1)` sạch (tối đa 5 s)
+  để pm2 khởi động lại, thay vì chết giữa chừng một lần ghi.
+- `ecosystem.config.js`: `max_restarts: 100000` + `exp_backoff_restart_delay: 100`
+  (100 ms nhân đôi, pm2 chặn ở 15 s, về lại 100 ms sau 30 s chạy ổn). pm2 không còn
+  bỏ cuộc sau 10 lần. Đổi file này phải `pm2 delete mirror-service && pm2 start
+  ecosystem.config.js && pm2 save` (§5 cái bẫy ở trên), `pm2 restart` không đọc lại.
+
+### Đẩy cảnh báo `/health` bằng cron (audit 2026-11-29, K3 — việc trên host)
+
+`/health` chỉ "kéo": không ai mở thì không ai biết. `scripts/healthAlert.sh` gọi
+`/health` qua loopback và POST lên `ALERT_WEBHOOK_URL` (cùng dạng payload
+`source/severity/message/timestamp` của view probe) khi service **chuyển** sang
+`degraded`, khi `/health` không trả lời hay trả rác (service chết), và khi hết lỗi.
+Chỉ gửi khi trạng thái **đổi** (con số trong câu cảnh báo bị che trước khi so),
+nên một cảnh báo đứng yên không báo lại mỗi 5 phút; trạng thái cuối nằm ở
+`logs/health-alert.state` (git-ignore; có thể chứa mã job). POST hỏng thì không lưu trạng thái, lần sau gửi lại.
+
+Thêm vào crontab của user chạy service (`crontab -e`), sửa đường dẫn cho đúng host:
+
+```
+*/5 * * * * /opt/mirror_request_dslrobooth/mirror-request/scripts/healthAlert.sh >> /opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log 2>&1
+```
+
+Script đọc `ALERT_WEBHOOK_URL`, `PORT` và `HEALTHCHECK_PING_URL` từ môi trường,
+không có thì từ `mirror-request/.env`. Cần `curl` và `node`.
+
+`HEALTHCHECK_PING_URL` (tuỳ chọn, chỉ script này đọc): đặt thì mỗi lần `/health`
+trả lời, script `curl` URL này — một "dead-man's switch" ngoài máy (ví dụ
+healthchecks.io, lịch 5 phút) sẽ báo khi **ping ngừng**: host chết, cron hỏng,
+hay chính script hỏng, những thứ script không tự báo được. `health-alert.log`
+cũng nên thêm vào snippet logrotate dưới đây.
+
+### Xoay `logs/db-backup.log` (việc trên host, cần sudo)
+
+Log của cron backup do dòng cron ghi nối (`>>`), winston không xoay nó. Cài
+`/etc/logrotate.d/mirror-db-backup` (sửa đường dẫn cho đúng host):
+
+```
+/opt/mirror_request_dslrobooth/mirror-request/logs/db-backup.log
+/opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log {
+  weekly
+  rotate 8
+  maxsize 5M
+  compress
+  missingok
+  notifempty
+  copytruncate
+}
+```
+
+`copytruncate` vì cron giữ file mở bằng `>>` chứ không mở lại theo tín hiệu.
+Kiểm: `sudo logrotate -d /etc/logrotate.d/mirror-db-backup`.
+
 ---
 
 ## 6. Bước 5 — CMS cho người vận hành
@@ -382,7 +440,7 @@ Cấu hình lần đầu qua form trong ứng dụng, cần bốn giá trị:
 
 | Trường | Giá trị |
 |---|---|
-| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` |
+| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` — chỉ khi booth và máy chủ chung LAN tin cậy; khác LAN thì `wss://<tên-miền>/agent` qua proxy TLS (`SECURITY.md`, mục giả định vận chuyển) |
 | `EXTENSION_SERVICE_WS_TOKEN` | đúng `AGENT_WS_TOKEN` ở §3 |
 | `DSLRBOOTH_API_PORT` | `1500` (mặc định của dslrBooth) |
 | `DSLRBOOTH_PASSWORD` | mật khẩu Local API của dslrBooth |

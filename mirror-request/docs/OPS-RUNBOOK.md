@@ -190,6 +190,9 @@ real run. Nothing in this repository installs a cron entry for it.
   operator's decision, and while it stays on the same filesystem as the
   database it protects against corruption but not against losing the disk
   (open item B-1 in `.planning/UAT-PENDING-v1.1.md`).
+- **The backup cron's own log.** `logs/db-backup.log` is appended by the
+  cron line, not by winston, so nothing rotated it (2.2 MB on 2026-11-29).
+  Install the logrotate snippet in `DEPLOYMENT.md` §5 (host action).
 - **The older hand-copied backups.** `mirror-request/data/backups/` holds
   database copies made by hand before the script existed. They sit outside
   the `BACKUP_KEEP_COUNT` rotation, nothing cleans them, and each one contains
@@ -759,6 +762,12 @@ precisely enough to act on is this phase's obligation; sending the guest a
 message about it is a later phase's delivery channel (Phase 4). A `failed`
 row means somebody may need to be contacted by hand.
 
+Since the 2026-11-29 audit (D6/D10) `/health` warns, by count, when jobs
+ended `failed` inside `HEALTH_RECONCILE_LOOKBACK_MS` (dated by their last
+`dispatched_at`, since `failed` carries no timestamp of its own), and when a
+session reached `session_start` but no `processing_start` within 10 minutes
+(no print slot was opened) — a lost dslrBooth trigger or a walk-away.
+
 ### Marking a job as "do not re-dispatch"
 
 A job only re-enters the dispatch cycle while its status is `queued`. To
@@ -917,7 +926,8 @@ Every line below is quoted verbatim from the source as it now stands.
 | Log line | Level | Meaning |
 |---|---|---|
 | `Agent WS rejected: invalid or missing Authorization header` | warn | An upgrade to `/agent` failed verification — missing header, wrong scheme, or wrong secret. Never tells you which; see above. |
-| `Agent WS replaced: <old-id> displaced by <new-id>` | warn | A second Agent connected while one was already connected. Last-wins: the new one takes over, naming both connection ids. This is not itself a failure — a real Agent recovering from a flaky network drop looks exactly like this — but two Agents pointed at one server by mistake also looks exactly like this, and now it is visible instead of silent. |
+| `Agent WS replaced: <old-id> displaced by <new-id>` | warn | A new Agent connected while the old connection's heartbeat was already stale (older than `HEARTBEAT_TIMEOUT_MS`): the new one takes over. A real Agent recovering from a network drop looks like this. |
+| `Agent WS refused: <new-id> while <old-id> is live (heartbeat fresh) …` | warn | Since the 2026-11-29 audit (K6) a new connection no longer displaces a live one: it is closed with code `4009` and `/health` warns for 15 minutes. Repeating lines mean **two Agents share one `AGENT_WS_TOKEN`** — stop one. A single line after a Wi-Fi switch is a reconnect racing the half-open old socket; it clears itself within `HEARTBEAT_TIMEOUT_MS`. |
 | `Agent heartbeat timeout (<elapsed>ms > <timeout>ms)` | warn | No heartbeat arrived within `HEARTBEAT_TIMEOUT_MS` (default 30 s, §3). The connection is torn down and treated as a disconnect. |
 | `Skipping dispatch: Agent not connected (job <id> stays queued)` | warn | The queue found a job ready to announce, but the Agent is not connected, so nothing was dispatched. This logs **once per outage**, not once per 250 ms tick — its absence during a long outage is the tick working correctly, not a lost log line. |
 | `Skipping dispatch: Agent disconnected during announcement (job <id> stays queued)` | warn | The Agent dropped during the 5-10 s announcement countdown, after the tick-gate above already passed. Same no-retry outcome as the tick-gate case. |
@@ -1114,12 +1124,15 @@ and `email` fields exist in its own data model but are treated as
 vestigial for this integration: they will always receive `''` from this
 service. That is the intended end state, not a bug or drift to fix.
 
-**This webhook is unsigned**, unlike the inbound `/on-register` contract in
-§1. The reason is the absence of personal data in the body — there is
-nothing in a stolen or forged payload worth protecting beyond a guest's
-name and a photo URL that already exists on this service's own storage. If
-the payload ever grows to carry contact details or anything else sensitive,
-signing must be revisited before that change ships.
+**Signing (K12, audit 2026-11-29).** With `NOTIFY_WEBHOOK_SECRET` set, every
+POST carries `X-Webhook-Timestamp` (epoch ms), `X-Webhook-Id` (a fresh UUID
+per attempt) and `X-Webhook-Signature` — hex HMAC-SHA256 of
+`${timestamp}.${id}.${rawBody}`, exactly the §1 scheme, so a receiver can
+reuse `verifySignature()` from `src/ingestion/webhookAuth.ts`. Unset, the
+POST is unsigned as before. The earlier reasoning ("a name and a photo URL
+are not worth protecting") undersold it: an unsigned receiver cannot tell a
+forged POST that puts a stranger's photo under a guest's name from a real one.
+Dedupe on `jobId`, not on `X-Webhook-Id`: a retry is a new id.
 
 ### The delivery model
 
@@ -1699,6 +1712,16 @@ the correct format and throws rather than silently falling back to
 refused unless `--force` is passed, naming the existing value, so a
 re-run cannot silently skip every guest between the old seed and the new
 one.
+
+The seed also writes `registrations_floor` (same value). Since the 2026-11-29
+audit (D4) the poller re-reads the 10 minutes under the cursor once a minute
+(a row that turned `valid` late is ingested then) and, once an hour, reads the
+24 h under the cursor and ingests every row missing from `processed_id`. A
+non-zero hourly recovery means the overlap missed something: it is logged at
+`error` (`DB poller reconciliation recovered N source row(s) …`, with the ids)
+and `/health` warns with the count until the next hourly run. Those guests
+entered the queue late — check whether they are still on site. Neither window reaches below
+`registrations_floor`, so history a seed skipped stays skipped.
 
 ### The health probe
 

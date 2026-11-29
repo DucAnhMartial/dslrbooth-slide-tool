@@ -49,6 +49,8 @@ function storeWith(over: Partial<HealthDeps['store']> = {}): HealthDeps['store']
     countCompletedWithoutEventPhoto: () => 0,
     countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
     countCompletedWithUnknownCompletionTime: () => 0,
+    countFailedJobs: () => 0,
+    countSessionsWithoutProcessingStart: () => 0,
     // PHO-06: no recent resolved print slots, so the upload-streak warning stays quiet in these fixtures.
     getRecentResolvedPrintPhotoFlags: () => [],
     ...over,
@@ -323,5 +325,20 @@ describe('OBS-04: thresholds, grace and state rules', () => {
       expect(raw).not.toContain('ER_ACCESS_DENIED');
       expect(raw).not.toContain('10.0.0.5');
     }
+  });
+});
+
+describe('D4: the hourly source reconciliation on /health', () => {
+  it('warns with the count of rows the reconciliation had to recover', () => {
+    const report = buildHealthReport(makeDeps({ ingestion: ingestionWith({ reconcileRecovered: 2 }) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings.filter((w) => w.includes('reconciliation recovered'))).toEqual([
+      expect.stringContaining('recovered 2 registration(s)'),
+    ]);
+  });
+
+  it('stays quiet at 0', () => {
+    const report = buildHealthReport(makeDeps({ ingestion: ingestionWith({ reconcileRecovered: 0 }) }));
+    expect(report.warnings).toEqual([]);
   });
 });

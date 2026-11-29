@@ -10,6 +10,10 @@ import logger from '../src/logging/logger';
 // This suite needs no store at all (03-VALIDATION.md isolation constraint).
 
 const VALID_TOKEN = 'test-agent-token'; // injected by vitest.config.ts's env block
+// K6: a second Agent only displaces a first whose heartbeat is older than
+// heartbeatTimeoutMs, so the displacement cases below let the first go stale.
+const STALE_MS = 50;
+const goStale = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, STALE_MS + 30));
 
 describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
   let httpServer: http.Server | undefined;
@@ -19,7 +23,7 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
 
   beforeEach(async () => {
     httpServer = http.createServer();
-    agentServer = new AgentServer();
+    agentServer = new AgentServer({ heartbeatTimeoutMs: STALE_MS });
     agentServer.start(httpServer);
     await new Promise<void>((resolve) => httpServer?.listen(0, '127.0.0.1', resolve));
     const address = httpServer.address();
@@ -59,6 +63,7 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
 
   it('a second Agent displaces the first (last-wins) and isAgentOnline stays true', async () => {
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
 
@@ -71,6 +76,7 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
     const warnSpy = vi.spyOn(logger, 'warn');
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
 
@@ -92,6 +98,7 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
     const warnSpy = vi.spyOn(logger, 'warn');
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
 
@@ -104,6 +111,22 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
     expect(displacedId).not.toBe(arrivingId);
 
     clientB.terminate();
+  });
+
+  it('K6: a second Agent while the first is fresh is closed with 4009, the first stays, and the refusal is counted', async () => {
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const clientA = await connect();
+    const clientB = await connect();
+    const code = await new Promise<number>((resolve) => clientB.once('close', (c) => resolve(c)));
+
+    expect(code).toBe(4009);
+    expect(clientA.readyState).toBe(WebSocket.OPEN);
+    expect(agentServer?.isAgentOnline()).toBe(true);
+    expect(warnSpy.mock.calls.some((c) => String(c[0]).startsWith('Agent WS refused:'))).toBe(true);
+    expect(agentServer?.getRefusedConnections()).toEqual({ count: 1, lastAt: expect.any(Number) });
+
+    // The survivor is still the live connection: its traffic keeps it fresh.
+    clientA.send(JSON.stringify({ type: 'heartbeat' }));
   });
 
   it('a single client connecting on its own produces no displacement warning', async () => {
@@ -126,6 +149,7 @@ describe('Agent WS replacement (AGT-01, D-10, D-11)', () => {
     const debugSpy = vi.spyOn(logger, 'debug');
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
 
@@ -147,7 +171,7 @@ describe('Agent disconnect seam (queueService binding point, plan 03-04)', () =>
 
   beforeEach(async () => {
     httpServer = http.createServer();
-    agentServer = new AgentServer();
+    agentServer = new AgentServer({ heartbeatTimeoutMs: STALE_MS });
     agentServer.start(httpServer);
     await new Promise<void>((resolve) => httpServer?.listen(0, '127.0.0.1', resolve));
     const address = httpServer.address();
@@ -194,6 +218,7 @@ describe('Agent disconnect seam (queueService binding point, plan 03-04)', () =>
     agentServer?.registerDisconnectHandler(() => calls.push(1));
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
     await settle();
@@ -209,6 +234,7 @@ describe('Agent disconnect seam (queueService binding point, plan 03-04)', () =>
 
   it('with no handler registered, connect-then-close runs without throwing', async () => {
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
     await settle();

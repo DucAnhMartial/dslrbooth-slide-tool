@@ -45,6 +45,8 @@ function storeWith(over: Partial<HealthDeps['store']> = {}): HealthDeps['store']
     countCompletedWithoutEventPhoto: () => 0,
     countResolvedPendingPrintsWithoutPhotoUrl: () => 0,
     countCompletedWithUnknownCompletionTime: () => 0,
+    countFailedJobs: () => 0,
+    countSessionsWithoutProcessingStart: () => 0,
     // PHO-06: no recent resolved print slots, so the upload-streak warning stays quiet in these fixtures.
     getRecentResolvedPrintPhotoFlags: () => [],
     ...over,
@@ -526,5 +528,60 @@ describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('degraded');
     expect(res.body.warnings).toHaveLength(3);
+  });
+});
+
+describe('queue holds on /health (Lane Q getters, wired at merge)', () => {
+  it('warns while the queue is held on a dslrBooth config fault', () => {
+    const report = buildHealthReport(makeDeps({ boothFault: () => true }));
+    expect(report.warnings).toEqual([expect.stringContaining('dslrBooth configuration fault')]);
+  });
+
+  it('warns with the count of queued jobs the active-event gate holds back', () => {
+    const report = buildHealthReport(makeDeps({ queuedBlockedByEventGate: () => 4 }));
+    expect(report.warnings).toEqual([expect.stringMatching(/^4 queued job\(s\)/)]);
+  });
+
+  it('is quiet when both are clear or not wired', () => {
+    expect(buildHealthReport(makeDeps({ boothFault: () => false, queuedBlockedByEventGate: () => 0 })).warnings).toEqual([]);
+    expect(buildHealthReport(makeDeps()).warnings).toEqual([]);
+  });
+});
+
+describe('disk space on /health (audit 2026-11-29 follow-up)', () => {
+  const disk = (freeRatio: () => number) => ({ freeRatio, minFreePct: 10 });
+
+  it('warns when the data disk has less free space than HEALTH_DISK_MIN_FREE_PCT', () => {
+    const report = buildHealthReport(makeDeps({ disk: disk(() => 0.07) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toEqual([expect.stringMatching(/^Only 7% of the data disk is free/)]);
+  });
+
+  it('is quiet above the threshold', () => {
+    expect(buildHealthReport(makeDeps({ disk: disk(() => 0.5) })).warnings).toEqual([]);
+  });
+
+  it('says so when free space cannot be read, instead of passing silently', () => {
+    const report = buildHealthReport(makeDeps({ disk: disk(() => { throw new Error('ENOENT'); }) }));
+    expect(report.warnings).toEqual([expect.stringContaining('could not be read')]);
+  });
+});
+
+describe('K6: refused second Agent connections on /health', () => {
+  const NOW = 1_800_000_000_000;
+  const agent = (count: number, lastAt: number | null) => ({
+    isAgentOnline: () => true,
+    getRefusedConnections: () => ({ count, lastAt }),
+  });
+
+  it('warns with the count while the last refusal is under 15 minutes old', () => {
+    const report = buildHealthReport(makeDeps({ now: () => NOW, agent: agent(3, NOW - 60_000) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toEqual([expect.stringMatching(/^3 Agent connection\(s\) were refused/)]);
+  });
+
+  it('is quiet once the last refusal is older, or when nothing was refused', () => {
+    expect(buildHealthReport(makeDeps({ now: () => NOW, agent: agent(3, NOW - 16 * 60_000) })).warnings).toEqual([]);
+    expect(buildHealthReport(makeDeps({ now: () => NOW, agent: agent(0, null) })).warnings).toEqual([]);
   });
 });

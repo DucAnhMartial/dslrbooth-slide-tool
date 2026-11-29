@@ -13,6 +13,10 @@ export default defineConfig({
       AGENT_WS_TOKEN: 'test-agent-token',
       DB_PASSWORD: 'test-db-password',
       WEBHOOK_HMAC_SECRET: 'test-webhook-secret',
+      // K12: unset, so photo webhooks stay unsigned unless a test injects a secret.
+      NOTIFY_WEBHOOK_SECRET: '',
+      // Pinned so /health's disk check never depends on a developer's .env.
+      HEALTH_DISK_MIN_FREE_PCT: '10',
       LOCAL_STORE_PATH: './data/test-extension-service.sqlite',
       // Phase 8 (D-13/D-14). CMS_USERNAME and CMS_PASSWORD_HASH go through
       // config.ts's required() check, so they MUST be supplied here in the

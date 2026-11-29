@@ -70,6 +70,8 @@ export interface IngestionStatusSource {
     lastSuccessAt: number | null;
     consecutiveFailures: number;
     intervalMs: number;
+    /** D4: a count of rows the hourly reconciliation had to ingest, never the ids. */
+    reconcileRecovered?: number;
   };
 }
 
@@ -86,8 +88,12 @@ export interface HealthDeps {
     countCompletedWithoutEventPhoto(fromMs: number, toMs: number): number;
     countResolvedPendingPrintsWithoutPhotoUrl(fromMs: number, toMs: number): number;
     countCompletedWithUnknownCompletionTime(): number;
+    countFailedJobs(fromMs: number, toMs: number): number;
+    countSessionsWithoutProcessingStart(fromMs: number, toMs: number): number;
   } & PhotoStreakStore;
-  agent: { isAgentOnline(): boolean };
+  // getRefusedConnections is optional only so hand-built fixtures without it
+  // still run; AgentServer always has it.
+  agent: { isAgentOnline(): boolean; getRefusedConnections?(): { count: number; lastAt: number | null } };
   // Every key arrives through here and never through getConfig(): this file has
   // never read configuration directly, which is what lets every test build a
   // complete one without touching a real .env.
@@ -140,6 +146,16 @@ export interface HealthDeps {
    * Too small gives false alarms when MySQL is merely slow; too large detects late.
    */
   ingestionStaleCycles?: number;
+  /**
+   * Free space on the disk holding the SQLite file. A full disk makes every
+   * write throw (SQLITE_FULL) and crash-loops the service. Optional so
+   * hand-built fixtures without it stay quiet; app.ts always passes it.
+   */
+  disk?: { freeRatio(): number; minFreePct: number };
+  /** Queue held because dslrBooth refused on a config fault (Lane Q getter; absent = not wired). */
+  boothFault?: () => boolean;
+  /** Queued jobs older than the active event's activation, held by the dispatch gate (Lane Q getter). */
+  queuedBlockedByEventGate?: () => number;
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
@@ -268,6 +284,48 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     );
   }
 
+  if (deps.boothFault?.()) {
+    warnings.push(
+      'The queue is held on a dslrBooth configuration fault (app closed, wrong Local API password or port): ' +
+        'no guest is dispatched until the booth is fixed.',
+    );
+  }
+  const gated = deps.queuedBlockedByEventGate?.() ?? 0;
+  if (gated > 0) {
+    warnings.push(
+      `${gated} queued job(s) predate the active event and are held back by the dispatch gate: they will not be ` +
+        'called. Clean them up, or switch to the event they belong to.',
+    );
+  }
+
+  if (deps.disk) {
+    let freePct: number | null;
+    try {
+      freePct = Math.floor(deps.disk.freeRatio() * 100);
+    } catch {
+      freePct = null;
+    }
+    if (freePct === null || !Number.isFinite(freePct)) {
+      warnings.push('Free space on the data disk could not be read, so a filling disk would NOT be reported.');
+    } else if (freePct < deps.disk.minFreePct) {
+      warnings.push(
+        `Only ${freePct}% of the data disk is free (threshold ${deps.disk.minFreePct}%): when it fills, every ` +
+          'database write fails and the service crash-loops. Free space (old logs, backups, photos) now.',
+      );
+    }
+  }
+
+  // K6: a refused Agent connection means a second Agent on the same token (or
+  // a reconnect that raced a half-open socket). Reported while recent, so a
+  // one-off blip clears itself instead of keeping the page red until restart.
+  const refused = deps.agent.getRefusedConnections?.();
+  if (refused && refused.lastAt !== null && nowMs - refused.lastAt < 15 * 60_000) {
+    warnings.push(
+      `${refused.count} Agent connection(s) were refused since start because another Agent was live on the ` +
+        'same AGENT_WS_TOKEN (last one under 15 minutes ago). Two booths must not share one token.',
+    );
+  }
+
   // OBS-01 / OBS-02 (audit H9): `completed` is the server's claim about itself,
   // and this is the first place anything compares it with the other tables.
   // The failure it exists for is the most common way a photo is lost and the one
@@ -329,6 +387,22 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
       warnings.push(
         `${printNoPhoto} print slot(s) were resolved with no photo link: the signature of an upload that ` +
           'arrived late and was attributed to the wrong customer.',
+      );
+    }
+    // D6: a failed job is final, so no grace - the window runs to now.
+    const failedJobs = deps.store.countFailedJobs(windowFrom, nowMs);
+    if (failedJobs > 0) {
+      warnings.push(
+        `${failedJobs} job(s) ended failed in the last ${Math.round(deps.config.HEALTH_RECONCILE_LOOKBACK_MS / 3_600_000)} h: ` +
+          'those guests left the queue without a photo (see stall_reason; a dslrBooth fault fails guests one by one).',
+      );
+    }
+    // D10: 10 minutes is far past any real session (30-60 s measured).
+    const untriggered = deps.store.countSessionsWithoutProcessingStart(windowFrom, nowMs - 10 * 60_000);
+    if (untriggered > 0) {
+      warnings.push(
+        `${untriggered} session(s) started but saw no processing_start within 10 minutes: a dslrBooth trigger may ` +
+          'have been lost (Agent down or not reachable on the booth), or the guest walked away before the shot.',
       );
     }
     // PHO-06 (audit H10): the SAME pair of bounds as the three reads above, so
@@ -428,6 +502,12 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
       warnings.push(
         'Database ingestion is disabled (no DB_USER configured) in production: new registrations from the ' +
           'backend database are NOT entering the queue.',
+      );
+    }
+    if ((ing.reconcileRecovered ?? 0) > 0) {
+      warnings.push(
+        `The hourly reconciliation recovered ${ing.reconcileRecovered} registration(s) the poller had missed: those ` +
+          'guests entered the queue late, and the 10-minute overlap did not catch them (ids in the service log at error level).',
       );
     }
   }

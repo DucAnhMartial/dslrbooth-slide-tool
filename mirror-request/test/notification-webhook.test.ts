@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'http';
 import { NotificationService } from '../src/notifications/notificationService';
 import { LocalStore } from '../src/state/localStore';
+import { verifySignature } from '../src/ingestion/webhookAuth';
 
 describe('NotificationService webhook delivery', () => {
   let dir: string;
@@ -90,5 +91,47 @@ describe('NotificationService webhook delivery', () => {
     expect(body.photoUrl).toBe('https://example.com/photo.jpg');
     expect(body.mode).toBe('print');
     expect(typeof body.timestamp).toBe('string');
+  });
+
+  // K12: the photo webhook carries a guest's name and photo link; with a
+  // secret set, the receiver can tell a real POST from a forged one using
+  // the same header scheme /on-register verifies (src/ingestion/webhookAuth.ts).
+  async function deliverOnce(opts: { webhookSecret?: string }): Promise<{ headers: http.IncomingHttpHeaders; raw: string }> {
+    store = new LocalStore(dbPath);
+    const jobId = `job-signed-${Date.now()}`;
+    store.upsertRegistration({ id: jobId, name: 'Alice', email: '', phone: '', mode: 'print', registered_at: new Date().toISOString() });
+    store.enqueueJob({ id: jobId, queued_at: Date.now() });
+    let got: { headers: http.IncomingHttpHeaders; raw: string } | undefined;
+    await new Promise<void>((resolve, reject) => {
+      server = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+          got = { headers: req.headers, raw };
+          res.writeHead(200).end('{}');
+        });
+      });
+      server.listen(0, '127.0.0.1', () => {
+        const address = server!.address();
+        if (!address || typeof address === 'string') throw new Error('Missing server address');
+        const service = new NotificationService(1, store!, `http://127.0.0.1:${address.port}`, opts);
+        service.sendPhotoLink(jobId, 'https://example.com/photo.jpg').then(() => service.sweep()).then(resolve, reject);
+      });
+    });
+    return got!;
+  }
+
+  it('K12: with NOTIFY_WEBHOOK_SECRET set, the POST carries a signature the /on-register verifier accepts', async () => {
+    const { headers, raw } = await deliverOnce({ webhookSecret: 'photo-secret' });
+    const ts = String(headers['x-webhook-timestamp']);
+    const id = String(headers['x-webhook-id']);
+    expect(id).not.toBe('undefined');
+    expect(verifySignature(Buffer.from(raw), ts, id, String(headers['x-webhook-signature']), 'photo-secret')).toBe(true);
+    expect(verifySignature(Buffer.from(raw), ts, id, String(headers['x-webhook-signature']), 'other')).toBe(false);
+  });
+
+  it('K12: with no secret, no signature header is sent (unchanged behaviour)', async () => {
+    const { headers } = await deliverOnce({ webhookSecret: '' });
+    expect(headers['x-webhook-signature']).toBeUndefined();
   });
 });

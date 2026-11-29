@@ -111,3 +111,21 @@ function shutdown(code: number): void {
 
 process.on('SIGTERM', () => shutdown(0));
 process.on('SIGINT', () => shutdown(0));
+
+// K14/D5: a throw in a timer (tick() on SQLITE_FULL, say) would otherwise kill
+// the process mid-write; stop cleanly and let PM2 restart it. The timer forces
+// the exit if server.close() never drains (keep-alive sockets).
+let crashing = false;
+function crash(kind: string, err: unknown): void {
+  log.error(`${kind}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  if (crashing) return;
+  crashing = true;
+  setTimeout(() => process.exit(1), 5000).unref();
+  try {
+    shutdown(1);
+  } catch {
+    process.exit(1);
+  }
+}
+process.on('uncaughtException', (err) => crash('uncaughtException', err));
+process.on('unhandledRejection', (reason) => crash('unhandledRejection', reason));
