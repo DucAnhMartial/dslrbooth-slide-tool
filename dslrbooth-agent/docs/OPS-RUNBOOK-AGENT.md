@@ -137,7 +137,9 @@ currently-running Agent already holds. Do these in order:
    Any other host name, and any browser cross-site request, gets `403` and a
    `Trigger server rejected …` warning in the log (CSRF / DNS-rebinding guard).
    Keep the trigger port off 80: on port 80 dslrBooth sends a Host without
-   the port, which this guard refuses.
+   the port, which this guard refuses. An accepted trigger logs
+   `Trigger received: <event_type> ["param1",…]` — parameter names only,
+   never their values (they carry guest share URLs).
 
 ---
 
