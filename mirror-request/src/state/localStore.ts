@@ -2228,12 +2228,14 @@ export class LocalStore {
   // it, deliver late" apart from "already had one, no-op": a SECOND late
   // upload for the same job finds photo_url no longer NULL and the whole
   // predicate fails, so this returns false and nothing sends twice.
-  setPendingPrintPhotoUrl(jobId: string, photoUrl: string): boolean {
+  // `stemVerified`: the upload's \Prints\ stem is this slot's composite, so the
+  // seal (which guards stemless uploads from a stranger) does not apply.
+  setPendingPrintPhotoUrl(jobId: string, photoUrl: string, stemVerified = false): boolean {
     const result = this.db.prepare(`
       UPDATE pending_print
       SET photo_url = ?, updated_at = ?
-      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL AND approved_by IS NOT 'sealed'))
-    `).run(photoUrl, new Date().toISOString(), jobId);
+      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL AND (approved_by IS NOT 'sealed' OR ?)))
+    `).run(photoUrl, new Date().toISOString(), jobId, stemVerified ? 1 : 0);
     return result.changes === 1;
   }
 

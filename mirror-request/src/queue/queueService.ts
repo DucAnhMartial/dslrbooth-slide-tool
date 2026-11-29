@@ -1625,7 +1625,11 @@ export class QueueService {
     // a photo_url already — a double delivery / replay of the upload the
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
-    const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
+    // A \Prints\ stem equal to this slot's composite proves the upload is this
+    // guest's own, so a seal (which only guards stemless uploads) yields.
+    const stemVerified = uploadStem !== undefined && pending.compositePath !== ''
+      && uploadStem === compositeStem(pending.compositePath);
+    const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl, stemVerified);
     if (!wrote && pending.approvedBy === 'sealed') {
       queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
       if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);

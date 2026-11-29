@@ -82,6 +82,16 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${A} refused`))).toBe(true);
     });
+
+    it('the seal does not refuse A\'s own late upload when its Prints stem is A\'s composite', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      service.onAgentEvent('session_start', A, {});
+
+      service.onAgentEvent('file_upload', A, { param1: `${PRINTS}20261129_100000_000_1x.jpg`, param2: URL_A, param3: 'print' });
+
+      expect(store.getJob(A)?.status).toBe('completed');
+      expect(sendPhotoLink).toHaveBeenCalledWith(A, URL_A);
+    });
   });
 
   describe('D7: the finalize gate is atomic outside the event transaction', () => {
