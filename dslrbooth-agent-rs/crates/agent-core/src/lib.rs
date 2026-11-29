@@ -2,6 +2,7 @@
 //! Extension Service (WebSocket) and the dslrBooth Local API on this PC.
 //! All business logic lives on the server (mirror-request/).
 
+pub mod agent;
 pub mod commands;
 pub mod config;
 pub mod display;
@@ -12,3 +13,4 @@ pub mod messages;
 pub mod outbox;
 pub mod reachability;
 pub mod trigger;
+pub mod ws;

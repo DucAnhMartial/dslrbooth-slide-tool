@@ -45,6 +45,17 @@ impl<'a> MakeWriter<'a> for Logs {
 }
 
 pub fn capture() -> (Logs, DefaultGuard) {
+    // A process-wide TRACE subscriber that discards everything keeps tracing's
+    // per-callsite interest cache from settling on "never" while another
+    // test thread runs without a capture.
+    static GLOBAL: std::sync::Once = std::sync::Once::new();
+    GLOBAL.call_once(|| {
+        let sink = tracing_subscriber::fmt()
+            .with_writer(io::sink)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let _ = tracing::subscriber::set_global_default(sink);
+    });
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()
         .event_format(agent_core::logging::LineFormat)

@@ -76,6 +76,10 @@ fn js_text(value: Option<&Value>) -> String {
 }
 
 impl<P: Port> CommandHandler<P> {
+    pub fn port(&self) -> &Arc<P> {
+        &self.port
+    }
+
     pub fn new(port: Arc<P>, ready_poll: Duration, ready_retry_total: Duration) -> Self {
         Self {
             port,
