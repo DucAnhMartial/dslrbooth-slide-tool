@@ -4,9 +4,11 @@
 
 pub mod commands;
 pub mod config;
+pub mod display;
 pub mod dslrbooth;
 pub mod live_config;
 pub mod logging;
 pub mod messages;
 pub mod outbox;
 pub mod reachability;
+pub mod trigger;
