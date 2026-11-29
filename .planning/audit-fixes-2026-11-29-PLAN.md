@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Commit per feature, scope = feature name, never a phase code: `fix(ip-allowlist): …`. Body says why. End with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit per feature, scope = feature name, never a phase code: `fix(ip-allowlist): …`. Body says why. No Co-Authored-By or other attribution lines.
 - Every bug fix: a test that FAILS before the fix and PASSES after (CONTRIBUTING.md). Run it red before editing src.
 - Smallest change that fully fixes it (ponytail). No new dependencies. Keep existing comments' rationale accurate — update a comment the fix makes false.
 - New env key → also pin it in `mirror-request/vitest.config.ts` `env` (none expected).

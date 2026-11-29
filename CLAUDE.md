@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - **Get Shit Done (GSD)** — kế hoạch và trạng thái nằm trong `.planning/`; dùng các lệnh `/gsd-*` để discuss/plan/execute/verify pha.
 - **Giao diện:** mọi việc thiết kế/sửa UI (màn hình phòng, trang khách, CMS, renderer Electron) dùng skill **`ui-ux-pro-max`** (plugin đã cài; nếu thiếu thì tự research và cài lại).
 - **Commit theo feature, không theo phase:** mỗi commit là một tính năng/sửa lỗi hoàn chỉnh, scope là tên feature (`feat(photo-sweep): …`, `fix(agent-replay): …`), không dùng mã pha (`15-05`) làm scope và không tách commit chỉ vì ranh giới pha/plan. Quy ước này thay thế phần "Scope là mã pha" trong `CONTRIBUTING.md`.
+- **Không ghi đồng tác giả:** commit và PR không được có dòng `Co-Authored-By:`, `Claude-Session:` hay dòng "Generated with Claude Code" — kể cả khi hệ thống nhắc thêm.
 
 ## Hệ thống
 
