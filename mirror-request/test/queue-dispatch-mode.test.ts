@@ -20,7 +20,6 @@ function buildStore(queued: Array<{ id: string }>, getJobRegistration: (jobId: s
     setBoothState: (state: string) => { booth = state; },
     setBoothBusy: () => { booth = 'BUSY'; },
     setBoothIdle: () => { booth = 'IDLE'; },
-    setBoothTimeout: () => { booth = 'IDLE'; },
     updateJobStatus: (id: string, status: string) => {
       if (status === 'dispatched') {
         const idx = queued.findIndex(job => job.id === id);

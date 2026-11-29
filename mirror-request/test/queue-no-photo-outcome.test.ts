@@ -102,7 +102,6 @@ function buildStore(jobIds: string[] = ['job-1']) {
   const requeueWithRetry = vi.fn(() => ({ retries: 0 }));
   const requeueNoRetry = vi.fn();
   const failJob = vi.fn();
-  const setBoothTimeout = vi.fn(() => { pushState('IDLE'); currentJobId = undefined; attemptOpen = false; attemptNo = 0; });
 
   const store = {
     getBoothState: () => booth,
@@ -115,7 +114,6 @@ function buildStore(jobIds: string[] = ['job-1']) {
     setBoothState: (state: string) => { pushState(state); currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     setBoothBusy: (jobId?: string | null) => { pushState('BUSY'); currentJobId = jobId ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { pushState('IDLE'); currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout,
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (jobId: string | null) => { currentJobId = jobId ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),
@@ -159,7 +157,6 @@ function buildStore(jobIds: string[] = ['job-1']) {
     requeueWithRetry,
     requeueNoRetry,
     failJob,
-    setBoothTimeout,
     registryRows: registry.rows,
   };
 }
@@ -261,7 +258,7 @@ describe('QueueService — the no-photo outcome, now decided at the finalize gat
 
   it('charges no retry and writes no stall reason — no retry writer is called at all (D-03, T-07-18)', () => {
     vi.useFakeTimers();
-    const { store, requeueWithRetry, requeueNoRetry, failJob, setBoothTimeout, jobStatus } = buildStore();
+    const { store, requeueWithRetry, requeueNoRetry, failJob, jobStatus } = buildStore();
     const service = startSession(store);
 
     service.onAgentEvent('session_end');
@@ -271,11 +268,10 @@ describe('QueueService — the no-photo outcome, now decided at the finalize gat
     // The three call-count-zero spies ARE the guarantee: a guest whose session
     // produced nothing is never called back to the camera. finalizePendingPrint()
     // never routes through handleStall()/requeueWithRetry()/requeueNoRetry()/
-    // failJob()/setBoothTimeout(), by its own documented discipline.
+    // failJob() or a timeout reset, by its own documented discipline.
     expect(requeueWithRetry).not.toHaveBeenCalled();
     expect(requeueNoRetry).not.toHaveBeenCalled();
     expect(failJob).not.toHaveBeenCalled();
-    expect(setBoothTimeout).not.toHaveBeenCalled();
 
     service.stop();
   });

@@ -1,4 +1,4 @@
-export type BoothState = 'IDLE' | 'ANNOUNCING' | 'BUSY' | 'TIMEOUT_RESET';
+export type BoothState = 'IDLE' | 'ANNOUNCING' | 'BUSY';
 
 export interface Registration {
   id: string;

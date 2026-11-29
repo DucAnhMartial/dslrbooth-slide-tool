@@ -621,8 +621,8 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
       seedInProgress('job-S4', now, CUTOFF + 60_000);
-      store.openPendingPrint({
-        jobId: 'job-S4', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000,
+      store.openOrOverwritePendingPrint({
+        attemptNo: 1, jobId: 'job-S4', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000,
       });
 
       expect(store.getJobsAwaitingNoPhotoClose(now - CUTOFF, undefined)).toEqual([]);
@@ -632,8 +632,8 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
       seedInProgress('job-S5', now, CUTOFF + 60_000);
-      store.openPendingPrint({
-        jobId: 'job-S5', compositePath: COMPOSITE, openedAt: now - 700_000, expiresAt: now - 100_000,
+      store.openOrOverwritePendingPrint({
+        attemptNo: 1, jobId: 'job-S5', compositePath: COMPOSITE, openedAt: now - 700_000, expiresAt: now - 100_000,
       });
       store.expirePendingPrints(now); // marks it 'expired'; the row is NOT deleted
       expect(store.getPendingPrint('job-S5')?.status).toBe('expired');
@@ -695,55 +695,15 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
   describe('D-07/D-08 pending_print registry — the durable slot for a photo that has not arrived yet', () => {
     const COMPOSITE = 'C:\\dslrBooth\\Test_event\\Prints\\20260812_143526_970.jpg';
 
-    it('openPendingPrint on a fresh database returns true and the row reads back as awaiting', () => {
-      store = new LocalStore(dbPath);
-      const now = Date.now();
-
-      const opened = store.openPendingPrint({
-        jobId: 'job-P1', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000,
-      });
-
-      expect(opened).toBe(true);
-      const row = store.getPendingPrint('job-P1');
-      expect(row).toBeDefined();
-      expect(row?.jobId).toBe('job-P1');
-      expect(row?.compositePath).toBe(COMPOSITE);
-      expect(row?.status).toBe('awaiting');
-      expect(row?.openedAt).toBe(now);
-      expect(row?.expiresAt).toBe(now + 600_000);
-    });
-
     it('getPendingPrint returns undefined for a jobId no slot was ever opened for — D-04 must stay distinguishable', () => {
       store = new LocalStore(dbPath);
       expect(store.getPendingPrint('job-never-opened')).toBeUndefined();
     });
 
-    // RESEARCH.md Pitfall 2: processing_start and printing both carry the same
-    // composite, so the completion path fires twice for one session. The ON
-    // CONFLICT DO NOTHING is what absorbs that — it must never become an
-    // upsert, or the second fire would silently extend the first slot's
-    // deadline.
-    it('a second openPendingPrint for the same jobId returns false and overwrites neither composite_path nor expires_at', () => {
-      store = new LocalStore(dbPath);
-      const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P2', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
-
-      const second = store.openPendingPrint({
-        jobId: 'job-P2', compositePath: 'C:\\other\\path.jpg', openedAt: now + 5_000, expiresAt: now + 999_999,
-      });
-
-      expect(second).toBe(false);
-      const row = store.getPendingPrint('job-P2');
-      expect(row?.compositePath).toBe(COMPOSITE);
-      expect(row?.expiresAt).toBe(now + 600_000);
-      expect(row?.openedAt).toBe(now);
-      expect(row?.status).toBe('awaiting');
-    });
-
     it('markPendingPrintFinalized moves an awaiting row to resolved once, and a second call matches zero rows', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P3', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P3', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
 
       const first = store.markPendingPrintFinalized('job-P3', 'printing', now + 1_000);
       expect(first.matched).toBe(true);
@@ -764,7 +724,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('markPendingPrintFinalized moves an EXPIRED row to resolved — D-11s late arrival is still resolvable', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P4', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now - 1 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P4', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now - 1 });
       store.expirePendingPrints(now);
       expect(store.getPendingPrint('job-P4')?.status).toBe('expired');
 
@@ -773,14 +733,14 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       expect(store.getPendingPrint('job-P4')?.status).toBe('resolved');
     });
 
-    it('markPendingPrintFinalized returns the held photoUrl/attemptNo, read before the write, and undefined for the fields that were never set', () => {
+    it('markPendingPrintFinalized returns the held photoUrl/attemptNo, read before the write', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P4b', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P4b', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
       store.setPendingPrintPhotoUrl('job-P4b', 'https://fotoshare.co/i/held');
 
       const result = store.markPendingPrintFinalized('job-P4b', 'printing', now + 1_000);
-      expect(result).toEqual({ matched: true, photoUrl: 'https://fotoshare.co/i/held', attemptNo: undefined });
+      expect(result).toEqual({ matched: true, photoUrl: 'https://fotoshare.co/i/held', attemptNo: 1 });
     });
 
     it('markPendingPrintFinalized on a jobId with NO row still finalizes — the empty-session case (Q3) never strands the guest', () => {
@@ -801,9 +761,9 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('expirePendingPrints returns only awaiting rows already past expires_at, and returns each of them exactly once', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-due', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now });
-      store.openPendingPrint({ jobId: 'job-not-due', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
-      store.openPendingPrint({ jobId: 'job-already-resolved', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-due', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-not-due', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-already-resolved', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now });
       store.markPendingPrintFinalized('job-already-resolved', 'printing', now);
 
       const first = store.expirePendingPrints(now);
@@ -824,7 +784,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('an expired row is marked, never deleted — the evidence that separates D-11 from D-04 survives', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P5', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now - 1 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P5', compositePath: COMPOSITE, openedAt: now - 10, expiresAt: now - 1 });
       store.expirePendingPrints(now);
 
       const row = store.getPendingPrint('job-P5');
@@ -836,7 +796,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('a slot written before close() is still present, unexpired, with the same status and expires_at after reopening the same file (D-08)', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P6', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P6', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
       store.close();
 
       store = new LocalStore(dbPath);
@@ -852,7 +812,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('the pending_print migration is idempotent: constructing LocalStore twice against the same file neither throws nor loses rows', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-P7', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-P7', compositePath: COMPOSITE, openedAt: now, expiresAt: now + 600_000 });
       store.close();
 
       expect(() => {
@@ -1027,7 +987,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 0 });
     });
 
-    it('each of the four booth-state replace-writers leaves attempt_open/attempt_no at 0 after an attempt was open — the INSERT OR REPLACE column-omission hazard cannot revert them silently because it cannot revert what is already explicit', () => {
+    it('each of the booth-state replace-writers leaves attempt_open/attempt_no at 0 after an attempt was open — the INSERT OR REPLACE column-omission hazard cannot revert them silently because it cannot revert what is already explicit', () => {
       store = new LocalStore(dbPath);
 
       store.setBoothBusy('job-writer-1');
@@ -1048,11 +1008,6 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       store.setBoothIdle();
       expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 0 });
 
-      store.setBoothBusy('job-writer-5');
-      store.openBoothAttempt();
-      expect(store.getBoothAttempt().attemptOpen).toBe(true);
-      store.setBoothTimeout('test-reset');
-      expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 0 });
     });
 
     it('openBoothAttempt() increments attempt_no across repeated retakes; closeBoothAttempt() clears only the open flag', () => {
@@ -1122,13 +1077,13 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const now = Date.now();
 
       // Ordinary path.
-      store.openPendingPrint({ jobId: 'job-url-1', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-url-1', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
       expect(store.setPendingPrintPhotoUrl('job-url-1', 'https://fotoshare.co/i/ordinary')).toBe(true);
       expect(store.getPendingPrint('job-url-1')?.status).toBe('awaiting');
 
       // Finalized with NO url (grace/operator closed it no_photo) — the late
       // write matches exactly once.
-      store.openPendingPrint({ jobId: 'job-url-2', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-url-2', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
       store.markPendingPrintFinalized('job-url-2', 'grace', now + 1_000);
       expect(store.getPendingPrint('job-url-2')?.photoUrl).toBeUndefined();
 
@@ -1145,7 +1100,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
     it('setPendingPrintPhotoUrl never matches a resolved slot that already has a URL — the double-delivery no-op', () => {
       store = new LocalStore(dbPath);
       const now = Date.now();
-      store.openPendingPrint({ jobId: 'job-url-3', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
+      store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-url-3', compositePath: COMPOSITE_11, openedAt: now, expiresAt: now + 600_000 });
       store.setPendingPrintPhotoUrl('job-url-3', 'https://fotoshare.co/i/first');
       store.markPendingPrintFinalized('job-url-3', 'printing', now + 1_000);
 

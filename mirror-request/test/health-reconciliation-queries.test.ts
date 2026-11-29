@@ -99,7 +99,7 @@ function seedJob(
 
 /** A pending_print slot driven to 'resolved' by the real writers. */
 function seedResolvedPrint(store: LocalStore, jobId: string, resolvedAt: number, withPhotoUrl: boolean): void {
-  store.openPendingPrint({ jobId, compositePath: `C:\\x\\${jobId}.png`, openedAt: resolvedAt - 10, expiresAt: resolvedAt + 1_000 });
+  store.openOrOverwritePendingPrint({ attemptNo: 1, jobId, compositePath: `C:\\x\\${jobId}.png`, openedAt: resolvedAt - 10, expiresAt: resolvedAt + 1_000 });
   expect(store.markPendingPrintFinalized(jobId, 'operator', resolvedAt).matched).toBe(true);
   if (withPhotoUrl) {
     expect(store.setPendingPrintPhotoUrl(jobId, `https://cdn.example.invalid/${jobId}.jpg`)).toBe(true);
@@ -169,7 +169,7 @@ describe('OBS-01/OBS-02 store half — four windowed reconciliation reads', () =
     const T = 1_700_000_000_000;
     seedResolvedPrint(store, 'job-p5-bare', T, false);
     seedResolvedPrint(store, 'job-p5-url', T, true);
-    expect(store.openPendingPrint({ jobId: 'job-p5-awaiting', compositePath: 'C:\\x\\a.png', openedAt: T, expiresAt: T + 60_000 })).toBe(true);
+    expect(store.openOrOverwritePendingPrint({ attemptNo: 1, jobId: 'job-p5-awaiting', compositePath: 'C:\\x\\a.png', openedAt: T, expiresAt: T + 60_000 })).toBe('opened');
 
     expect(store.countResolvedPendingPrintsWithoutPhotoUrl(T - 1_000, T + 1_000)).toBe(1);
     expect(store.countResolvedPendingPrintsWithoutPhotoUrl(T + 5_000, T + 9_000)).toBe(0);

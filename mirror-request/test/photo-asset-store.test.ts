@@ -160,8 +160,8 @@ function queueHarness() {
     mode: 'photo', registered_at: new Date().toISOString(),
   });
   store.enqueueJob({ id: 'JOB1', queued_at: Date.now() });
-  store.openPendingPrint({
-    jobId: 'JOB1', compositePath: COMPOSITE, openedAt: Date.now(), expiresAt: Date.now() + 600_000,
+  store.openOrOverwritePendingPrint({
+    attemptNo: 1, jobId: 'JOB1', compositePath: COMPOSITE, openedAt: Date.now(), expiresAt: Date.now() + 600_000,
   });
   store.createEvent({ name: 'E' });
   const eventId = store.listEvents()[0].id;

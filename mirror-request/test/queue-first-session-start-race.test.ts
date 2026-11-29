@@ -119,7 +119,6 @@ function buildStore() {
     setBoothState: (s: string) => { booth = s; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     setBoothBusy: (jobId?: string | null) => { booth = 'BUSY'; currentJobId = jobId ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (jobId: string | null) => { currentJobId = jobId ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),
@@ -185,7 +184,8 @@ describe('QueueService — the 2026-08-18 11:22 live race, replayed (11-06)', ()
     // --- announcement + dispatch: the real production path, not a seeded
     // store — setBoothBusy(JOB_ID) is what writes booth_state.current_job_id
     // the fallback below reads. ---------------------------------------------
-    service.enqueueJob(JOB_ID);
+    service.start(); // production entry: the 250ms tick picks the queued job up
+    vi.advanceTimersByTime(250);
     expect(getBooth()).toBe('ANNOUNCING');
     expect(sendAnnouncement).toHaveBeenCalledTimes(1);
     expect(sendCommand).not.toHaveBeenCalled();

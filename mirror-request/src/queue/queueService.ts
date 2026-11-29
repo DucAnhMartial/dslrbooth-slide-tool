@@ -2,7 +2,7 @@ import { getStore, LocalStore } from '../state/localStore';
 import type { AgentServer } from '../agent/agentServer';
 import { getConfig } from '../config';
 import type { EnvConfig } from '../types';
-import { labelLogger } from '../logging/logger';
+import logger, { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
 import { createPhotoAssetStore, PhotoAssetError, type PhotoAssetStore } from '../photos/photoAssetStore';
@@ -110,7 +110,7 @@ export class QueueService {
    * finalizePendingPrint(jobId, 'grace') and nothing else. Same discipline
    * every timer in this file follows: it must NEVER route through
    * handleStall()/requeueWithRetry()/requeueNoRetry()/failJob()/
-   * setBoothTimeout(), and must never write a stall_reason — stall_reason is
+   * a timeout reset, and must never write a stall_reason — stall_reason is
    * a closed, server-authored vocabulary (OPS-RUNBOOK §6) that must not gain
    * a value here.
    */
@@ -361,7 +361,11 @@ export class QueueService {
 
     let survivorId: string | null = null;
 
-    if (state === 'BUSY' && currentJobId !== undefined && !this.store.getBoothAttempt().attemptOpen) {
+    // attemptNo >= 1: setBoothBusy() at dispatch also writes attempt_open=0,
+    // so without it a job dispatched but not yet started reads as mid-grace.
+    const midGrace = state === 'BUSY' && currentJobId !== undefined
+      && ((attempt) => !attempt.attemptOpen && attempt.attemptNo >= 1)(this.store.getBoothAttempt());
+    if (midGrace) {
       queueLogger.info(
         `Recovery: job ${currentJobId} was mid-grace at restart; finalizing immediately via the grace door (remaining window not reconstructed — A2)`,
       );
@@ -380,7 +384,8 @@ export class QueueService {
         this.startBusyTimer(survivorId, remainingMs);
         queueLogger.info(`Booth possibly live: keeping job ${survivorId} BUSY with ${Math.ceil(remainingMs / 1000)}s remaining`);
       } else {
-        this.store.setBoothTimeout('restart recovery: booth was BUSY at startup');
+        this.store.setBoothIdle();
+        logger.warn('Booth timeout reset: restart recovery: booth was BUSY at startup');
       }
     } else if (state === 'ANNOUNCING') {
       this.store.setBoothIdle();
@@ -452,8 +457,6 @@ export class QueueService {
     bindNotificationService(ns: { sendPhotoLink: (jid: string, url: string) => Promise<void> } | null): void {
       this.notificationService = ns;
     }
-
-  enqueueJob(_jobId: string): void { if (!this.running) this.tick(); }
 
   /**
    * D-02/D11-06: booth-release logic only. Job completion never happens
@@ -811,7 +814,7 @@ export class QueueService {
    * codebase uses.
    *
    * Never calls handleStall()/requeueWithRetry()/requeueNoRetry()/failJob()/
-   * setBoothTimeout() and never writes a stall_reason — the job this closes
+   * a timeout reset and never writes a stall_reason — the job this closes
    * is either genuinely finished or genuinely abandoned, and neither is a
    * stall.
    */
@@ -854,6 +857,19 @@ export class QueueService {
   }
 
   onAgentAck(jobId: string, ok: boolean, errorMessage?: string): void {
+    // Same guard as onCommandWriteFailed(): the Agent replays acks after a
+    // reconnect, and one for a dispatch that has since been requeued,
+    // re-dispatched or finished must not release or bind the booth.
+    const job = this.store.getJob(jobId);
+    const boundJobId = this.store.getBoothCurrentJobId();
+    const applies = job !== undefined && boundJobId === jobId
+      && (job.status === 'dispatched' || (ok && job.status === 'in_progress'));
+    if (!applies) {
+      queueLogger.warn(
+        `Agent ${ok ? 'ack' : 'NAK'} for job ${jobId} arrived late and no longer applies (status=${job?.status ?? 'unknown'}, booth bound to ${boundJobId ?? 'nothing'})`,
+      );
+      return;
+    }
     if (ok) {
       this.sessionAcked(jobId);
     } else {
@@ -870,6 +886,7 @@ export class QueueService {
       this.store.setBoothIdle();
       this.clearBusyTimer();
       if (/not on the start screen/i.test(reason)) {
+        this.captureCounts.delete(jobId); // requeued or failed: either way this dispatch's shots are void
         const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
         if (count >= 8) {
           this.store.failJob(jobId, 'booth_busy_timeout');
@@ -916,16 +933,23 @@ export class QueueService {
    */
   onAgentDisconnected(): void {
     if (this.store.getBoothState() !== 'BUSY') return;
+    // Once session_start opened an attempt the guest is at the camera and the
+    // Agent's outbox replays the session's events on reconnect, so keep the
+    // binding and both timers; the grace timer postpones while offline.
+    if (this.store.getBoothAttempt().attemptNo >= 1) {
+      queueLogger.warn(
+        `Agent disconnected mid-session for job ${this.store.getBoothCurrentJobId() ?? 'unknown'}; booth kept bound, awaiting replayed events`,
+      );
+      return;
+    }
     this.clearBusyTimer();
-    // D11-06 (phase 11): a disconnect during a grace window (the booth stays
-    // BUSY throughout grace — Pattern A3, no 5th BoothState value — so this
-    // guard already covers it unmodified) must clear the grace timer BEFORE
-    // the requeue below, or it fires later via finalizePendingPrint() against
-    // a job that has since been requeued and possibly re-dispatched to
-    // someone else.
+    // Before session_start nothing is in front of the camera yet, so the
+    // dispatch is requeued; the grace timer is cleared for symmetry (none can
+    // be open before an attempt).
     this.clearReleaseGraceTimer();
     this.store.setBoothIdle();
     for (const job of this.store.getInFlightJobs()) {
+      this.captureCounts.delete(job.id);
       this.store.requeueNoRetry(job.id);
       queueLogger.warn(`Job ${job.id} requeued after Agent disconnect (no retry charged)`);
     }
@@ -1300,7 +1324,7 @@ export class QueueService {
    * ordering-based discriminator may be reintroduced into this path.
    *
    * Like sweepPendingPrints(), this must never call handleStall(),
-   * requeueWithRetry(), requeueNoRetry(), failJob() or setBoothTimeout(): the
+   * requeueWithRetry(), requeueNoRetry(), failJob() or a timeout reset: the
    * outcome is nobody's fault, so it charges no retry and writes no
    * stall_reason (D-03, Phase 3 D-01/D-13).
    */
@@ -1433,6 +1457,7 @@ export class QueueService {
     }
     this.clearBusyTimer();
     queueLogger.warn(`Dispatch for job ${jobId} failed: socket write error (${err.message}); requeued with no retry charged`);
+    this.captureCounts.delete(jobId);
     this.store.requeueNoRetry(jobId);
     this.store.setBoothIdle();
     this.tick();
@@ -1466,7 +1491,8 @@ export class QueueService {
     this.clearBusyTimer();
     this.busyTimer = setTimeout(() => {
       this.busyTimer = null;
-      this.store.setBoothTimeout('session_ack timeout');
+      this.store.setBoothIdle();
+      logger.warn('Booth timeout reset: session_ack timeout');
       this.handleStall(jobId, 'session_ack_timeout');
       this.tick();
     }, timeoutMs);
@@ -1818,11 +1844,14 @@ export class QueueService {
     }
   }
 
+  // Callers fire this with `void`, so it must never reject.
   private async sendNotification(jobId: string, photoUrl: string): Promise<void> {
-  if (this.notificationService) {
-    await this.notificationService.sendPhotoLink(jobId, photoUrl);
+    try {
+      await this.notificationService?.sendPhotoLink(jobId, photoUrl);
+    } catch (err) {
+      queueLogger.warn(`Notification for job ${jobId} could not be queued: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-}
 
 private clearBusyTimer(): void {
     if (this.busyTimer) clearTimeout(this.busyTimer);

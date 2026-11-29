@@ -544,22 +544,6 @@ describe('GET /status/:jobId — the estimate is suppressed rather than fabricat
     expect(res.body.status).toBe('waiting');
   });
 
-  // D-05's second trigger. NOTE: this state is currently unreachable in
-  // production — LocalStore.setBoothTimeout() writes 'IDLE', not
-  // 'TIMEOUT_RESET' — so the row is driven here through setBoothState()
-  // directly. The branch is implemented and pinned anyway, per D-05's wording;
-  // fixing setBoothTimeout() is a change to Phase 2's booth state machine and
-  // is out of Phase 5's bounds.
-  it('emits no waitEstimate key when the booth is persisted in the reset state', async () => {
-    store.setBoothState('TIMEOUT_RESET');
-
-    const res = await request(appWith(true)).get(`/status/${queuedJobId}`);
-
-    expect(res.status).toBe(200);
-    expectSuppressed(res.body);
-    expect(res.body.boothPaused).toBe(true);
-  });
-
   it('still returns the full eight-key body when the Agent is online and the booth is normal', async () => {
     const res = await request(appWith(true)).get(`/status/${queuedJobId}`);
 
@@ -604,7 +588,6 @@ describe('GET /status/:jobId — the estimate is suppressed rather than fabricat
   it('leaks no operator vocabulary in any suppressed response', async () => {
     const cases: Array<[string, express.Express, string]> = [
       ['agent offline', appWith(false), queuedJobId],
-      ['booth reset', appWith(true), queuedJobId],
       ['in_progress', appWith(true), inProgressJobId],
       ['completed', appWith(true), completedJobId],
       ['failed', appWith(true), failedJobId],
@@ -612,8 +595,7 @@ describe('GET /status/:jobId — the estimate is suppressed rather than fabricat
 
     let checked = 0;
     for (const [label, theApp, jobId] of cases) {
-      if (label === 'booth reset') store.setBoothState('TIMEOUT_RESET');
-      else store.setBoothIdle();
+      store.setBoothIdle();
 
       const res = await request(theApp).get(`/status/${jobId}`);
       const serialized = JSON.stringify(res.body);
@@ -624,7 +606,7 @@ describe('GET /status/:jobId — the estimate is suppressed rather than fabricat
       checked += 1;
     }
 
-    expect(checked).toBe(5);
+    expect(checked).toBe(4);
   });
 });
 

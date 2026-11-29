@@ -54,8 +54,8 @@ function harness() {
   // registry, never against whoever owns the booth at that instant. No slot
   // means the upload is dropped as a stranger's, so the harness must open one
   // exactly as a real session does.
-  store.openPendingPrint({
-    jobId: 'JOB1',
+  store.openOrOverwritePendingPrint({
+    attemptNo: 1, jobId: 'JOB1',
     compositePath: COMPOSITE,
     openedAt: Date.now(),
     expiresAt: Date.now() + 600_000,

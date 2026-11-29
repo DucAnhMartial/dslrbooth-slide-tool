@@ -434,9 +434,9 @@ table (`id = 1`). It has three live states:
 - **BUSY** — a session has been dispatched to the Agent and is either
   awaiting acknowledgement or actively running.
 
-The type `BoothState` in `src/types.ts` declares a fourth value,
-`TIMEOUT_RESET`, which no code path in this service ever writes. It is
-dead by design — do not look for it in the database.
+These three are the whole `BoothState` type in `src/types.ts`. A timeout
+reset writes `IDLE` and logs `Booth timeout reset: <reason>`; there is no
+separate reset state in the database.
 
 ### The booth still has exactly these three states (Phase 11)
 
@@ -906,7 +906,8 @@ Every line below is quoted verbatim from the source as it now stands.
 | `Agent heartbeat timeout (<elapsed>ms > <timeout>ms)` | warn | No heartbeat arrived within `HEARTBEAT_TIMEOUT_MS` (default 30 s, §3). The connection is torn down and treated as a disconnect. |
 | `Skipping dispatch: Agent not connected (job <id> stays queued)` | warn | The queue found a job ready to announce, but the Agent is not connected, so nothing was dispatched. This logs **once per outage**, not once per 250 ms tick — its absence during a long outage is the tick working correctly, not a lost log line. |
 | `Skipping dispatch: Agent disconnected during announcement (job <id> stays queued)` | warn | The Agent dropped during the 5-10 s announcement countdown, after the tick-gate above already passed. Same no-retry outcome as the tick-gate case. |
-| `Job <id> requeued after Agent disconnect (no retry charged)` | warn | The Agent disconnected while a job was dispatched or in progress. The job returns to `queued` immediately. |
+| `Job <id> requeued after Agent disconnect (no retry charged)` | warn | The Agent disconnected after dispatch but before `session_start`. The job returns to `queued` immediately. |
+| `Agent disconnected mid-session for job <id>; booth kept bound, awaiting replayed events` | warn | The Agent disconnected after `session_start` — the guest is at the camera. The booth stays `BUSY` and bound; the Agent's outbox replays the session's events on reconnect. While the attempt is open the session timeout still applies; a grace window that expires while the Agent is offline is postponed (`Grace postponed for <id>: Agent offline`) until it returns, or the operator releases the booth from the CMS. |
 
 **The one fact an operator would otherwise misread**, tying back to §6's
 `stall_reason` vocabulary: a requeue caused by the Agent disconnecting or
