@@ -1,163 +1,210 @@
-# Audit toàn vẹn dữ liệu khách — 2026-11-29
+# Audit toàn vẹn dữ liệu khách — 2026-11-29 (bản cập nhật lần 2)
 
 Câu hỏi: **"Không khách nào được mất dữ liệu, và nếu mất thì phải biết là đã mất."**
 
 Giả thuyết của Anh cần kiểm: *"kiến trúc không có hàng đợi bền nên dữ liệu có thể mất mà không ai biết."*
 
-Phạm vi và phương pháp như báo cáo kiến trúc cùng ngày
-(`.planning/AUDIT-2026-11-29-architecture.md`): đọc mã ở HEAD `e67f727`, đọc trạng thái host, mở
-read-only bản backup mới nhất (`~/mirror-request-backups/extension-service.2026-11-29T15-45-02-822Z.sqlite`).
-Không chạy test, không sửa mã. Mọi nhận định có `file:dòng`.
+- Bản 1: HEAD `e67f727`, có đọc bản backup production (dữ liệu dừng ở 2026-10-04).
+- **Bản này: nhánh `fix/arch-audit-2026-11-29`, HEAD `5c16800`.**
+- Phương pháp: đọc mã và test của từng sửa. Chạy ba bộ test read-only, tất cả xanh:
+  - `mirror-request` 1558 test;
+  - `dslrbooth-agent` 336 test;
+  - `agent-core` (Rust) 104 test.
+- Máy này là máy dev, nên việc host được đánh **Chuyển sang vận hành** (`DEPLOYMENT.md` §11a).
+- Bằng chứng chi tiết và các phát hiện mới N1–N12: `.planning/AUDIT-2026-11-29-architecture.md`.
+- Đánh giá khắc phục độc lập: `.planning/DATA-INTEGRITY-REMEDIATION-2026-11-29.md`.
 
-Quy ước: **"Phát hiện được (kéo)"** = có trong `/health`/log/CMS nhưng chỉ khi có người mở ra;
-**"Phát hiện được (đẩy)"** = có cảnh báo tự gửi đi; **"Im lặng"** = không chỗ nào ghi lại là đã mất.
-Hôm nay chỉ có **một** đường đẩy: `ViewHealthProbe` → `ALERT_WEBHOOK_URL`
-(`mirror-request/src/ops/viewHealthProbe.ts:155-162`). Không cron nào gọi `/health` (crontab chỉ
-có backup).
+Quy ước: **Kéo** = chỉ thấy khi có người mở `/health`/log. **Đẩy** = có cảnh báo tự gửi đi. **Im lặng** =
+không chỗ nào ghi lại là đã mất.
+
+Đường đẩy nay:
+
+- `ViewHealthProbe` (như bản 1).
+- **`scripts/healthAlert.sh`**: cron 5 phút, báo khi trạng thái `/health` đổi hoặc `/health` không trả lời,
+  và ping dead-man `HEALTHCHECK_PING_URL`. Script **đã có trong repo, chưa cài trên host** (§11a.3).
+- Mọi dòng "Kéo" dưới đây thành "Đẩy" ngay khi cron được cài.
 
 ---
 
-## Kết luận về giả thuyết: **đúng một phần**
+## Cập nhật 2026-11-29 (lần 2)
 
-- **Vế "không có hàng đợi bền" — sai.** Dữ liệu khách nằm trong hai kho bền, và cả hai đều có
-  ngữ nghĩa đúng:
-  - SQLite WAL `synchronous = FULL` (`mirror-request/src/state/localStore.ts:663-664`); đăng ký +
-    `processed_id` + `queue_job` vào trong **một** transaction (`localStore.ts:1173-1183`);
-    notification có lease tự hồi (`localStore.ts:2019-2026`).
-  - Outbox JSONL của Agent, ghi **trước** khi gửi (`dslrbooth-agent/src/agent.ts:261-262`), chỉ xoá
-    khi server `event_ack` **sau** commit (`mirror-request/src/agent/agentServer.ts:206-208`), dedupe
-    UUID ở server cùng transaction với handler (`agentServer.ts:184-208`).
-  Thay bằng một công nghệ hàng đợi khác không đóng được lỗ nào ở dưới — các lỗ không nằm giữa hai kho này.
-- **Vế "mất mà không ai biết" — đúng ở bốn chỗ cụ thể**, đều ở **mép** hệ thống chứ không ở giữa:
-  1. Mép nguồn: con trỏ `registered_at > ?` bỏ qua vĩnh viễn những dòng hiện ra muộn với
-     `registered_at` cũ hơn con trỏ (`dbPoller.ts:160,209`). Im lặng.
-  2. Mép booth: trigger dslrBooth tới lúc Agent không chạy, hoặc `appendFileSync` của outbox ném
-     → event không bao giờ tồn tại (`dslrbooth-agent/src/triggers/server.ts:68-82,93-96`). Im lặng ở server.
-  3. **Quy thuộc ảnh**: ảnh không mất mà **về nhầm khách** (§3). Không có kho nào sai — sai là
-     khoá `jobId` gắn lên event. Im lặng.
-  4. Tầng phát hiện: `/health` thấy rất nhiều thứ nhưng chỉ kéo, và cửa sổ đối chiếu là 24 h
-     (`config.ts:354`). Không ai mở `/health` trong 24 h là cảnh báo tự biến mất.
+- **Đã đóng trong mã:**
+  - niêm phong giao muộn (X1);
+  - quy thuộc theo stem `\Prints\` (X2/X3 khi có đường dẫn);
+  - dedupe chỉ theo `id` (X8);
+  - chặn Agent thứ hai (X9);
+  - poller đọc chồng 10 phút mỗi 60 s và đối soát 24 h mỗi giờ có tự nạp (S3);
+  - lỗi cấu hình booth giữ hàng, không đánh rớt khách (S6);
+  - finalize một transaction (4b);
+  - outbox fsync, gửi kể cả khi ghi outbox lỗi, phát lại 60 s (3b/3c);
+  - cảnh báo `/health` cho job failed, phiên không `processing_start`, đĩa, hàng bị giữ;
+  - shutdown sạch khi lỗi không bắt được, cộng backoff PM2.
+- **Chuyển sang vận hành:** cài cron, `pm2 startup`, chmod, backup ngoài đĩa, đóng 136 job `stale_backlog`.
+- **Chờ đo:**
+  - MEA-02 (upload có `param1`/`\Prints\` không). Đây là nhánh cuối của trộn ảnh.
+  - Khoá sự kiện trong `ets_web`.
+  - dslrBooth có thử lại trigger không.
+  - Todo: `.planning/todos/pending/2026-11-29-measure-booth-and-ets-web-for-data-integrity.md`.
+- **Mới, ảnh hưởng toàn vẹn:**
+  - N1: Agent Rust đánh rớt khách khi dslrBooth tắt.
+  - N2: xoá sự kiện đang phát là mở cổng cho backlog.
+  - N4: cảnh báo đẩy không báo lại khi số đếm tăng.
+  - N5: MEA-02 không đo được từ log.
+
+---
+
+## Kết luận về giả thuyết: **vẫn đúng một phần, phần đúng đã nhỏ đi nhiều**
+
+- **Vế "không có hàng đợi bền" — sai, như bản 1.** SQLite WAL `synchronous=FULL`, ingest nguyên tử,
+  outbox Agent ghi trước khi gửi và **nay có fsync** (`dslrbooth-agent/src/outbox.ts:34-45`; Rust
+  `outbox.rs:56-65`), dedupe UUID cùng transaction. Anh đã quyết không dùng broker. Không lỗ nào dưới
+  đây cần broker.
+- **Vế "mất mà không ai biết" — bốn chỗ của bản 1, nay:**
+  1. **Mép nguồn: đóng trong cửa sổ 24 h.** Dòng hiện ra muộn được nạp trong ≤ 60 s (≤ 10 phút dưới con
+     trỏ) hoặc ≤ 1 h kèm log `error` và cảnh báo `/health` (`dbPoller.ts:247-278`, `healthRoute.ts:507-512`).
+     Muộn hơn 24 h hoặc dưới `registrations_floor` thì vẫn im lặng.
+  2. **Mép booth: lộ ra hậu quả, chưa lộ nguyên nhân.** Trigger tới khi Agent không chạy vẫn mất.
+     `/health` nay báo phiên có `session_start` mà 10 phút không có `processing_start`
+     (`healthRoute.ts:401-407`). Chưa có cảnh báo "Agent offline khi có việc" (A8). Ghi outbox lỗi không
+     còn làm mất event sống (`agent.ts:276-282`).
+  3. **Quy thuộc ảnh: đóng khi upload mang đường dẫn `\Prints\`; mở khi không có.** Chờ MEA-02.
+  4. **Tầng phát hiện: đã có đường đẩy trong repo, chưa cài.** Hai giới hạn:
+     - che chữ số nên số đếm tăng không báo lại (N4);
+     - cửa sổ đối chiếu vẫn 24 h; ai không nhận cảnh báo trong 24 h thì cảnh báo trôi mất.
 
 ---
 
 ## 1. Bảng từng chặng
 
-| # | Chặng | Nơi lưu bền | Đảm bảo giao | Điểm có thể mất | Mất có bị phát hiện? | Bằng chứng |
-|---|---|---|---|---|---|---|
-| 1a | `ets_web` → VIEW → `DBPoller` | Chỉ ở nguồn; con trỏ ở `db_poll_cursor` | At-least-once + dedupe `processed_id` = exactly-once cho dòng **đọc được** | (i) Dòng hiện ra muộn với `registered_at` < con trỏ (vé chuyển `valid` / đơn chuyển `completed` sau khi check-in; VIEW lọc `t.status='valid' AND o.status='completed'`) | **Im lặng** | `dbPoller.ts:160`, `06-registrations-view.sql:33,44` |
-| | | | | (ii) Hai dòng cùng `registered_at` nằm vắt qua ranh giới `LIMIT 50` — dòng sau bị `>` bỏ | Đẩy: probe so `COUNT(*)` vs `COUNT(DISTINCT registered_at)` toàn VIEW và gửi alert | `viewHealthProbe.ts:145-162` |
-| | | | | (iii) Dòng thiếu `id`/`name` bị bỏ, con trỏ vẫn đi qua | Log `warn` (kéo) | `dbPoller.ts:176-179,209` |
-| | | | | (iv) VIEW đổi sang `DATETIME` (mysql2 trả `Date`) → bind SQLite ném mỗi nhịp, con trỏ kẹt | Kéo: `/health` báo poller lỗi liên tiếp | `dbPoller.ts:213-217`, `healthRoute.ts:412-428` |
-| | | | | (v) MySQL sập | Không mất (con trỏ đứng yên); kéo + đẩy (probe) | `dbPoller.ts:213-217` |
-| 1b | `POST /on-register` | `registration`/`queue_job` | Exactly-once theo `id`; **gộp theo email/phone** trong 5 phút | Vé thứ hai cùng email người mua bị coi là trùng, khách 2 không vào hàng | Log `info` (kéo) | `mirrorReceiver.ts:52-61`, `localStore.ts:1088-1096` |
-| 1c | Ghi registration/job | SQLite FULL | Nguyên tử | Crash giữa ingest và `setCursor`: đọc lại, `isProcessed` bỏ qua — không mất | — | `dbPoller.ts:180-209` |
-| 2 | Job → `start_session` qua WS → Agent | Job ở SQLite; **lệnh không bền** (RAM + buffer socket) | At-most-once cho lệnh; job được giữ bằng `busyTimer` | Lệnh vào buffer rồi socket chết; Agent crash giữa lệnh | Không mất khách: `busyTimer` 300 s → requeue; ghi lỗi muộn → requeue miễn phí. Nhưng crash Agent giữa lệnh **tính retry của khách**; hết 3 lượt là `failed` | `queueService.ts:1455-1494,1496-1520,418-435`, `agentServer.ts:293-308` |
-| | | | | Khách `failed` (hết retry, `booth_busy_timeout`) | **Kéo yếu**: `/health` chỉ in số đếm theo trạng thái, không cảnh báo; CMS không có trang hàng chờ | `healthRoute.ts:200`, không route `/cms/queue` |
-| 3a | dslrBooth trigger → Agent | Không có (HTTP GET loopback) | At-most-once | Agent tắt/crash/đang khởi động; trigger server trả lỗi | **Im lặng** ở server; hậu quả hiện ra muộn là `no_photo`/timeout | `triggers/server.ts:68-82,113` |
-| 3b | Agent → outbox | `event-outbox.jsonl` trong `userData/logs` | Ghi trước khi gửi | `appendFileSync` **không fsync** → mất điện booth mất vài event cuối; `append` ném (đĩa đầy/khoá file) → event không ghi, không gửi, middleware lỗi vẫn trả 200 | Im lặng ở server; Agent log `error` | `outbox.ts:34-36`, `agent.ts:261-262`, `triggers/server.ts:93-96` |
-| | | | | Event chưa ack quá 24 h bị xoá | Agent log `warn` (kéo, trên máy booth) | `outbox.ts:13,46-57` |
-| | | | | Loại trigger không nằm trong `forwardedEventTypes` | Cố ý; test chống trôi | `agent.ts:226-230`, `test/agent-event-types-contract.test.ts` |
-| 3c | Outbox → server → `event_ack` | `agent_event_replay` (48 h) | At-least-once + dedupe = exactly-once cho **ghi DB** | Handler ném → không ack → Agent chỉ phát lại **khi nối lại** | Log `error` (kéo) | `agentServer.ts:209-212`, `agent.ts:188-191` |
-| | | | | Side effect ngoài DB (timer, broadcast) không rollback | — | `agentServer.ts:202-205` |
-| 4a | `file_upload` → `pending_print.photo_url` | SQLite | Ghi đè-được trong `awaiting`/`expired`/`resolved AND photo_url IS NULL` | Không có slot (`processing_start` chưa thấy) → bỏ; URL ngoài allow-list → bỏ; `file_upload` không `jobId` khi booth đang buộc job → bỏ không log riêng | Log `warn` cho hai cái đầu; cái thứ ba chỉ có dòng info chung | `queueService.ts:1593-1626,1255-1259` |
-| | | | | **Về nhầm khách** (§3) | **Im lặng** | `queueService.ts:1643-1665`, `localStore.ts:2192-2199` |
-| 4b | Chốt job (3 cửa) | SQLite, **4 statement rời** ở cửa grace/operator | — | Crash giữa `completeJob` và `enqueueNotification` | Kéo: "completed job(s) have no notification record" trong cửa sổ 5 phút–24 h | `queueService.ts:829-845`, `healthRoute.ts:314-319`, `config.ts:347,354` |
-| 4c | og:image → bytes → `PHOTO_STORE_DIR` | File `${jobId}.${ext}`, temp + rename; **không backup** | Thử lại 30 s/lần trong 2 h | Quá 2 h còn lỗi → giữ URL nhà cung cấp; mất đĩa → mất bytes | Kéo một phần: "completed job(s) have no event photo" chỉ kiểm có dòng, không kiểm có file | `photoAssetStore.ts:222-232`, `config.ts:302-305`, `healthRoute.ts:320-325` |
-| | | | | Không có sự kiện active → không ghi `event_photo` (ảnh vẫn gửi khách) | Log `warn` | `queueService.ts:1776-1797` |
-| 5 | `notification_record` → webhook | SQLite, lease `sending` | At-least-once; receiver phải dedupe theo `jobId` | `NOTIFY_WEBHOOK_URL` rỗng → không tạo dòng nào | Kéo: `/health` cảnh báo | `notificationService.ts:65-70`, `healthRoute.ts:239` |
-| | | | | 7 lần trong ~5 phút rồi `failed` | Kéo: `/health` đếm `failed` (không cửa sổ); CMS gửi lại | `notificationService.ts:148-164`, `healthRoute.ts:225`, `localStore.ts:2058-2065` |
-| | | | | Crash sau 200 của receiver, trước `delivered` → gửi lại | Trùng, không mất | `notificationService.ts:137-145` |
-| 6 | Backup / retention / SQLite / đĩa | `VACUUM INTO` 15 phút, giữ 48, verify + restore drill | — | Cùng đĩa (log `BACKUP_SAME_DEVICE`); lịch sử 12 h; ảnh và upload không backup | Kéo: log cron | `scripts/backupDatabase.ts:206-280`, `config.ts:20`, `logs/db-backup.log` |
-| | | | | Retention xoá registration cũ **kể cả job còn `queued`** | Dry-run cho thấy số; chạy tay | `OPS-RUNBOOK.md:174-179` |
-| | | | | Đĩa đầy: `SQLITE_FULL` trong `tick()` (không try/catch, chạy trong `setInterval`) → process chết; PM2 bỏ cuộc sau 10 lần | **Im lặng** nếu không ai nhìn PM2 | `queueService.ts:1371-1410`, `ecosystem.config.js:103-105`, `agentServer.ts:286-288` |
-| 7 | Trang khách, màn hình phòng | Đọc trực tiếp SQLite mỗi request/nhịp | — | Không mất; nhưng hiện dữ liệu **đã quy thuộc sai** nếu 4a sai | — | `status/statusRoute.ts`, `display/displayServer.ts:152-214` |
+| # | Chặng | Điểm có thể mất (bản 1) | Nay | Phát hiện nay | Bằng chứng |
+|---|---|---|---|---|---|
+| 1a-i | VIEW → poller | Dòng hiện ra muộn dưới con trỏ | **Đã đóng ≤ 24 h**: đọc chồng 10 phút/60 s, đối soát 24 h/giờ tự nạp | Đối soát nạp bù → `error` + `/health` (kéo/đẩy); đọc chồng nạp bù → chỉ `info` | `dbPoller.ts:208-216,247-278`; test `db-poller.test.ts:461,481,504` |
+| 1a-ii | | Trùng mốc ở ranh giới `LIMIT 50` | **Đã đóng**: dòng `= cursor` nằm trong `(cursor−10', cursor]` của lần đọc chồng | — | `dbPoller.ts:254` |
+| 1a-iii | | Dòng thiếu `id`/`name` | **Còn mở**: chỉ `warn`, nay lặp lại mỗi phút trong 10 phút; không vào `/health` | Kéo | `dbPoller.ts:282-284` (N11) |
+| 1a-iv/v | | `DATETIME` / MySQL sập | Không đổi | Kéo/đẩy | — |
+| 1b | `/on-register` | Gộp hai vé cùng email | **Đã đóng** | — | `localStore.ts:1081-1087`; test `on-register-dedup.test.ts:202,219` |
+| 1c | Ghi registration/job | — | Không đổi (nguyên tử) | — | — |
+| 2 | Job → `start_session` | Khách `failed` vì lỗi cấu hình hoặc hết lượt | Lỗi cấu hình (Agent TS) → giữ hàng, không fail; failed khác → `/health` cảnh báo | Kéo/đẩy | `queueService.ts:846-851`; `healthRoute.ts:393-399` |
+| 2′ | | — | **Mới (N2):** xoá sự kiện đang phát, hoặc chưa từng kích hoạt → backlog/khách sự kiện khác được gọi | Không | `localStore.ts:2752,1195-1199` |
+| 2″ | | — | **Mới (N1):** Agent Rust: dslrBooth tắt → NAK không khớp regex → từng khách `failed` | Kéo/đẩy (D6) | `agent-core/src/dslrbooth.rs:68,80` |
+| 3a | Trigger → Agent | Agent không chạy | **Đóng một phần**: hậu quả lộ ra (D10 server) | Kéo/đẩy | `healthRoute.ts:401-407`, `localStore.ts:1899-1906` |
+| 3b | Agent → outbox | Không fsync; `append` ném → mất event | **Đã đóng** (fsync; ném thì vẫn gửi) | Agent log `error` | `outbox.ts:34-45`, `agent.ts:276-282`; test `outbox.test.ts`, `agent-event-id.test.ts:365`; Rust `agent.rs:301-304` |
+| 3b′ | | Quá 24 h chưa ack → xoá | Không đổi | Kéo (máy booth) | — |
+| 3c | Outbox → server | Handler ném → chỉ phát lại khi nối lại | **Đã đóng phần gửi lại** (mỗi 60 s). Event độc → chỉ `logger.error` | Kéo | `agent.ts:182-207`; `agentServer.ts:222` |
+| 4a | `file_upload` → slot | Về nhầm khách | **Đóng khi có stem**; không stem → **chờ đo** | Từ chối/chuyển chủ → `warn` | §3 |
+| 4a′ | | Không `jobId` khi booth đang buộc job → bỏ không log | **Còn mở** | Info chung | `queueService.ts:1219-1224` |
+| 4b | Chốt job | 4 statement rời | **Đã đóng** (một transaction) | — | `queueService.ts:776-791`; test `queue-photo-attribution.test.ts:97` |
+| 4c | og:image → bytes | Không backup ảnh | → **vận hành** §11a.4 | Kéo một phần | — |
+| 5 | Notification → webhook | At-least-once; receiver phải dedupe | Không đổi; có ký HMAC (tuỳ chọn); `X-Webhook-Id` không cố định (N10) | Kéo/đẩy | `notificationService.ts:186-197` |
+| 6 | Backup / đĩa | Cùng đĩa, 12 h; đĩa đầy → PM2 bỏ cuộc | Đĩa: cảnh báo < 10%, shutdown sạch, backoff (đã đóng trong mã). Backup ngoài đĩa, `pm2 startup` → **vận hành** | Kéo/đẩy | `app.ts:241-249`, `index.ts:115-131`, `ecosystem.config.js:28-29` |
+| 6′ | Retention | Xoá registration của job `queued` | **Còn mở** (A18); thêm rủi ro nạp lại nếu `RETENTION_DAYS < 1` | Dry-run | `OPS-RUNBOOK.md` §retention |
+| 7 | Trang khách / TV | Hiện dữ liệu quy thuộc sai | Theo 4a | — | — |
 
 ---
 
-## 2. Kịch bản mất im lặng, xếp theo khả năng × tác động
+## 2. Kịch bản mất im lặng (S1–S8)
 
-| Hạng | Kịch bản | Khả năng | Tác động | Vì sao im lặng |
+| Hạng | Kịch bản | Trạng thái | Bằng chứng | Việc còn lại |
 |---|---|---|---|---|
-| S1 | **Ảnh về nhầm khách** (X1/X2 ở §3) | Trung bình — 12/49 slot production là `resolved` không ảnh (backup 15:45, `pending_print`), đúng trạng thái mở cửa giao muộn | Rất cao: ảnh chân dung người lạ gửi tự động qua webhook | Job "nhận nhầm" là `completed` có ảnh, mọi đối chiếu đều xanh |
-| S2 | **Không ai đọc `/health`** — mọi cảnh báo kéo (notification `failed`, completed không notification, slot không ảnh, poller lỗi) | Cao | Cao: biến mọi lỗi "phát hiện được" thành im lặng; sau 24 h cửa sổ đối chiếu trôi qua (`config.ts:354`) | Không cron/uptime nào |
-| S3 | **Dòng nguồn hiện ra muộn** dưới con trỏ (1a-i) | Thấp-trung bình, tuỳ quy trình bán vé (thanh toán/duyệt vé sau check-in) | Cao: khách check-in rồi không bao giờ vào hàng | Không bảng nào so VIEW với `processed_id` |
-| S4 | **Agent không chạy khi dslrBooth bắn trigger** (3a) | Trung bình (Electron đóng, máy booth khởi động lại giữa giờ) | Trung bình: khách đang chụp thành `no_photo`/timeout; walk-up mất hẳn | Server chỉ thấy hậu quả, không thấy nguyên nhân |
-| S5 | **Đĩa đầy → crash loop → PM2 bỏ cuộc** (6) | Thấp (49% đĩa dùng hôm nay), tăng vì `logs/db-backup.log` không xoay (2,2 MB) và ảnh local | Cao: cả service chết | Không giám sát ngoài |
-| S6 | **Khách `failed` vì lỗi cấu hình dslrBooth** (sai mật khẩu, app tắt) — mỗi khách đốt 3 lượt rồi `failed` | Trung bình | Trung bình-cao: cả hàng chờ có thể bị "fail" dần | `/health` không cảnh báo job `failed`; regex NAK chỉ miễn 3 câu (`queueService.ts:885`) |
-| S7 | `/on-register` gộp hai vé cùng email (1b) | Chỉ khi đường webhook còn bên gửi | Cao cho khách bị gộp | Log `info` |
-| S8 | Outbox không fsync, booth mất điện (3b) | Thấp | Thấp-trung bình | — |
+| S1 | Ảnh về nhầm khách | **Chờ đo** — đóng khi có stem (`6cdb5bb`, `794593f`, `615d811`, `fad844c`) và khi walk-up niêm phong (`80ca818`, `a9fe6b8`) | `queueService.ts:638-642,1586-1645`; test `queue-photo-attribution.test.ts` (12 ca) | MEA-02 → PHO-02 nếu không có stem; N5 để đo được. Todo measure-booth-and-ets-web |
+| S2 | Không ai đọc `/health` | **Chuyển sang vận hành** — script có test (`55cae16`, `7295348`) | `scripts/healthAlert.sh`; `health-alert-script.test.ts` | Cài cron + dead-man (§11a.3); N4 |
+| S3 | Dòng nguồn hiện ra muộn | **Đã đóng** trong 24 h (`8fcd7d9`, `410f11d`, `6385bd3`, `9ac1e02`) | `dbPoller.ts:247-278`; test `db-poller.test.ts:431-580` | Đo tần suất thật trên `ets_web` (chờ đo, không chặn) |
+| S4 | Agent không chạy khi dslrBooth bắn trigger | **Đóng một phần** — hậu quả lộ ra sau 10 phút (`d51d4be`) | `healthRoute.ts:401-407` | Cảnh báo nguyên nhân "Agent offline khi có việc" (A8, còn mở); đo dslrBooth có thử lại không (chờ đo) |
+| S5 | Đĩa đầy → crash loop → PM2 bỏ cuộc | **Chuyển sang vận hành** — mã xong (`0ad94a1`, `de815b0`) | `index.ts:115-131`, `ecosystem.config.js:28-29`, `healthRoute.ts:301-318`; test `crash-restart.test.ts`, `health-endpoint.test.ts:551` | Áp `ecosystem` mới + `pm2 startup` + logrotate (§11a.1, §11a.3) |
+| S6 | Khách `failed` vì lỗi cấu hình dslrBooth | **Đã đóng** cho Agent TS (`db6e33c`, `ae87e98`) | `queueService.ts:846-856`; test `queue-nak-backoff.test.ts:86-130` | **N1** cho Agent Rust; N3 (TV gọi lại một khách mỗi phút) |
+| S7 | `/on-register` gộp hai vé cùng email | **Đã đóng** (`3c13cc4`) | `localStore.ts:1081-1087`; test `on-register-dedup.test.ts:95,202,219` | — |
+| S8 | Outbox không fsync | **Đã đóng** (`bd15e5b`; Rust `89e8858`) | `outbox.ts:34-45`; `outbox.rs:56-65` | — |
+
+Đếm S: **Đã đóng 4** (S3, S6, S7, S8) · **Đóng một phần 1** (S4) · **Chuyển sang vận hành 2** (S2, S5) ·
+**Chờ đo 1** (S1).
+
+Kịch bản im lặng **mới**:
+
+| # | Kịch bản | Mức | Sửa nhỏ nhất |
+|---|---|---|---|
+| S9 (= N2) | Không có sự kiện đang phát (xoá sự kiện, hoặc trước lần kích hoạt đầu) → cổng mở → backlog và khách sự kiện khác được gọi lên booth, ảnh ghi vào chỗ khác | Trung-cao | Không có sự kiện đang phát thì không dispatch, cộng cảnh báo `/health` |
+| S10 (= N1) | Agent Rust + dslrBooth tắt → khách bị `failed` từng người. Cảnh báo D6 thấy được, nhưng chỉ sau khi đã có người bị rớt | Cao khi ship bản Rust | Server thêm `^Connection failed:` vào regex lỗi cấu hình (`queueService.ts:846`) |
+| S11 (= N4) | Cảnh báo đẩy đứng yên trong khi số đếm tăng (1 rồi 12 job failed) | Trung | Thêm ngày vào khoá trạng thái (`healthAlert.sh:46`) để nhắc mỗi ngày |
 
 ---
 
 ## 3. Trộn lẫn dữ liệu giữa các khách
 
-Khoá quy thuộc của mỗi mảnh dữ liệu:
+Khoá quy thuộc nay:
 
-| Dữ liệu | Khoá | Ai đặt khoá | Bằng chứng |
-|---|---|---|---|
-| Danh tính khách | `ticket_code` = `registration.id` = `queue_job.id` | VIEW | `06-registrations-view.sql:15`, `localStore.ts:1120` |
-| `session_start` | `jobId` của frame, rơi về `booth_state.current_job_id` | Agent `activeJobId` | `queueService.ts:1214`, `agent.ts:257` |
-| `processing_start`/`printing` | **luôn** `current_job_id` của server; frame lệch thì bỏ | Server | `queueService.ts:726-819` |
-| `file_upload` | **`jobId` của frame**, không so booth, không so composite | Agent `activeJobId` | `queueService.ts:1255-1256,1587-1667` |
-| Ảnh gửi khách | `pending_print.photo_url` (ghi đè được) | `file_upload` | `localStore.ts:2192-2199` |
-| Ảnh trên tường | `event_photo` (bản ghi đầu thắng) + file `${jobId}.${ext}` | lúc chốt | `localStore.ts:2432-2445`, `photoAssetStore.ts:224` |
-| Payload webhook | `notification_record.photoUrl` + tên đọc lại lúc gửi | lúc gửi | `notificationService.ts:110-136` |
+| Dữ liệu | Khoá | Bằng chứng |
+|---|---|---|
+| Danh tính khách | `ticket_code` = `registration.id` = `queue_job.id` | không đổi |
+| `session_start` | `jobId` của frame → `current_job_id`; jobId đã terminal khi booth trống thì **niêm phong slot** | `queueService.ts:590-642` |
+| `processing_start`/`printing` | `current_job_id` của server, khớp stem | không đổi |
+| `file_upload` **có `\Prints\`** | **stem composite** → slot mở trong 1 h; một chủ thì gán, nhiều chủ thì từ chối, không chủ thì từ chối (walk-in nếu booth trống) | `queueService.ts:1586-1609`; `localStore.ts:2257-2262` |
+| `file_upload` **không có đường dẫn** | `jobId` của frame (Agent `activeJobId`); slot niêm phong từ chối | `queueService.ts:1637-1645`; `localStore.ts:2233-2240` |
+| Ảnh trên tường | `event_photo` theo sự kiện đang phát lúc chốt | `queueService.ts:1777` |
 
-`activeJobId` của Agent được đặt khi nhận `start_session` (`commands.ts:141`) và **chỉ** bị xoá
-khi lệnh thất bại (`:116,:123,:173`) — không xoá khi `session_end` (`agent.ts:215-217` chỉ đổi màn hình).
-Đây là gốc của mọi kịch bản dưới.
+Agent (cả TS lẫn Rust) **vẫn không xoá `activeJobId`** sau phiên thành công (`agent.ts:175,272`;
+`agent.rs:295-297`). Đó là lý do nhánh không có stem còn mở.
 
-| # | Kịch bản | Khả năng | Phát hiện sau đó | Guard hiện có | Sửa nhỏ nhất | Trạng thái |
-|---|---|---|---|---|---|---|
-| X1 | A `no_photo` (grace hết, slot `resolved`, ảnh NULL — `queueService.ts:846`) → walk-up bấm thẳng trên dslrBooth → mọi event của người lạ mang `jobId=A` → `file_upload(A)` khớp `resolved AND photo_url IS NULL` → `promoteNoPhotoToCompleted(A)` → **A nhận ảnh người lạ; tường ghi tên A** (`:1652-1665`) | Trung bình | Một dòng `warn` "arrived Ns after…" | `session_start(A)` bị bỏ vì A terminal (`:645-647`) — bỏ nhưng không ghi nhớ | Nhánh terminal của `sessionAcked()` khi booth không buộc job: niêm phong slot A (đặt `approved_by='sealed'`), predicate `setPendingPrintPhotoUrl` thêm `AND approved_by IS NOT 'sealed'` | **Mở** |
-| X2 | A `no_photo` → B dispatch (`activeJobId=B`) → upload muộn của A mang `jobId=B` → ghi vào slot `awaiting` của B → B chốt trước khi upload của B về → **B nhận ảnh A**, upload thật của B bị từ chối (`:1643-1650`), A mãi `no_photo` | Trung bình (C4′ 10-02) | Kéo một phần: `/health` thấy A (slot resolved không ảnh, `healthRoute.ts:327-333`), không thấy B nhận nhầm | `printing` khớp stem (`:798-803`); `file_upload` thì không | PHO-01 thu hẹp: nếu payload có path `\Prints\` (`extractCompositePath`, `:678-711`) thì bắt buộc `compositeStem` khớp slot, lệch thì từ chối + `warn` | **Mở** |
-| X3 | Retake: upload attempt 1 về sau `processing_start` attempt 2 → vào slot; `printing` attempt 2 chốt trước upload 2 → khách nhận ảnh **đã loại** của chính mình | Thấp-trung bình | Không | — | Cùng sửa X2 | Mở (cùng khách) |
-| X4 | Trang `/status/:jobId` | — | — | Tên theo `jobId` của URL; 404 đồng dạng; rate-limit chỉ tính miss (`e67f727`) | — | Không trộn |
-| X5 | TV: `guestName` lúc BUSY là **khách kế tiếp** (`displayServer.ts:159`) | — | — | Có chủ đích | — | Không trộn |
-| X6 | Đổi sự kiện active giữa phiên → ảnh ghi vào sự kiện mới (`queueService.ts:1776`) | Thấp | Thấy trên CMS | — | Ghi runbook | Mở, nhỏ |
-| X7 | VIEW không phạm vi sự kiện → khách sự kiện khác vào hàng, gọi tên trên TV phòng này; 136 job tháng 10 còn `queued` | Cao nếu `ets_web` có nhiều sự kiện | Không | — | QUE-05/QUE-06 + cổng theo `active_event` | Mở (C1) |
-| X8 | `/on-register` gộp hai vé cùng email → khách 2 được trả `jobId` của khách 1 | Tuỳ deployment | Log `info` | — | Chỉ dedupe theo `id` | Mở |
-| X9 | Agent thứ hai cùng token → hai booth một `booth_state` | Thấp hôm nay | Log "replaced" | — | Chặn displace khi heartbeat còn tươi (`agentServer.ts:159-164`) | Mở |
-| X10 | Replay outbox rơi vào job khác | — | — | so `jobId` cho `session_start`/`processing_start`/`printing`; kẹp tuổi `session_end` (`:1130-1142`) | — | **Đóng** (trừ `file_upload` = X2) |
-| X11 | Late ack/NAK của dispatch cũ thả booth khách mới | — | — | `4ab464b` (`queueService.ts:863-871`) | — | **Đóng** |
-| X12 | Requeue + dispatch lại cùng `jobId` | — | — | Slot `pending_print` khoá theo `jobId`, nên upload muộn của lượt trước về đúng khách | — | Không trộn khách khác |
-| X13 | Walk-in trùng nhau | — | — | khoá `walk-in-` + sha1(URL) 8 hex (`queueService.ts:1709-1730`) | — | Va chạm không đáng kể |
-| X14 | Gửi lại từ CMS | — | — | chỉ `failed → retrying`, không đổi URL, không mở `delivered` (`localStore.ts:2058-2065`) | — | Không trộn |
+| # | Kịch bản | Trạng thái | Bằng chứng | Việc còn lại |
+|---|---|---|---|---|
+| X1 | A `no_photo` → walk-up dưới `jobId=A` → A nhận ảnh người lạ | **Đã đóng** | `queueService.ts:638-642`; `localStore.ts:2245-2250`; test `queue-photo-attribution.test.ts:73,86` | Nhánh "`session_start` của walk-up bị rơi + upload không stem" đi cùng X2 |
+| X2 | Upload muộn của A mang `jobId=B` → B nhận ảnh A | **Chờ đo** (đóng khi có stem, kể cả trước khi slot B mở) | test `queue-photo-attribution.test.ts:125,139,150,160,174,180` | MEA-02 → PHO-02 ("chủ không rõ", operator duyệt) nếu không có `param1`; N5 |
+| X3 | Retake: ảnh lần đã loại vào slot lần sau | **Chờ đo** (đóng khi có stem) | test `queue-photo-attribution.test.ts:191` | Như X2 |
+| X4 | `/status/:jobId` | Không trộn | — | — |
+| X5 | TV hiện khách kế tiếp | Không trộn (thiết kế) | — | — |
+| X6 | Đổi sự kiện giữa phiên → ảnh vào sự kiện mới | **Còn mở**, nhỏ | `queueService.ts:1777` | Ghi runbook |
+| X7 | VIEW không phạm vi sự kiện; 136 job cũ | **Đóng một phần**: cổng `received_at ≥ kích hoạt` + `/health` đếm số bị giữ (`6d70879`, `1fd30fc`, `89678d5`, `b1a3395`) | `localStore.ts:1195-1224`; test `queue-active-event-gate.test.ts` | `event_id` trong VIEW (**chờ đo** khoá sự kiện); 136 job → **vận hành** §11a.5; N2 |
+| X8 | `/on-register` gộp hai vé cùng email | **Đã đóng** | như S7 | — |
+| X9 | Agent thứ hai cùng token | **Đã đóng** (`a9c7872`) | `agentServer.ts:160-169`; test `agent-replacement.test.ts:116` | N8: báo động giả sau mạng chập |
+| X10 | Replay rơi vào job khác | **Đã đóng**, nay gồm cả `file_upload` có stem | như bản 1 + X2 | — |
+| X11 | Late ack/NAK | **Đã đóng** | `4ab464b` | — |
+| X12 | Requeue cùng `jobId` | Không trộn | — | — |
+| X13 | Walk-in trùng | Không trộn | — | — |
+| X14 | Gửi lại từ CMS | Không trộn | — | — |
+
+Đếm X: **Đã đóng 5** (X1, X8, X9, X10, X11) · **Đóng một phần 1** (X7) · **Chờ đo 2** (X2, X3) ·
+**Còn mở 1** (X6) · **Không rủi ro 5** (X4, X5, X12, X13, X14).
+
+Rủi ro còn lại đã được chấp nhận: người lạ bấm booth trong 20 s grace của A thì được coi là retake
+(A3 của bản đánh giá khắc phục). Đây là quyết định sản phẩm.
 
 ---
 
-## 4. Thay đổi nhỏ nhất để đóng lỗ hoặc ít nhất làm cho lỗ lộ ra
+## 4. Trạng thái thay đổi D1–D11
 
-Không cái nào cần hàng đợi mới. Kho hiện có đủ; thiếu là **khoá quy thuộc**, **đối chiếu** và **đẩy cảnh báo**.
+| ID | Đóng lỗ | Trạng thái | Bằng chứng (commit · fix · test) | Việc còn lại |
+|---|---|---|---|---|
+| D1 | S1/X1 | **Đã đóng** | `80ca818`, `a9fe6b8` · `queueService.ts:638-642`, `localStore.ts:2233-2250` · `queue-photo-attribution.test.ts:63-96` | — |
+| D2 | S1/X2/X3 | **Chờ đo** | `6cdb5bb`, `794593f`, `615d811`, `fad844c` · `queueService.ts:1586-1609` · `queue-photo-attribution.test.ts:114-215` | MEA-02; N5 |
+| D3 | S2 | **Chuyển sang vận hành** | `55cae16`, `7295348` · `scripts/healthAlert.sh` · `health-alert-script.test.ts` | Cài cron + `HEALTHCHECK_PING_URL`; N4 |
+| D4 | S3, 1a-ii | **Đã đóng** — thiết kế khác bản đánh giá khắc phục A4: không keyset, đối soát mỗi giờ thay vì 60 s, nhưng không kẹt con trỏ (đọc lại không bao giờ dời con trỏ) | `8fcd7d9`, `410f11d`, `6385bd3`, `9ac1e02` · `dbPoller.ts:208-216,247-278` · `db-poller.test.ts:431-580` | Dòng hỏng vào `/health` (N11) |
+| D5 | S5 | **Chuyển sang vận hành** — mã xong | `0ad94a1`, `de815b0` · `index.ts:115-131`, `ecosystem.config.js:28-29`, `healthRoute.ts:301-318` · `crash-restart.test.ts`, `health-endpoint.test.ts:551` | `pm2 delete/start/save`, `pm2 startup`, logrotate |
+| D6 | S6 | **Đã đóng** (Agent TS) | `d51d4be`, `db6e33c`, `ae87e98` · `healthRoute.ts:393-399`, `queueService.ts:846-856` · `health-failed-and-untriggered.test.ts:59`, `queue-nak-backoff.test.ts:86-130` | N1 (Rust), N3 |
+| D7 | 4b | **Đã đóng** | `f648e2a` · `queueService.ts:776-791` · `queue-photo-attribution.test.ts:97` | — |
+| D8 | S7/X8 | **Đã đóng** | `3c13cc4` · `localStore.ts:1081-1087` · `on-register-dedup.test.ts` | — |
+| D9 | 6 | **Chuyển sang vận hành** | `DEPLOYMENT.md` §11a.4 | Đích ngoài đĩa + ảnh |
+| D10 | 3a/3b | **Đã đóng** (cả hai nửa) | `d51d4be`, `bd15e5b`, `4ce1ee8` · `healthRoute.ts:401-407`, `outbox.ts:34-45`, `agent.ts:276-282` · `health-failed-and-untriggered.test.ts:77`, `outbox.test.ts`, `agent-event-id.test.ts:365` | Cảnh báo nguyên nhân "Agent offline khi có việc" (ngoài D10) |
+| D11 | 3c | **Đã đóng** | `bedac29` · `agent.ts:182-207` · `agent-event-id.test.ts` (D11) | Đếm event độc vào `/health` (A10, ngoài D11) |
 
-| ID | Đóng lỗ | Thay đổi | Mức | Công | File |
-|---|---|---|---|---|---|
-| D1 | S1/X1 | Niêm phong cửa giao muộn khi thấy `session_start` mang `jobId` terminal lúc booth trống (một UPDATE + một điều kiện predicate + test đỏ) | Cao | S | `queueService.ts:643-647`, `localStore.ts:2192-2199` |
-| D2 | S1/X2/X3 | Khớp `compositeStem` cho `file_upload` khi payload có path; đo MEA-02 để biết tỉ lệ không-path | Cao | S-M | `queueService.ts:1587-1667` |
-| D3 | S2 | Cron 5 phút đọc `/health`, khác `ok` thì POST `ALERT_WEBHOOK_URL`. Không đổi mã | Cao | S | crontab |
-| D4 | S3, 1a-ii | Đọc chồng một cửa sổ: `WHERE registered_at > (cursor − 10 phút)`; `isProcessed` đã dedupe (`dbPoller.ts:180`). Bắt cả dòng muộn trong 10 phút lẫn dòng cùng mốc ở ranh giới. Cộng một truy vấn đối chiếu hằng ngày: `id` trong VIEW 24 h qua mà không có trong `processed_id` → log `error` | Cao | S | `dbPoller.ts:160` |
-| D5 | S5 | `process.on('uncaughtException')` → log + `shutdown(1)`; `max_restarts` lớn + `exp_backoff_restart_delay`; xoay `logs/db-backup.log` | Trung | S | `index.ts:112-113`, `ecosystem.config.js` |
-| D6 | S6 | Thêm cảnh báo `/health` khi có job `failed` trong cửa sổ đối chiếu; xếp `ECONNREFUSED`/`Incorrect password` vào nhóm NAK không tính retry | Trung | S | `healthRoute.ts`, `queueService.ts:885` |
-| D7 | 4b | Bọc cửa grace/operator của `finalizePendingPrint` trong `store.inTransaction` như event đã làm | Trung | S | `queueService.ts:821-857,1530-1546` |
-| D8 | S7/X8 | Xoá nhánh dedupe email/phone của `/on-register` | Trung | S | `localStore.ts:1088-1096` |
-| D9 | 6 | Backup sang đĩa/host khác, thêm bản ngày giữ 14 ngày, rsync `PHOTO_STORE_DIR` | Trung | S | crontab, `BACKUP_DEST_DIR` |
-| D10 | 3a/3b | Server ghi `/health` cảnh báo khi phiên có `session_start` mà 10 phút sau không có `processing_start` (dấu hiệu trigger rơi); Agent `fsync` sau `append` (một `openSync`/`fsyncSync` như `compact()` đã làm) | Thấp | S | `outbox.ts:34-36` |
-| D11 | 3c | Agent phát lại `pending()` định kỳ (ví dụ mỗi 60 s) chứ không chỉ khi nối lại | Thấp | S | `agent.ts:188-191` |
+Đếm D: **Đã đóng 7** (D1, D4, D6, D7, D8, D10, D11) · **Chuyển sang vận hành 3** (D3, D5, D9) · **Chờ đo 1** (D2).
 
-Thứ tự đề xuất: D3 (một dòng cron, biến mọi cảnh báo kéo thành đẩy) → D1 → D2 → D4 → còn lại.
+Thứ tự còn lại:
+
+1. Sửa N1, N2 (mã, nhỏ) trước khi cho Agent nối vào production.
+2. Việc host §11a: 1 (PM2) → 5 (136 job, có sự kiện đang phát) → 3 (cron + dead-man) → 2 (chmod) →
+   4 (backup ngoài đĩa).
+3. Sửa N5, rồi đo MEA-02 trên booth → PHO-02 nếu cần.
+4. Đo khoá sự kiện `ets_web` → `event_id` trong VIEW.
+5. Cảnh báo "Agent offline khi có việc" và đếm event độc (A8, A10).
 
 ---
 
 ## Chưa kiểm tra
 
-- Không chạy test; không chạy service (không có tiến trình nghe `:3002` lúc audit) nên không gọi `/health` thật.
-- Không đọc `.env` (hook chặn) — không biết `NOTIFY_WEBHOOK_URL`, `ALERT_WEBHOOK_URL`, `NODE_ENV`
-  thật, và `/on-register` còn bên gửi hay không (quyết định X8 có thật hay không).
-- Chưa đo trên booth: dslrBooth có thử lại trigger khi Agent không nghe không (S4 giả định là không);
-  `file_upload` có `param1` không (MEA-02); thời gian upload thật so với grace 20 s.
-- Không kiểm quy trình bán vé của `ets_web` (vé/đơn có thể đổi sang `valid`/`completed` sau khi
-  check-in không) — quyết định khả năng của S3.
-- Không đọc `scripts/retention.ts` từng dòng (dựa vào runbook §retention và `retentionQueries.ts`).
-- Không đọc `display/imageUrlResolver.ts`, `photos/photoUrlPolicy.ts` chi tiết; không kiểm file ảnh
-  trong `PHOTO_STORE_DIR` thật.
-- Số liệu production lấy từ bản backup 15:45 của một DB sửa lần cuối 2026-10-04 (service không chạy từ đó).
+- Không chạy service, không gọi `/health` thật. Không đo lại host (máy dev). Không mở lại bản backup
+  production: số 136 job và 12/49 slot là số của bản 1.
+- Không đọc `.env`, nên không biết `/on-register` còn bên gửi hay không, và không biết các URL cảnh báo
+  đã đặt chưa.
+- Chưa đo trên booth: MEA-02, dslrBooth có thử lại trigger không, hàng upload có FIFO không, Lumabooth v8.5.x.
+- Chưa đo trên `ets_web`: khoá sự kiện, vé đổi trạng thái sau check-in, `SHOW GRANTS`.
+- N1 là suy luận từ cách reqwest in lỗi; chưa chạy Agent Rust với dslrBooth tắt.
+- Không chạy câu SQL `stale_backlog` ở §11a.5.
