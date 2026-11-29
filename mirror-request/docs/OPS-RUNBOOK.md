@@ -1106,12 +1106,15 @@ and `email` fields exist in its own data model but are treated as
 vestigial for this integration: they will always receive `''` from this
 service. That is the intended end state, not a bug or drift to fix.
 
-**This webhook is unsigned**, unlike the inbound `/on-register` contract in
-§1. The reason is the absence of personal data in the body — there is
-nothing in a stolen or forged payload worth protecting beyond a guest's
-name and a photo URL that already exists on this service's own storage. If
-the payload ever grows to carry contact details or anything else sensitive,
-signing must be revisited before that change ships.
+**Signing (K12, audit 2026-11-29).** With `NOTIFY_WEBHOOK_SECRET` set, every
+POST carries `X-Webhook-Timestamp` (epoch ms), `X-Webhook-Id` (a fresh UUID
+per attempt) and `X-Webhook-Signature` — hex HMAC-SHA256 of
+`${timestamp}.${id}.${rawBody}`, exactly the §1 scheme, so a receiver can
+reuse `verifySignature()` from `src/ingestion/webhookAuth.ts`. Unset, the
+POST is unsigned as before. The earlier reasoning ("a name and a photo URL
+are not worth protecting") undersold it: an unsigned receiver cannot tell a
+forged POST that puts a stranger's photo under a guest's name from a real one.
+Dedupe on `jobId`, not on `X-Webhook-Id`: a retry is a new id.
 
 ### The delivery model
 

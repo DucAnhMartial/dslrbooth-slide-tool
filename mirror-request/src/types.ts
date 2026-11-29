@@ -382,6 +382,8 @@ export interface EnvConfig {
   CMS_LOGIN_RATE_LIMIT_MAX: number;
   CMS_LOGIN_RATE_LIMIT_MAX_KEYS: number;
   NOTIFY_WEBHOOK_URL: string;
+  /** K12: HMAC secret for outgoing photo webhooks; empty = unsigned. */
+  NOTIFY_WEBHOOK_SECRET: string;
   // Phase 17 (NOT-05): the SYSTEM-alert channel. Empty = alerts go nowhere.
   // Never falls back to NOTIFY_WEBHOOK_URL (D-07). Declared by 17-01, read by
   // 17-03.

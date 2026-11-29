@@ -332,6 +332,9 @@ export function loadConfig(): EnvConfig {
     CMS_LOGIN_RATE_LIMIT_MAX: toNum('CMS_LOGIN_RATE_LIMIT_MAX', 10),
     CMS_LOGIN_RATE_LIMIT_MAX_KEYS: toNum('CMS_LOGIN_RATE_LIMIT_MAX_KEYS', 1_000),
     NOTIFY_WEBHOOK_URL: get('NOTIFY_WEBHOOK_URL') ?? '',
+    // K12: when set, photo webhooks are HMAC-signed (X-Webhook-* headers, the
+    // /on-register scheme). Empty: sent unsigned, as before.
+    NOTIFY_WEBHOOK_SECRET: get('NOTIFY_WEBHOOK_SECRET') ?? '',
     // NOT-05 — read by 17-03. Where SYSTEM alerts (the view probe's
     // ER_VIEW_INVALID / ER_NO_SUCH_USER) go. Empty means they go nowhere.
     // There is deliberately NO fallback to NOTIFY_WEBHOOK_URL: that URL is the

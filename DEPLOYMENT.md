@@ -176,6 +176,7 @@ không bao giờ là mật khẩu thô.
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
 | Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
+| Ký webhook giao ảnh | `NOTIFY_WEBHOOK_SECRET` — đặt thì mỗi POST giao ảnh có `X-Webhook-Timestamp`, `X-Webhook-Id`, `X-Webhook-Signature` = HMAC-SHA256 hex của `` `${timestamp}.${id}.${body}` `` (đúng sơ đồ `/on-register` kiểm, OPS-RUNBOOK §1); receiver nên kiểm. Để trống thì gửi không ký như trước |
 | Webhook cảnh báo | `ALERT_WEBHOOK_URL` — để trống thì cảnh báo hệ thống không tới ai và `/health` đọc `degraded`; không fallback sang khoá giao ảnh |
 
 #### `RETAKE_GRACE_MS` — ân hạn retake (Phase 11)
