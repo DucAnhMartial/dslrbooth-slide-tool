@@ -6,6 +6,7 @@ import logger, { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
 import { createPhotoAssetStore, PhotoAssetError, type PhotoAssetStore } from '../photos/photoAssetStore';
+import { compositeStem, extractCompositePath } from '../photos/compositePath';
 import { toGivenName } from '../display/displayServer';
 import { createHash } from 'node:crypto';
 
@@ -199,6 +200,8 @@ export class QueueService {
   private captureCounts = new Map<string, number>();
   private busyNakCounts = new Map<string, number>();
   private dispatchHoldUntil = 0;
+  // D6 (audit 2026-11-29): the dslrBooth config fault holding dispatch, until a good ack.
+  private boothFault: { reason: string; since: number } | undefined;
   /**
    * AGT-09 reference point (18-07 / WR-01): the BOOTH-clock `timestamp` of the
    * session_start that opened the attempt currently being counted, or
@@ -632,6 +635,10 @@ export class QueueService {
       // path must too.
       this.clearReleaseGraceTimer();
       this.store.openBoothAttempt();
+    } else if (currentJobId === undefined && this.store.sealPendingPrint(jobId)) {
+      // X1 (audit 2026-11-29): the Agent keeps a finished job's jobId, so this
+      // is a walk-up session; its upload must not be delivered late to that job.
+      queueLogger.warn(`Late delivery for ${jobId} sealed: a new booth session started under its jobId`);
     }
   }
 
@@ -659,66 +666,6 @@ export class QueueService {
   }
 
   /**
-   * D11-07 (phase 11): the ONE place "which param is the composite" is
-   * decided — called from both onPrintComposite() below and
-   * agentEventDetail()'s log line, replacing today's independent
-   * `str('param5')`/`str('param1')` reads (the duplication that let the
-   * param5 hardcode drift unnoticed onto every layout that isn't the 4-shot
-   * one it was measured against).
-   *
-   * `printing` stays `param1` (unchanged, D11-07). `processing_start` scans
-   * every `paramN` key in ascending numeric order and keeps the LAST value
-   * whose text names a `\Prints\` path — 07-EVIDENCE conclusion 12: the
-   * vendor's own docs list originals first, composite last, and the
-   * composite's position is layout-dependent (param5 on the 4-shot layout,
-   * param2 on the 1-shot layout measured in §C/§D). If no param matches
-   * `\Prints\`, falls back to the highest-indexed non-empty param — never a
-   * hardcoded index.
-   */
-  private extractCompositePath(eventType: string, payload: Record<string, unknown>): string {
-    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-
-    if (eventType === 'printing') {
-      return str(payload.param1) ?? '';
-    }
-
-    const paramEntries: Array<{ index: number; value: string }> = [];
-    for (const key of Object.keys(payload)) {
-      const match = /^param(\d+)$/.exec(key);
-      if (!match) continue;
-      const value = str(payload[key]);
-      if (value === undefined) continue;
-      paramEntries.push({ index: Number(match[1]), value });
-    }
-    paramEntries.sort((a, b) => a.index - b.index);
-
-    let lastPrintsMatch: string | undefined;
-    for (const entry of paramEntries) {
-      if (/\\Prints\\/i.test(entry.value)) lastPrintsMatch = entry.value;
-    }
-    if (lastPrintsMatch !== undefined) return lastPrintsMatch;
-
-    return paramEntries.length > 0 ? paramEntries[paramEntries.length - 1].value : '';
-  }
-
-  /**
-   * D11-03 (phase 11), 07-EVIDENCE conclusion 15: `processing_start` and
-   * `printing` were measured to carry the SAME timestamp stem with different
-   * copy-count suffixes (`..._1x.jpg` vs `..._2x.jpg`) for one composite on
-   * the 4-shot layout. A raw string comparison would make a legitimate
-   * approval silently fail D11-03's guard, so every composite comparison in
-   * this service goes through this stem, never the raw path: the filename
-   * (Windows-or-POSIX separator, either survives a WS relay), with its
-   * extension and any trailing `_Nx` copy suffix stripped.
-   */
-  private compositeStem(compositePath: string): string {
-    const normalized = compositePath.replace(/\\/g, '/').trim();
-    const base = normalized.split('/').pop() ?? normalized;
-    const withoutExtension = base.replace(/\.[^./]+$/, '');
-    return withoutExtension.replace(/_\d+x$/i, '');
-  }
-
-  /**
    * D11-02 (phase 11): the print-composite events, split by role. Cross-check,
    * mismatch throttle and no-bound-job warn are unchanged from before this
    * phase — only what happens once a composite path is in hand changes.
@@ -732,7 +679,7 @@ export class QueueService {
       this.jobIdMismatchWarnLogged = false;
     }
 
-    const compositePath = this.extractCompositePath(eventType, payload);
+    const compositePath = extractCompositePath(eventType, payload);
     if (!compositePath) {
       // 11-04 (Rule 2 — deviation): every other warn/info line on this path
       // names the job id (or 'unknown'), following the very next branch's
@@ -796,7 +743,7 @@ export class QueueService {
 
     const pending = this.store.getPendingPrint(currentJobId);
     const heldPath = pending?.compositePath ?? '';
-    if (this.compositeStem(compositePath) !== this.compositeStem(heldPath)) {
+    if (compositeStem(compositePath) !== compositeStem(heldPath)) {
       queueLogger.info(`printing ignored: composite ${compositePath} is not this attempt's ${heldPath}`);
       return;
     }
@@ -826,7 +773,22 @@ export class QueueService {
     const attemptsForSummary = this.store.getBoothAttempt().attemptNo;
     const now = Date.now();
 
-    const result = this.store.markPendingPrintFinalized(jobId, door, now);
+    // D7 (audit 2026-11-29): one transaction, so the grace/operator doors (not
+    // inside the event path's transaction) can never leave a slot resolved
+    // with its job still open. Nested under the event path it is a savepoint.
+    const result = this.store.inTransaction(() => {
+      const marked = this.store.markPendingPrintFinalized(jobId, door, now);
+      if (!marked.matched) return marked;
+      if (marked.photoUrl) {
+        this.store.completeJob(jobId, now);
+        this.recordPhotoHistory(jobId, marked.photoUrl);
+        void this.sendNotification(jobId, marked.photoUrl);
+      } else {
+        this.store.closeJobNoPhoto(jobId, now);
+      }
+      this.store.setBoothIdle();
+      return marked;
+    });
     if (!result.matched) {
       queueLogger.info(`finalizePendingPrint ignored for ${jobId}: already finalized (door=${door})`);
       return false;
@@ -838,17 +800,8 @@ export class QueueService {
 
     const photoUrl = result.photoUrl;
     this.busyNakCounts.delete(jobId);
-    if (photoUrl) {
-      this.store.completeJob(jobId, now);
-      this.recordPhotoHistory(jobId, photoUrl);
-      void this.sendNotification(jobId, photoUrl);
-    } else {
-      this.store.closeJobNoPhoto(jobId, now);
-    }
-
     this.clearBusyTimer();
     this.clearReleaseGraceTimer();
-    this.store.setBoothIdle();
 
     this.logSessionSummary(jobId, photoUrl ? 'completed' : 'no_photo', Boolean(photoUrl), attemptsForSummary, door);
 
@@ -871,6 +824,7 @@ export class QueueService {
       return;
     }
     if (ok) {
+      this.boothFault = undefined;
       this.sessionAcked(jobId);
     } else {
       // The Agent's reason used to go to DEBUG — a level this service does not
@@ -885,10 +839,21 @@ export class QueueService {
       this.store.recordAckError(jobId, reason);
       this.store.setBoothIdle();
       this.clearBusyTimer();
-      // The booth's own "not ready", and the Agent's two "not now" refusals
-      // (another start_session in flight; the WS changed while it waited):
-      // all are the booth's state, never the guest's, so none charges a retry.
-      if (/not on the start screen|start_session is already in progress|disconnected while waiting/i.test(reason)) {
+      // dslrBooth configuration faults no retry cures (app not listening, port
+      // answered by something else, wrong API password — audit 2026-11-29 D6):
+      // the guest stays queued and is never failed; dispatch is held and probed
+      // once a minute until an operator fixes the booth.
+      if (/ECONNREFUSED|Cannot GET \/api\/start|Incorrect password/i.test(reason)) {
+        this.captureCounts.delete(jobId);
+        this.store.requeueNoRetry(jobId);
+        this.boothFault = { reason, since: this.boothFault?.since ?? Date.now() };
+        this.dispatchHoldUntil = Date.now() + 60_000;
+        queueLogger.error(`Booth configuration fault, job ${jobId} kept queued and dispatch held 60000ms: ${reason}`);
+      // The booth's own "not ready" and the Agent's three "not now" refusals
+      // (another start_session in flight; the WS changed while it waited; a
+      // walk-up session started meanwhile): all are the booth's state, never
+      // the guest's, so none charges a retry.
+      } else if (/not on the start screen|start_session is already in progress|disconnected while waiting|local session started while waiting/i.test(reason)) {
         this.captureCounts.delete(jobId); // requeued or failed: either way this dispatch's shots are void
         const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
         if (count >= 8) {
@@ -1027,7 +992,7 @@ export class QueueService {
       // log line and the code that acts on it.
       case 'processing_start':
       case 'printing': {
-        const composite = this.extractCompositePath(eventType, payload);
+        const composite = extractCompositePath(eventType, payload);
         return composite ? `composite=${composite}` : '';
       }
       // param3 ONLY — 'original' or 'print'. param1 (the local path) and
@@ -1616,6 +1581,26 @@ export class QueueService {
     // moved on.
     const pending = this.store.getPendingPrint(jobId);
 
+    // X2/X3 (audit 2026-11-29, PHO-01): the frame's jobId can be stale (the
+    // Agent keeps the previous guest's) or the upload a discarded retake's.
+    // When the payload names its \Prints\ composite, the slot holding that
+    // stem owns it; no path keeps the behaviour below unchanged.
+    const uploadPath = extractCompositePath('file_upload', payload);
+    const uploadStem = /\\Prints\\/i.test(uploadPath) ? compositeStem(uploadPath) : undefined;
+    if (uploadStem !== undefined && uploadStem !== compositeStem(pending?.compositePath ?? '')) {
+      const owner = this.store.findPendingPrintsByComposite(uploadStem)
+        .find((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
+      if (owner) {
+        queueLogger.warn(`Print upload stamped ${jobId} belongs to ${owner.jobId} by composite ${uploadPath}; attributing it there`);
+        this.onFileUpload(owner.jobId, payload);
+        return;
+      }
+      if (pending?.compositePath) {
+        queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
+        return;
+      }
+    }
+
     if (pending === undefined) {
       // D-04: no slot was ever opened for this job, so no session was awaiting
       // a print for it. Deliver nothing. Without this, a stranger pressing
@@ -1641,6 +1626,11 @@ export class QueueService {
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
+    if (!wrote && pending.approvedBy === 'sealed') {
+      queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
+      if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);
+      return;
+    }
     if (!wrote) {
       queueLogger.info(`Print upload for ${jobId} ignored: this attempt was already finalized with a photo already sent`);
       if (this.store.getBoothCurrentJobId() === undefined && pending.photoUrl !== photoUrl) {
@@ -1875,6 +1865,11 @@ export class QueueService {
 private clearBusyTimer(): void {
     if (this.busyTimer) clearTimeout(this.busyTimer);
     this.busyTimer = null;
+  }
+
+  /** D6: the dslrBooth config fault holding dispatch, for /health; undefined when none. */
+  getBoothFault(): { reason: string; since: number } | undefined {
+    return this.boothFault;
   }
 
   getQueuePosition(jobId: string): number | undefined {

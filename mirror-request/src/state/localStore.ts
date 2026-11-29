@@ -1078,22 +1078,12 @@ export class LocalStore {
     this.db.prepare('UPDATE registration SET raw_payload = ? WHERE id = ?').run(json, id);
   }
 
-  // dedup: same id, or same non-empty email/phone, seen inside the window
-  findDuplicateRegistration(args: { id: string; email: string; phone: string; windowStartMs: number }): { id: string } | undefined {
-    const byId = this.db
+  // dedup: same id seen inside the window. Never by email/phone: two tickets
+  // bought with one email are two guests (audit 2026-11-29 K13/D8).
+  findDuplicateRegistration(args: { id: string; windowStartMs: number }): { id: string } | undefined {
+    return this.db
       .prepare('SELECT id FROM registration WHERE id = ? AND received_at >= ?')
       .get(args.id, args.windowStartMs) as { id: string } | undefined;
-    if (byId) return byId;
-
-    return this.db
-      .prepare(
-        `SELECT id FROM registration
-         WHERE received_at >= ?
-           AND ((? <> '' AND email = ?)
-             OR (? <> '' AND phone = ?))
-         ORDER BY received_at ASC LIMIT 1`
-      )
-      .get(args.windowStartMs, args.email, args.email, args.phone, args.phone) as { id: string } | undefined;
   }
 
   // queue
@@ -1200,8 +1190,36 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM queue_job WHERE id = ?').get(id) as QueueJob | undefined;
   }
 
+  // Audit 2026-11-29 K4: the VIEW is not event-scoped, so while an event is
+  // active only guests received since its activation are dispatched.
   getNextQueuedJob(): QueueJob | undefined {
-    return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
+    const floor = this.eventGateFloor();
+    if (floor === undefined) {
+      return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
+    }
+    return this.db.prepare(`
+      SELECT q.* FROM queue_job q JOIN registration r ON r.id = q.registration_id
+      WHERE q.status = 'queued' AND r.received_at >= ?
+      ORDER BY q.queued_at ASC LIMIT 1
+    `).get(floor) as QueueJob | undefined;
+  }
+
+  /** K4: queued jobs getNextQueuedJob() will never return while this event stays active (for /health). */
+  countQueuedJobsBlockedByEventGate(): number {
+    const floor = this.eventGateFloor();
+    if (floor === undefined) return 0;
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM queue_job q LEFT JOIN registration r ON r.id = q.registration_id
+      WHERE q.status = 'queued' AND (r.received_at IS NULL OR r.received_at < ?)
+    `).get(floor) as { n: number };
+    return Number(row.n);
+  }
+
+  private eventGateFloor(): number | undefined {
+    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1 AND event_id IS NOT NULL').get() as
+      | { updated_at: string }
+      | undefined;
+    return active ? Date.parse(active.updated_at) : undefined;
   }
 
   getQueuedGuestSummaries(limit = 5): Array<{ jobId: string; name: string; position: number }> {
@@ -2193,9 +2211,28 @@ export class LocalStore {
     const result = this.db.prepare(`
       UPDATE pending_print
       SET photo_url = ?, updated_at = ?
-      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL))
+      WHERE jobId = ? AND (status IN ('awaiting','expired') OR (status = 'resolved' AND photo_url IS NULL AND approved_by IS NOT 'sealed'))
     `).run(photoUrl, new Date().toISOString(), jobId);
     return result.changes === 1;
+  }
+
+  // Audit 2026-11-29 X1: closes the late-delivery door of a no_photo slot once
+  // a new dslrBooth session has started under that job's stale jobId — any
+  // upload tagged with it from then on may be a stranger's.
+  sealPendingPrint(jobId: string): boolean {
+    return this.db.prepare(`
+      UPDATE pending_print SET approved_by = 'sealed', updated_at = ?
+      WHERE jobId = ? AND status = 'resolved' AND photo_url IS NULL AND approved_by IS NOT 'sealed'
+    `).run(new Date().toISOString(), jobId).changes === 1;
+  }
+
+  // Audit 2026-11-29 X2 (PHO-01): slots whose composite path contains a stem,
+  // so an upload stamped with a stale jobId can find the job it belongs to.
+  // Substring match only; the caller compares stems exactly.
+  findPendingPrintsByComposite(stem: string): Array<{ jobId: string; compositePath: string }> {
+    return this.db.prepare(
+      'SELECT jobId, composite_path AS compositePath FROM pending_print WHERE instr(composite_path, ?) > 0'
+    ).all(stem) as Array<{ jobId: string; compositePath: string }>;
   }
 
   // D11-05 (phase 11): the ONE finalize predicate — replacing the old

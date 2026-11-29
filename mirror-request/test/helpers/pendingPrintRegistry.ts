@@ -34,6 +34,8 @@
  *     more against a 'resolved' row that has no URL yet (D-11's late-arrival
  *     case) — a second late write for the same job finds photoUrl already
  *     set and fails.
+ *   - sealPendingPrint — marks a resolved, URL-less slot sealed so the late-
+ *     arrival write above refuses it (audit 2026-11-29 X1).
  *   - markPendingPrintFinalized — succeeds once, from 'awaiting' or
  *     'expired', never twice (idempotent, D11-05's one finalize gate); a
  *     job with no slot at all still finalizes, by inserting a resolved row
@@ -47,7 +49,7 @@
  */
 
 export type PendingPrintStatus = 'awaiting' | 'resolved' | 'expired';
-export type ApprovalDoor = 'printing' | 'grace' | 'operator';
+export type ApprovalDoor = 'printing' | 'grace' | 'operator' | 'sealed';
 export type PendingPrintOverwriteOutcome = 'opened' | 'overwritten' | 'unchanged';
 
 export interface PendingPrintRow {
@@ -68,6 +70,9 @@ export interface PendingPrintRegistry {
   }): PendingPrintOverwriteOutcome;
   getPendingPrint(jobId: string): PendingPrintRow | undefined;
   setPendingPrintPhotoUrl(jobId: string, photoUrl: string): boolean;
+  sealPendingPrint(jobId: string): boolean;
+  inTransaction<T>(fn: () => T): T;
+  findPendingPrintsByComposite(stem: string): Array<{ jobId: string; compositePath: string }>;
   markPendingPrintFinalized(jobId: string, approvedBy: ApprovalDoor, approvedAt: number): {
     matched: boolean; photoUrl: string | undefined; attemptNo: number | undefined;
   };
@@ -119,9 +124,23 @@ export function createPendingPrintRegistry(seed: PendingPrintRow[] = []): {
       // D-11's late-arrival case: finalized 'resolved' with no URL yet — the
       // ONLY resolved shape this may still write to, and writing it is what
       // makes a second late upload for the same job fail this same check.
-      const lateArrival = row.status === 'resolved' && row.photoUrl === undefined;
+      const lateArrival = row.status === 'resolved' && row.photoUrl === undefined && row.approvedBy !== 'sealed';
       if (!stillOpen && !lateArrival) return false;
       row.photoUrl = photoUrl;
+      return true;
+    },
+    // finalizePendingPrint() wraps its writes in one; a mock has no rollback,
+    // so atomicity itself is pinned against a real store (queue-photo-attribution).
+    inTransaction: (fn) => fn(),
+    findPendingPrintsByComposite(stem) {
+      return [...rows.values()]
+        .filter((row) => row.compositePath.includes(stem))
+        .map((row) => ({ jobId: row.jobId, compositePath: row.compositePath }));
+    },
+    sealPendingPrint(jobId) {
+      const row = rows.get(jobId);
+      if (!row || row.status !== 'resolved' || row.photoUrl !== undefined || row.approvedBy === 'sealed') return false;
+      row.approvedBy = 'sealed';
       return true;
     },
     markPendingPrintFinalized(jobId, approvedBy, approvedAt) {

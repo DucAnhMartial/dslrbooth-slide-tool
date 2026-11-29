@@ -4,6 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { LocalStore } from '../src/state/localStore';
 import { QueueService } from '../src/queue/queueService';
+// K9 (audit 2026-11-29): the no-retry policy keys on the Agent's own wording,
+// so the strings are imported from the Agent — a reword there fails here.
+import {
+  NAK_START_IN_FLIGHT,
+  NAK_AGENT_INACTIVE,
+  NAK_LOCAL_SESSION_STARTED,
+} from '../../dslrbooth-agent/src/commands';
 
 const dirs: string[] = [];
 const stores: LocalStore[] = [];
@@ -76,13 +83,11 @@ describe('QueueService busy booth NAK backoff', () => {
     expect(row(store, jobId)).toMatchObject({ status: 'failed', retries: 0, stall_reason: 'booth_busy_timeout' });
   });
 
-  it('treats the Agent\'s own busy and connection-changed refusals as no-retry busy NAKs', () => {
-    // Both are the Agent saying "not now" after a WS drop and redispatch — a
-    // system-side fault (D-01), so they must not spend the guest's budget.
-    for (const reason of [
-      'busy: a start_session is already in progress',
-      'agent stopped or disconnected while waiting for the start screen',
-    ]) {
+  it('treats every Agent-authored "not now" refusal as a no-retry busy NAK', () => {
+    // The Agent saying "not now" (a start in flight, the WS changed while it
+    // waited, a walk-up session started at the booth meanwhile) is the booth's
+    // state, never the guest's (D-01), so none may spend the guest's budget.
+    for (const reason of [NAK_START_IN_FLIGHT, NAK_AGENT_INACTIVE, NAK_LOCAL_SESSION_STARTED]) {
       vi.useFakeTimers();
       const { store, service, jobId } = setup(`JOB-${reason.slice(0, 4)}`);
       service.start();
@@ -92,6 +97,36 @@ describe('QueueService busy booth NAK backoff', () => {
       service.stop();
       vi.useRealTimers();
     }
+  });
+
+  it('treats dslrBooth configuration faults measured in production as no-retry busy NAKs', () => {
+    // D6/BTH-03: no retry cures these, so charging them fails the guest's job
+    // for a fault that was never theirs. The first two are the Agent client's
+    // wrappers (dslrbooth-agent/src/dslrbooth/client.ts), the last dslrBooth's own.
+    for (const reason of [
+      'Connection failed: connect ECONNREFUSED 127.0.0.1:1500',
+      'Invalid JSON response: <!DOCTYPE html><pre>Cannot GET /api/start</pre>',
+      'Incorrect password',
+    ]) {
+      const { store, service, jobId } = setup(`JOB-${reason.slice(0, 6)}`);
+      dispatch(store, jobId);
+      service.onAgentAck(jobId, false, reason);
+      expect(row(store, jobId)).toMatchObject({ status: 'queued', retries: 0 });
+    }
+  });
+
+  it('a config fault never fails the guest: the queue is held, the fault is exposed, a good ack clears it', () => {
+    const { store, service, jobId } = setup();
+    for (let i = 0; i < 12; i += 1) {
+      dispatch(store, jobId);
+      service.onAgentAck(jobId, false, 'Incorrect password');
+    }
+    expect(row(store, jobId)).toMatchObject({ status: 'queued', retries: 0 });
+    expect(service.getBoothFault()).toMatchObject({ reason: 'Incorrect password' });
+
+    dispatch(store, jobId);
+    service.onAgentAck(jobId, true);
+    expect(service.getBoothFault()).toBeUndefined();
   });
 
   it('keeps other NAK reasons on the existing retry-charging path', () => {

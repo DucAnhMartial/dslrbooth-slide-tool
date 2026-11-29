@@ -87,11 +87,12 @@ describe('LocalStore dedup window', () => {
       registered_at: '2026-01-01T00:00:00.000Z', received_at: now,
     });
 
-    expect(store.findDuplicateRegistration({ id: 'r1', email: '', phone: '', windowStartMs: now - 1000 })).toEqual({ id: 'r1' });
-    expect(store.findDuplicateRegistration({ id: 'r1', email: '', phone: '', windowStartMs: now + 1000 })).toBeUndefined();
+    expect(store.findDuplicateRegistration({ id: 'r1', windowStartMs: now - 1000 })).toEqual({ id: 'r1' });
+    expect(store.findDuplicateRegistration({ id: 'r1', windowStartMs: now + 1000 })).toBeUndefined();
   });
 
-  it('findDuplicateRegistration falls back to matching email and returns the earlier registration', () => {
+  // Audit 2026-11-29 K13/D8: two tickets bought with one email are two guests.
+  it('findDuplicateRegistration never matches on email: a different id with the same email is not a duplicate', () => {
     store = new LocalStore(dbPath);
     const now = Date.now();
     store.upsertRegistration({
@@ -99,8 +100,8 @@ describe('LocalStore dedup window', () => {
       registered_at: '2026-01-01T00:00:00.000Z', received_at: now,
     });
 
-    const found = store.findDuplicateRegistration({ id: 'r2', email: 'a@b.co', phone: '', windowStartMs: now - 1000 });
-    expect(found).toEqual({ id: 'r1' });
+    const found = store.findDuplicateRegistration({ id: 'r2', windowStartMs: now - 1000 });
+    expect(found).toBeUndefined();
   });
 
   it('two registrations with empty email and empty phone never collide', () => {
@@ -111,11 +112,11 @@ describe('LocalStore dedup window', () => {
       registered_at: '2026-01-01T00:00:00.000Z', received_at: now,
     });
 
-    const found = store.findDuplicateRegistration({ id: 'r3', email: '', phone: '', windowStartMs: now - 1000 });
+    const found = store.findDuplicateRegistration({ id: 'r3', windowStartMs: now - 1000 });
     expect(found).toBeUndefined();
   });
 
-  it('when two rows both match on contact details, the earliest one inside the window is returned', () => {
+  it('rows sharing contact details never make a new id a duplicate', () => {
     store = new LocalStore(dbPath);
     const now = Date.now();
     store.upsertRegistration({
@@ -127,8 +128,8 @@ describe('LocalStore dedup window', () => {
       registered_at: '2026-01-01T00:00:01.000Z', received_at: now + 100,
     });
 
-    const found = store.findDuplicateRegistration({ id: 'r3', email: 'shared@example.com', phone: '', windowStartMs: now - 1000 });
-    expect(found).toEqual({ id: 'r1' });
+    const found = store.findDuplicateRegistration({ id: 'r3', windowStartMs: now - 1000 });
+    expect(found).toBeUndefined();
   });
 });
 
@@ -198,7 +199,7 @@ describe('POST /on-register dedup', () => {
     expect(second.body).toEqual({ duplicate: true, jobId: id });
   });
 
-  it('two submissions with different ids but the same email: the second echoes the FIRST id as jobId, no job row for the second id', async () => {
+  it('two tickets with the same buyer email are two guests: two jobIds, two queue_job rows', async () => {
     const app = buildApp(300_000);
     const idA = randomUUID();
     const idB = randomUUID();
@@ -211,11 +212,11 @@ describe('POST /on-register dedup', () => {
 
     const second = await signedRequest(app, makeBody(idB, { email }));
     expect(second.status).toBe(200);
-    expect(second.body).toEqual({ duplicate: true, jobId: idA });
-    expect(getStore().getJob(idB)).toBeUndefined();
+    expect(second.body).toEqual({ accepted: true, jobId: idB });
+    expect(getStore().getJob(idB)).toBeDefined();
   });
 
-  it('two submissions with different ids but the same phone: the second echoes the FIRST id as jobId, no job row for the second id', async () => {
+  it('two tickets with the same phone are two guests: two jobIds, two queue_job rows', async () => {
     const app = buildApp(300_000);
     const idA = randomUUID();
     const idB = randomUUID();
@@ -227,25 +228,6 @@ describe('POST /on-register dedup', () => {
     expect(getStore().getJob(idA)).toBeDefined();
 
     const second = await signedRequest(app, makeBody(idB, { phone }));
-    expect(second.status).toBe(200);
-    expect(second.body).toEqual({ duplicate: true, jobId: idA });
-    expect(getStore().getJob(idB)).toBeUndefined();
-  });
-
-  it('the same email outside the window is treated as a new registration with its own jobId and its own queue_job row', async () => {
-    const dedupWindowMs = 50;
-    const app = buildApp(dedupWindowMs);
-    const idA = randomUUID();
-    const idB = randomUUID();
-    const email = `${randomUUID()}@example.com`;
-
-    const first = await signedRequest(app, makeBody(idA, { email }));
-    expect(first.status).toBe(200);
-    expect(first.body).toEqual({ accepted: true, jobId: idA });
-
-    await new Promise((resolve) => setTimeout(resolve, dedupWindowMs + 50));
-
-    const second = await signedRequest(app, makeBody(idB, { email }));
     expect(second.status).toBe(200);
     expect(second.body).toEqual({ accepted: true, jobId: idB });
     expect(getStore().getJob(idB)).toBeDefined();
@@ -260,7 +242,7 @@ describe('POST /on-register dedup', () => {
     await signedRequest(app, makeBody(idA, { email }));
     const rawBefore = getStore().getRegistration(idA) as unknown as { raw_payload: string };
 
-    await signedRequest(app, makeBody(idB, { email }));
+    await signedRequest(app, makeBody(idA, { email: `${idB}@example.com` }));
     const rawAfter = getStore().getRegistration(idA) as unknown as { raw_payload: string };
 
     expect(rawAfter.raw_payload).toBe(rawBefore.raw_payload);
@@ -274,9 +256,10 @@ describe('POST /on-register dedup', () => {
     const email = `${randomUUID()}@example.com`;
 
     await signedRequest(app, makeBody(idA, { email }));
+    await signedRequest(app, makeBody(idA, { email }));
     await signedRequest(app, makeBody(idB, { email }));
 
-    expect(calls).toEqual([idA]);
+    expect(calls).toEqual([idA, idB]);
   });
 
   it('two guests, both with empty email and empty phone, each receive their own jobId', async () => {

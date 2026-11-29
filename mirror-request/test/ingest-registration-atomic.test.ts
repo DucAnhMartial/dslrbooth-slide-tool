@@ -313,16 +313,15 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
       expect(store.getJob('receiver-atomic-11a')).toBeUndefined();
       expect(store.getRegistration('receiver-atomic-11a')).toBeUndefined();
 
-      // Door 2: a different id with the same email inside the window echoes
-      // the ORIGINAL id and creates no job for the new one.
+      // The former door 2 (same email, different id) is gone (audit
+      // 2026-11-29 K13/D8): the second ticket is its own guest.
       const first = await request(app).post('/on-register').send(body('receiver-atomic-11b', { email: 'same@example.com' }));
       expect(first.body).toEqual({ accepted: true, jobId: 'receiver-atomic-11b' });
       const second = await request(app).post('/on-register').send(body('receiver-atomic-11c', { email: 'same@example.com' }));
       expect(second.status).toBe(200);
-      expect(second.body).toEqual({ duplicate: true, jobId: 'receiver-atomic-11b' });
-      expect(store.getJob('receiver-atomic-11c')).toBeUndefined();
-      expect(store.isProcessed('receiver-atomic-11c')).toBe(false);
-      expect(onEnqueue).toHaveBeenCalledTimes(1);
+      expect(second.body).toEqual({ accepted: true, jobId: 'receiver-atomic-11c' });
+      expect(store.getJob('receiver-atomic-11c')).toBeDefined();
+      expect(onEnqueue).toHaveBeenCalledTimes(2);
     });
   });
 });
