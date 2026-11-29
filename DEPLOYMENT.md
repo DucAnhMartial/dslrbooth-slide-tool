@@ -329,13 +329,39 @@ trước sự kiện.
   bỏ cuộc sau 10 lần. Đổi file này phải `pm2 delete mirror-service && pm2 start
   ecosystem.config.js && pm2 save` (§5 cái bẫy ở trên), `pm2 restart` không đọc lại.
 
+### Đẩy cảnh báo `/health` bằng cron (audit 2026-11-29, K3 — việc trên host)
+
+`/health` chỉ "kéo": không ai mở thì không ai biết. `scripts/healthAlert.sh` gọi
+`/health` qua loopback và POST lên `ALERT_WEBHOOK_URL` (cùng dạng payload
+`source/severity/message/timestamp` của view probe) khi service **chuyển** sang
+`degraded`, khi `/health` không trả lời hay trả rác (service chết), và khi hết lỗi.
+Chỉ gửi khi trạng thái **đổi** (con số trong câu cảnh báo bị che trước khi so),
+nên một cảnh báo đứng yên không báo lại mỗi 5 phút; trạng thái cuối nằm ở
+`logs/health-alert.state` (git-ignore; có thể chứa mã job). POST hỏng thì không lưu trạng thái, lần sau gửi lại.
+
+Thêm vào crontab của user chạy service (`crontab -e`), sửa đường dẫn cho đúng host:
+
+```
+*/5 * * * * /opt/mirror_request_dslrobooth/mirror-request/scripts/healthAlert.sh >> /opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log 2>&1
+```
+
+Script đọc `ALERT_WEBHOOK_URL`, `PORT` và `HEALTHCHECK_PING_URL` từ môi trường,
+không có thì từ `mirror-request/.env`. Cần `curl` và `node`.
+
+`HEALTHCHECK_PING_URL` (tuỳ chọn, chỉ script này đọc): đặt thì mỗi lần `/health`
+trả lời, script `curl` URL này — một "dead-man's switch" ngoài máy (ví dụ
+healthchecks.io, lịch 5 phút) sẽ báo khi **ping ngừng**: host chết, cron hỏng,
+hay chính script hỏng, những thứ script không tự báo được. `health-alert.log`
+cũng nên thêm vào snippet logrotate dưới đây.
+
 ### Xoay `logs/db-backup.log` (việc trên host, cần sudo)
 
 Log của cron backup do dòng cron ghi nối (`>>`), winston không xoay nó. Cài
 `/etc/logrotate.d/mirror-db-backup` (sửa đường dẫn cho đúng host):
 
 ```
-/opt/mirror_request_dslrobooth/mirror-request/logs/db-backup.log {
+/opt/mirror_request_dslrobooth/mirror-request/logs/db-backup.log
+/opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log {
   weekly
   rotate 8
   maxsize 5M
