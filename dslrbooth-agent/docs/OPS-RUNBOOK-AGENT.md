@@ -136,6 +136,8 @@ currently-running Agent already holds. Do these in order:
    `http://127.0.0.1:<port>/dslrbooth-event` or `http://localhost:<port>/…`.
    Any other host name, and any browser cross-site request, gets `403` and a
    `Trigger server rejected …` warning in the log (CSRF / DNS-rebinding guard).
+   Keep the trigger port off 80: on port 80 dslrBooth sends a Host without
+   the port, which this guard refuses.
 
 ---
 
@@ -207,7 +209,11 @@ with the old Agent stopped:
 
 1. Look for `logs\event-outbox.jsonl` in the install folder (the folder
    holding `dslrBooth Agent.exe`, or `dslrbooth-agent.exe` for the CLI
-   build) and in the folder the old Agent was started from.
+   build) and in the folder the old Agent was started from. If you do not
+   know that folder, search for it:
+   ```powershell
+   Get-ChildItem C:\ -Filter event-outbox.jsonl -Recurse -ErrorAction SilentlyContinue
+   ```
 2. Each line is JSON. A line with an `event_id` is an event; a line
    `{"_acked":"<id>"}` acknowledges one. An event is **unacked** when no
    `_acked` line carries its `event_id`. In PowerShell, run from that
@@ -220,8 +226,13 @@ with the old Agent stopped:
    No output means nothing is pending — delete the old file.
 3. If events are listed and the new location has no outbox yet, copy the
    old file to `%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl`; the new
-   build replays it on connect. Events older than 24 hours are dropped by the
+   build replays it on connect. If the new location already has an outbox,
+   append the listed event lines to it instead (one JSON object per line) —
+   the server ignores duplicates. Events older than 24 hours are dropped by the
    Agent anyway, so an old file from a past event day can simply be deleted.
+4. Rolling back to the CLI `dslrbooth-agent.exe` reverses this: that build
+   still reads `logs\event-outbox.jsonl` beside the exe, so copy any unacked
+   events from `%APPDATA%\dslrbooth-agent\logs\` there the same way.
 
 ---
 

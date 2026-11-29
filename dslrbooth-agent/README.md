@@ -72,7 +72,7 @@ its tray + "Start with Windows" preference. The old node-windows service
 installer was removed.
 
 ## Logs
-- Runtime logs: `logs/app-YYYY-MM-DD.log` (daily rotation, 14-day retention)
+- Runtime logs: `%APPDATA%\dslrbooth-agent\logs\app-YYYY-MM-DD.log` for the desktop app (`logs/` beside the exe for the CLI build); daily rotation plus size rotation (`.log.1`, `.log.2`…), 14-day retention
 - No secrets logged (password filtered)
 
 ## WebSocket Messages
