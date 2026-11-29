@@ -531,6 +531,23 @@ describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
   });
 });
 
+describe('queue holds on /health (Lane Q getters, wired at merge)', () => {
+  it('warns while the queue is held on a dslrBooth config fault', () => {
+    const report = buildHealthReport(makeDeps({ boothFault: () => true }));
+    expect(report.warnings).toEqual([expect.stringContaining('dslrBooth configuration fault')]);
+  });
+
+  it('warns with the count of queued jobs the active-event gate holds back', () => {
+    const report = buildHealthReport(makeDeps({ queuedBlockedByEventGate: () => 4 }));
+    expect(report.warnings).toEqual([expect.stringMatching(/^4 queued job\(s\)/)]);
+  });
+
+  it('is quiet when both are clear or not wired', () => {
+    expect(buildHealthReport(makeDeps({ boothFault: () => false, queuedBlockedByEventGate: () => 0 })).warnings).toEqual([]);
+    expect(buildHealthReport(makeDeps()).warnings).toEqual([]);
+  });
+});
+
 describe('disk space on /health (audit 2026-11-29 follow-up)', () => {
   const disk = (freeRatio: () => number) => ({ freeRatio, minFreePct: 10 });
 

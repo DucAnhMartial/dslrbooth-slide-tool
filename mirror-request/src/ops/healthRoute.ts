@@ -152,6 +152,10 @@ export interface HealthDeps {
    * hand-built fixtures without it stay quiet; app.ts always passes it.
    */
   disk?: { freeRatio(): number; minFreePct: number };
+  /** Queue held because dslrBooth refused on a config fault (Lane Q getter; absent = not wired). */
+  boothFault?: () => boolean;
+  /** Queued jobs older than the active event's activation, held by the dispatch gate (Lane Q getter). */
+  queuedBlockedByEventGate?: () => number;
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
@@ -277,6 +281,20 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     warnings.push(
       `The booth has held job ${inFlight.id} in "${inFlight.status}" for ${heldSec}s — ` +
         `far longer than a session takes. The queue is not advancing behind it.`,
+    );
+  }
+
+  if (deps.boothFault?.()) {
+    warnings.push(
+      'The queue is held on a dslrBooth configuration fault (app closed, wrong Local API password or port): ' +
+        'no guest is dispatched until the booth is fixed.',
+    );
+  }
+  const gated = deps.queuedBlockedByEventGate?.() ?? 0;
+  if (gated > 0) {
+    warnings.push(
+      `${gated} queued job(s) predate the active event and are held back by the dispatch gate: they will not be ` +
+        'called. Clean them up, or switch to the event they belong to.',
     );
   }
 
