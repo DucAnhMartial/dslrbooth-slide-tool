@@ -193,7 +193,7 @@ export function loadConfig(): EnvConfig {
     PHOTO_STORE_DIR: get('PHOTO_STORE_DIR') ?? './data/photos',
     // 5 MiB, the same number as CMS_UPLOAD_MAX_BYTES. It is an INFERENCE from
     // two measured photos (314 KB in the header of display/imageUrlResolver.ts,
-    // 522164 bytes in notifications/resolveImageUrl.ts), not from a
+    // 522164 bytes in the since-merged notifications resolver), not from a
     // distribution: a different layout or resolution could produce a larger
     // legitimate file. That is why it is a key and not a constant, and why a
     // refusal for this reason is logged as `too_large` and nothing else.
