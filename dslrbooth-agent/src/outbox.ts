@@ -32,7 +32,16 @@ export class EventOutbox {
   }
 
   append(event: OutboxEvent): void {
-    fs.appendFileSync(this.filePath, `${JSON.stringify(event)}\n`, 'utf8')
+    // fsync: the event goes on the wire right after this, and a power cut must
+    // not leave it sent-but-unrecorded with no copy to replay (audit D10).
+    // Acks stay unsynced: a lost ack only replays an event the server dedupes.
+    const fd = fs.openSync(this.filePath, 'a')
+    try {
+      fs.writeSync(fd, `${JSON.stringify(event)}\n`, null, 'utf8')
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
   }
 
   markAcked(eventId: string): void {

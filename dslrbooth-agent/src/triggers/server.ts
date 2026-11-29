@@ -75,7 +75,8 @@ export function createTriggerServer(config: TriggerServerConfig, logger: Logger)
     }
 
     if (eventType) {
-      logger.info(`Trigger received: ${eventType} ${JSON.stringify(params)}`)
+      // Keys only: values carry guest share URLs (audit K11).
+      logger.info(`Trigger received: ${eventType} ${JSON.stringify(Object.keys(params))}`)
       config.onEvent(eventType, params)
     }
     res.sendStatus(200)
