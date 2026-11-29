@@ -360,3 +360,14 @@ describe('D11 — pending events are replayed every 60 s while connected', () =>
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('an outbox write failure must not swallow the event', () => {
+  it('still sends the event over a healthy WS when the outbox append throws (disk full / locked file)', async () => {
+    const lifetime = await startLifetime()
+    // A directory where the outbox file should be makes every append throw (EISDIR).
+    fs.mkdirSync(path.join(lifetime.logDir, 'event-outbox.jsonl'))
+    await lifetime.fire('session_start')
+    const frame = await lifetime.service.waitForMessage((m) => m.type === 'event')
+    expect(frame.event).toBe('session_start')
+  })
+})

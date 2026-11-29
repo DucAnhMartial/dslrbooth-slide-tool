@@ -273,7 +273,13 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
             payload: { ...params, ...(photoUrl ? { photoUrl } : {}) },
             timestamp,
           }
-          outbox.append(message)
+          try {
+            outbox.append(message)
+          } catch (err) {
+            // Disk full or a locked file: the event can't be made durable, but a
+            // live socket can still deliver it — dropping it here would lose it outright.
+            logger.error(`Event outbox append failed, sending ${eventType} without a durable copy: ${(err as Error).message}`)
+          }
           ws.send(message)
         },
         onError: (err) => { startFailure = err.message },
