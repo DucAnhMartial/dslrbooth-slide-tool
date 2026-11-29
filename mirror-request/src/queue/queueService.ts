@@ -910,9 +910,12 @@ export class QueueService {
   /**
    * D-12/D-13: the Agent transport reports a real disconnect (clean close or
    * heartbeat eviction) through this seam, bound once in createQueueService()
-   * to plan 03-02's registerDisconnectHandler(). Both halves of D-13's mutual
-   * exclusion with the live busyTimer live in the first two statements here,
-   * and neither is optional:
+   * to plan 03-02's registerDisconnectHandler(). Once session_start has opened
+   * an attempt (attemptNo >= 1) it returns early and keeps the binding and both
+   * timers — the outbox replays the session; startBusyTimer() requeues for free
+   * if the Agent is still offline when the window closes. What follows applies
+   * to a disconnect before session_start. Both halves of D-13's mutual
+   * exclusion with the live busyTimer are there, and neither is optional:
    *   - the `!== 'BUSY'` guard handles the order where busyTimer already won:
    *     it has already set the booth IDLE and resolved the job through
    *     handleStall(), so this path must add nothing.

@@ -103,8 +103,8 @@ export function loadConfig(): EnvConfig {
   // still unset.
   required('CMS_USERNAME', 'replace-with-cms-username');
   required('CMS_PASSWORD_HASH', 'replace-with-cms-password-hash');
-  // Delivery is handled by the optional photo webhook. SMTP/Twilio settings
-  // remain in the config type for backwards compatibility but are not needed.
+  // Delivery is handled by the optional photo webhook; there are no SMTP or
+  // Twilio settings (old .env files may still carry them — they are ignored).
 
   // D-09: "Production requires both controls [HMAC + IP allow-list]; other
   // environments may configure them." Chosen mechanism: NODE_ENV === 'production'

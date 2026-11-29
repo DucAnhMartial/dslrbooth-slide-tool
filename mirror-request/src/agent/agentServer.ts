@@ -199,8 +199,10 @@ export class AgentServer {
             }
           };
           try {
-            // Handler writes and the seen-marker commit together: a throw in
+            // Handler DB writes and the seen-marker commit together: a throw in
             // either rolls both back, so the Agent's replay applies it once.
+            // Only SQLite rolls back — timers, in-memory maps and broadcasts
+            // the handler already started stay as they are.
             if (eventId && this.store) this.store.inTransaction(apply);
             else apply();
             if (eventId) ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
