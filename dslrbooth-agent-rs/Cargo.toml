@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/agent-core", "crates/agent-app"]
+# The app crate needs the Tauri system libraries; a bare `cargo test` or
+# `cargo clippy` at the root builds only the platform-independent core.
+default-members = ["crates/agent-core"]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
