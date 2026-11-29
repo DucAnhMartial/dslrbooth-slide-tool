@@ -1,0 +1,8 @@
+//! Platform-independent core of the dslrBooth Agent: a dumb relay between the
+//! Extension Service (WebSocket) and the dslrBooth Local API on this PC.
+//! All business logic lives on the server (mirror-request/).
+
+pub mod commands;
+pub mod config;
+pub mod live_config;
+pub mod logging;
