@@ -108,4 +108,16 @@ describe('EventOutbox', () => {
       rename.mockRestore()
     }
   })
+
+  it('fsyncs every append before returning, so a power cut cannot lose an event already sent', () => {
+    const outbox = new EventOutbox(file, logger, () => now)
+    const fsync = vi.spyOn(fs, 'fsyncSync')
+    try {
+      outbox.append(event('one'))
+      expect(fsync).toHaveBeenCalledTimes(1)
+      expect(new EventOutbox(file, logger, () => now).pending().map((item) => item.event_id)).toEqual(['one'])
+    } finally {
+      fsync.mockRestore()
+    }
+  })
 })
