@@ -67,6 +67,19 @@ describe('extractDirectImageUrl — finding the picture on a share page', () => 
     }
   });
 
+  it('resolves a relative og:image against the page it came from, still refusing non-http(s)', () => {
+    const base = 'https://share.example/p/abc';
+    expect(extractDirectImageUrl('<meta property="og:image" content="/img/a.jpg">', base)).toBe(
+      'https://share.example/img/a.jpg',
+    );
+    expect(extractDirectImageUrl('<meta property="og:image" content="//cdn.example/b.jpg">', base)).toBe(
+      'https://cdn.example/b.jpg',
+    );
+    expect(extractDirectImageUrl('<meta property="og:image" content="javascript:alert(1)">', base)).toBeUndefined();
+    // Without a base a relative value cannot be placed, so it is refused as before.
+    expect(extractDirectImageUrl('<meta property="og:image" content="/img/a.jpg">')).toBeUndefined();
+  });
+
   it('ignores an empty content attribute', () => {
     expect(extractDirectImageUrl('<meta property="og:image" content="">')).toBeUndefined();
   });

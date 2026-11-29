@@ -125,7 +125,7 @@ export function isFetchableShareUrl(raw: string): boolean {
  * `data:` og:image is not a fotoshare concern, it is what a spoofed or
  * compromised share host would serve.
  */
-export function extractDirectImageUrl(html: string): string | undefined {
+export function extractDirectImageUrl(html: string, baseUrl?: string): string | undefined {
   const patterns = [
     /<meta[^>]+property\s*=\s*["']og:image["'][^>]*content\s*=\s*["']([^"']+)["']/i,
     /<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]*property\s*=\s*["']og:image["']/i,
@@ -135,8 +135,11 @@ export function extractDirectImageUrl(html: string): string | undefined {
   for (const pattern of patterns) {
     const found = html.match(pattern)?.[1]?.trim();
     if (!found) continue;
-    if (!/^https?:\/\//i.test(found)) return undefined;
-    return found;
+    // A relative og:image is placed against the page it came from; the http(s)
+    // check runs on the result, so `javascript:`/`data:` stay refused.
+    const absolute = baseUrl ? safeUrl(found, baseUrl) : found;
+    if (!absolute || !/^https?:\/\//i.test(absolute)) return undefined;
+    return absolute;
   }
   return undefined;
 }
@@ -183,7 +186,7 @@ export async function resolveDirectImageUrl(
       log.warn(`Share page on ${hostOf(shareUrl)} answered ${res.status}; no direct image URL`);
       return undefined;
     }
-    const direct = extractDirectImageUrl(await readCapped(res));
+    const direct = extractDirectImageUrl(await readCapped(res), target);
     if (!direct) {
       log.warn(`Share page on ${hostOf(shareUrl)} advertised no usable og:image`);
       return undefined;
