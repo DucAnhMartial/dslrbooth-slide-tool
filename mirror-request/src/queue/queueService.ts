@@ -1844,11 +1844,14 @@ export class QueueService {
     }
   }
 
+  // Callers fire this with `void`, so it must never reject.
   private async sendNotification(jobId: string, photoUrl: string): Promise<void> {
-  if (this.notificationService) {
-    await this.notificationService.sendPhotoLink(jobId, photoUrl);
+    try {
+      await this.notificationService?.sendPhotoLink(jobId, photoUrl);
+    } catch (err) {
+      queueLogger.warn(`Notification for job ${jobId} could not be queued: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-}
 
 private clearBusyTimer(): void {
     if (this.busyTimer) clearTimeout(this.busyTimer);
