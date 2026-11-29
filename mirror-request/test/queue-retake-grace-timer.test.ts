@@ -282,7 +282,10 @@ describe('QueueService — retake grace timer lifecycle (D11-06)', () => {
     const { store, jobStatus, pendingPrintRows } = buildStore({ booth: 'BUSY', currentJobId: 'job-1' });
     // Simulate: the process died mid-grace. The attempt is already closed
     // (as sessionEnded()'s unapproved branch would have left it) and a
-    // pending_print row exists with a URL already written.
+    // pending_print row exists with a URL already written. Attempt 1 was
+    // opened by session_start first — a closed attempt with attempt_no 0 is
+    // the dispatched-not-started shape, which is not mid-grace.
+    store.openBoothAttempt();
     store.closeBoothAttempt();
     pendingPrintRows.set('job-1', {
       jobId: 'job-1', compositePath: COMPOSITE, status: 'awaiting', openedAt: Date.now(), expiresAt: Date.now() + 600_000,

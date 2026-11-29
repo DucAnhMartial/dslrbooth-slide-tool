@@ -361,7 +361,11 @@ export class QueueService {
 
     let survivorId: string | null = null;
 
-    if (state === 'BUSY' && currentJobId !== undefined && !this.store.getBoothAttempt().attemptOpen) {
+    // attemptNo >= 1: setBoothBusy() at dispatch also writes attempt_open=0,
+    // so without it a job dispatched but not yet started reads as mid-grace.
+    const midGrace = state === 'BUSY' && currentJobId !== undefined
+      && ((attempt) => !attempt.attemptOpen && attempt.attemptNo >= 1)(this.store.getBoothAttempt());
+    if (midGrace) {
       queueLogger.info(
         `Recovery: job ${currentJobId} was mid-grace at restart; finalizing immediately via the grace door (remaining window not reconstructed — A2)`,
       );

@@ -403,3 +403,35 @@ describe('QueueService config injection (D-13)', () => {
     }
   });
 });
+
+describe('QueueService.recover() — dispatched but no session_start yet is not mid-grace', () => {
+  let dir: string;
+  let store: LocalStore;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-queue-recovery-dispatch-'));
+    store = new LocalStore(path.join(dir, 'test.sqlite'));
+  });
+
+  afterEach(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps a freshly dispatched job as the possibly-live survivor instead of closing it as no_photo', () => {
+    // setBoothBusy() at dispatch writes attempt_open=0, attempt_no=0 — the
+    // same attempt_open as mid-grace, so only attempt_no tells them apart.
+    store.enqueueJob({ id: 'job-x', queued_at: 1_000 });
+    store.updateJobStatus('job-x', 'dispatched', 'dispatched_at', Date.now());
+    store.setBoothBusy('job-x');
+
+    const queue = new QueueService(store, { SESSION_TIMEOUT_MS: 300_000, NEXT_GUEST_COUNTDOWN_MS: 7_000, SESSION_MAX_RETRIES: 2 });
+    queue.recover();
+    queue.stop();
+
+    expect(store.getJob('job-x')!.status).toBe('dispatched');
+    expect(store.getPendingPrint('job-x')?.status).not.toBe('resolved');
+    expect(store.getBoothState()).toBe('BUSY');
+    expect(store.getBoothCurrentJobId()).toBe('job-x');
+  });
+});
