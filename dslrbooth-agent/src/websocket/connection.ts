@@ -121,10 +121,6 @@ export class WsConnection {
     }
   }
 
-  isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN
-  }
-
   disconnect(): void {
     this.shouldReconnect = false
     this.stopHeartbeat()
