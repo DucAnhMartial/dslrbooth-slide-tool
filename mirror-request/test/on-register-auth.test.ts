@@ -345,4 +345,13 @@ describe('IP allow-list', () => {
     expectForbidden(res);
     expect(getStore().getRegistration(id)).toBeUndefined();
   });
+
+  it('the prefix branch keeps the octet boundary (192.168.1.* rejects 192.168.10.7)', async () => {
+    const app = buildAppWithFakeIp(SECRET, ['192.168.1.*'], '192.168.10.7');
+    const id = randomUUID();
+    const res = await signedRequest(app, id);
+
+    expectForbidden(res);
+    expect(getStore().getRegistration(id)).toBeUndefined();
+  });
 });

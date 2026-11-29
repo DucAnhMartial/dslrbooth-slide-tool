@@ -88,6 +88,19 @@ function expectForbidden(res: request.Response): void {
   expect(res.body.error).toBe('Forbidden');
 }
 
+describe('isWhitelisted wildcard', () => {
+  it('matches only within the octet boundary', () => {
+    const wl = ['192.168.1.*'];
+    expect(isWhitelisted('192.168.1.7', wl)).toBe(true);
+    expect(isWhitelisted('192.168.10.7', wl)).toBe(false);
+    expect(isWhitelisted('192.168.150.2', wl)).toBe(false);
+    expect(isWhitelisted('10.0.0.5', ['10.0.0.*'])).toBe(true);
+    expect(isWhitelisted('10.0.0.5', ['10.0.0.5'])).toBe(true);
+    expect(isWhitelisted('10.0.0.6', ['10.0.0.5'])).toBe(false);
+    expect(isWhitelisted('1.2.3.4', [])).toBe(true);
+  });
+});
+
 describe('GET /display-screen — IP allow-list (D-09)', () => {
   it('refuses an address not on the list with the generic 403 body', async () => {
     const app = buildDisplayScreenAppWithFakeIp(['203.0.113.9'], '198.51.100.5');
