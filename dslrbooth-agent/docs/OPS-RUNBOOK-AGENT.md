@@ -114,9 +114,11 @@ The new application binds the same trigger port (`3001` by default) the
 currently-running Agent already holds. Do these in order:
 
 1. **Stop the current Agent.** Whether it is the `dslrbooth-agent.exe`
-   process running directly or the `dslrBooth Agent` Windows service
-   (`npm run service:uninstall` was never run against it, or it was —
-   check `services.msc` for a service by that name), stop it now. If you
+   process running directly or a `dslrBooth Agent` Windows service left by
+   an older install (check `services.msc` for a service by that name; stop
+   it and set it to Disabled, or remove it with
+   `sc.exe delete dslrboothagent.exe` — the id node-windows registered; the
+   service installer itself is no longer shipped), stop it now. If you
    skip this step, the new application's port bind will fail with a
    readable error rather than crash — but it will not relay anything
    until the old one is stopped. This is Plan 10-01's error-seam behavior
@@ -295,9 +297,10 @@ unchecked.
 To put the booth back on it:
 
 1. Quit the new application from its tray icon (§6).
-2. Start the old `dslrbooth-agent.exe` the way this booth normally starts
-   it (double-click, or `npm run service:install` if it runs as the
-   Windows service).
+2. Start the old `dslrbooth-agent.exe` (double-click, or a shortcut in
+   `shell:startup` to start it at logon). The node-windows service
+   installer was removed; a booth that still has the old service installed
+   can simply start it from `services.msc`.
 
 Nothing on the Extension Service side changed in this phase (D10-03's
 remote-config contract is untouched, and `git -C mirror-request status

@@ -90,7 +90,6 @@ npm run electron:dev        # giao diện desktop
 | Build | `npm run build` | `npm run build` |
 | Chạy | `npm start` (từ `dist/`) | `npm start` |
 | Đóng gói Windows | — | `npm run build:exe` |
-| Cài Windows service | — | `npm run service:install` |
 | Băm mật khẩu CMS | `npm run cms:hash-password` | — |
 
 ---
@@ -114,9 +113,8 @@ kiện chạy thật — đọc từ trên xuống. Hai runbook vận hành đi 
 │   ├── test/             vitest
 │   ├── docs/             runbook vận hành + migration SQL
 │   └── data/             SQLite runtime (không track)
-├── dslrbooth-agent/      Agent — TypeScript, Electron, node-windows
+├── dslrbooth-agent/      Agent — TypeScript, Electron
 │   ├── src/              mã nguồn (main, preload, relay)
-│   ├── service/          cài đặt Windows service
 │   └── build/            tài nguyên đóng gói (icon, installer)
 ├── web-slide/            bộ nhận webhook cũ, đã ngưng dùng
 ├── .planning/            tài liệu kế hoạch GSD — roadmap, phase, UAT, quyết định
