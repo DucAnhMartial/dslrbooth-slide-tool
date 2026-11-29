@@ -793,9 +793,11 @@ dispatched. Older `queued` rows stay `queued` and are never called — this
 is what keeps an old backlog out of today's room. Consequences:
 
 - Activate the event **before** doors open; guests ingested earlier wait forever.
-- Switching (or re-activating) the event mid-session resets the cut-off, so
-  guests still waiting at that moment are no longer dispatched. The CMS
-  confirmation's "N guests still waiting" count is exactly who gets stranded.
+- Switching to a **different** event mid-session (or deactivating and then
+  activating again) resets the cut-off, so guests still waiting at that
+  moment are no longer dispatched. The CMS confirmation's "N guests still
+  waiting" count is exactly who gets stranded. Re-activating or re-saving the
+  event that is already active keeps the cut-off.
 - With no event active, dispatch is unchanged (oldest `queued` first).
 
 Clean the backlog by hand (previous section) rather than relying on the gate.
