@@ -1697,11 +1697,12 @@ one.
 
 The seed also writes `registrations_floor` (same value). Since the 2026-11-29
 audit (D4) the poller re-reads the 10 minutes under the cursor once a minute
-(a row that turned `valid` late is ingested then) and, once a day, compares the
-VIEW ids of the 24 h under the cursor with `processed_id`. Ids it cannot find
-are logged at `error` (`DB poller reconciliation: N source row(s) …`) and
-`/health` warns with the count until the next daily run; they are **not**
-ingested automatically — decide per guest. Neither window reaches below
+(a row that turned `valid` late is ingested then) and, once an hour, reads the
+24 h under the cursor and ingests every row missing from `processed_id`. A
+non-zero hourly recovery means the overlap missed something: it is logged at
+`error` (`DB poller reconciliation recovered N source row(s) …`, with the ids)
+and `/health` warns with the count until the next hourly run. Those guests
+entered the queue late — check whether they are still on site. Neither window reaches below
 `registrations_floor`, so history a seed skipped stays skipped.
 
 ### The health probe

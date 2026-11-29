@@ -70,8 +70,8 @@ export interface IngestionStatusSource {
     lastSuccessAt: number | null;
     consecutiveFailures: number;
     intervalMs: number;
-    /** D4: a count, never the ids (those go to the error log). */
-    reconcileMissing?: number;
+    /** D4: a count of rows the hourly reconciliation had to ingest, never the ids. */
+    reconcileRecovered?: number;
   };
 }
 
@@ -463,10 +463,10 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
           'backend database are NOT entering the queue.',
       );
     }
-    if ((ing.reconcileMissing ?? 0) > 0) {
+    if ((ing.reconcileRecovered ?? 0) > 0) {
       warnings.push(
-        `${ing.reconcileMissing} registration(s) of the last 24 h in the backend database were never ingested ` +
-          '(daily reconciliation; the ids are in the service log at error level).',
+        `The hourly reconciliation recovered ${ing.reconcileRecovered} registration(s) the poller had missed: those ` +
+          'guests entered the queue late, and the 10-minute overlap did not catch them (ids in the service log at error level).',
       );
     }
   }

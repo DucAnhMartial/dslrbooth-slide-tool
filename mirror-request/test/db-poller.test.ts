@@ -428,7 +428,7 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
   });
 });
 
-describe('D4: overlap re-read and daily reconciliation', () => {
+describe('D4: overlap re-read and hourly reconciliation', () => {
   let dir: string;
   let store: LocalStore;
   let queryMock: ReturnType<typeof vi.fn>;
@@ -475,25 +475,44 @@ describe('D4: overlap re-read and daily reconciliation', () => {
     poller.stop();
   });
 
-  it('source ids of the last 24 h missing from processed_id are logged at error and counted in getStatus()', async () => {
+  it('source rows of the last 24 h missing from processed_id are ingested, counted in getStatus() and logged', async () => {
     store.setCursor('registrations', CURSOR);
     store.markProcessed('seen-1');
     const reconcileParams: unknown[][] = [];
     queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
-      if (/^SELECT id FROM/.test(sql)) {
+      if (/registered_at <= \?/.test(sql) && params[0] === '2026-08-10 10:00:00') {
         reconcileParams.push(params);
-        return [[{ id: 'seen-1' }, { id: 'lost-1' }]];
+        return [[row('seen-1', '2026-08-10 12:00:00.000000'), row('lost-1', '2026-08-10 13:00:00.000000')]];
       }
       return [[]];
     });
 
     const poller = new DBPoller(3000, 50, store, dbConfig);
     poller.start();
-    await vi.waitFor(() => expect(poller.getStatus().reconcileMissing).toBe(1));
+    await vi.waitFor(() => expect(poller.getStatus().reconcileRecovered).toBe(1));
     expect(reconcileParams[0]).toEqual(['2026-08-10 10:00:00', CURSOR]);
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('lost-1'));
-    expect(store.getRegistration('lost-1')).toBeUndefined();
+    expect(store.getRegistration('lost-1')).toBeDefined();
+    expect(store.getCursor('registrations')).toBe(CURSOR);
     poller.stop();
+  });
+
+  it('the reconciliation runs hourly, not daily', async () => {
+    vi.useFakeTimers();
+    store.setCursor('registrations', CURSOR);
+    let reconciles = 0;
+    queryMock.mockImplementation(async (_q: unknown, params: unknown[]) => {
+      if (params[0] === '2026-08-10 10:00:00') reconciles += 1;
+      return [[]];
+    });
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reconciles).toBe(1);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(reconciles).toBe(2);
+    poller.stop();
+    vi.useRealTimers();
   });
 
   it('a seeded floor bounds both windows: history the seed skipped on purpose is neither re-read nor reported', async () => {

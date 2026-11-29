@@ -24,8 +24,8 @@ export interface DBPollerStatus {
   /** Consecutive cycles that threw since the last success. */
   consecutiveFailures: number;
   intervalMs: number;
-  /** D4: source ids of the last 24 h never ingested, as of the last daily reconciliation. */
-  reconcileMissing: number;
+  /** D4: rows the last hourly reconciliation had to ingest (the overlap missed them). */
+  reconcileRecovered: number;
 }
 
 type SourceRow = { id: string; name: string; email: string; phone: string; mode: string; registered_at: string };
@@ -33,6 +33,7 @@ type SourceRow = { id: string; name: string; email: string; phone: string; mode:
 const OVERLAP_MS = 10 * 60_000;
 const OVERLAP_EVERY_MS = 60_000;
 const RECONCILE_WINDOW_MS = 24 * 60 * 60_000;
+const RECONCILE_EVERY_MS = 60 * 60_000;
 
 /**
  * Shifts a VIEW `registered_at` string ('YYYY-MM-DD HH:MM:SS[.ffffff]') by
@@ -64,7 +65,7 @@ export class DBPoller {
   private pollerState: DBPollerState = 'running';
   private lastOverlapAt = 0;
   private lastReconcileAt = 0;
-  private reconcileMissing = 0;
+  private reconcileRecovered = 0;
 
   constructor(
     intervalMs: number,
@@ -157,7 +158,7 @@ export class DBPoller {
       lastSuccessAt: this.lastSuccessAt,
       consecutiveFailures: this.consecutiveFailures,
       intervalMs: this.intervalMs,
-      reconcileMissing: this.reconcileMissing,
+      reconcileRecovered: this.reconcileRecovered,
     };
   }
 
@@ -229,41 +230,39 @@ export class DBPoller {
    * late under the cursor (ticket turned valid after check-in, or a same-instant
    * row cut by LIMIT) used to be skipped for good. Once a minute the 10 minutes
    * under the cursor are read again (isProcessed dedupes; the cursor is never
-   * moved here), and once a day the last 24 h of ids are compared with
-   * processed_id. Missing ids are reported, not ingested: a guest from hours ago
-   * may have left, so the operator decides. Neither window reaches below the
+   * moved here), and once an hour the 24 h under the cursor are read and every
+   * row missing from processed_id is ingested the same way. Anything that
+   * hourly pass recovers is a row the overlap missed, so it is logged at error
+   * and counted for /health. Neither window reaches below the
    * `registrations_floor` that seedRegistrationsCursor writes: history the seed
    * skipped on purpose must stay skipped.
    */
   private async rereadUnderCursor(conn: PoolConnection, cursor: string): Promise<void> {
     const now = Date.now();
     const floor = this.store.getCursor('registrations_floor') ?? '';
-    const from = (deltaMs: number) => {
+    const readUnder = async (deltaMs: number): Promise<SourceRow[]> => {
       const shifted = shiftSourceTime(cursor, -deltaMs);
-      return floor > shifted ? floor : shifted;
-    };
-    if (now - this.lastOverlapAt >= OVERLAP_EVERY_MS) {
-      const [late] = await conn.query(
+      const [rows] = await conn.query(
         {
           sql: 'SELECT id, name, email, phone, mode, registered_at FROM registrations WHERE registered_at > ? AND registered_at <= ? ORDER BY registered_at ASC',
           timeout: 10_000,
         },
-        [from(OVERLAP_MS), cursor]
+        [floor > shifted ? floor : shifted, cursor]
       );
-      this.ingestRows(late as SourceRow[]);
+      return rows as SourceRow[];
+    };
+    if (now - this.lastOverlapAt >= OVERLAP_EVERY_MS) {
+      this.ingestRows(await readUnder(OVERLAP_MS));
       this.lastOverlapAt = now;
     }
-    if (now - this.lastReconcileAt >= RECONCILE_WINDOW_MS) {
-      const [ids] = await conn.query(
-        { sql: 'SELECT id FROM registrations WHERE registered_at > ? AND registered_at <= ?', timeout: 10_000 },
-        [from(RECONCILE_WINDOW_MS), cursor]
-      );
-      const missing = (ids as Array<{ id: string }>).map((r) => r.id).filter((id) => !this.store.isProcessed(id));
-      this.reconcileMissing = missing.length;
+    if (now - this.lastReconcileAt >= RECONCILE_EVERY_MS) {
+      const missing = (await readUnder(RECONCILE_WINDOW_MS)).filter((r) => r.id && r.name && !this.store.isProcessed(r.id));
+      this.ingestRows(missing);
+      this.reconcileRecovered = missing.length;
       this.lastReconcileAt = now;
       if (missing.length > 0) {
         logger.error(
-          `DB poller reconciliation: ${missing.length} source row(s) of the last 24 h were never ingested: ${missing.slice(0, 20).join(', ')}`
+          `DB poller reconciliation recovered ${missing.length} source row(s) the overlap re-read missed: ${missing.slice(0, 20).map((r) => r.id).join(', ')}`
         );
       }
     }

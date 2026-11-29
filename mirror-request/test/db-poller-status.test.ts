@@ -230,7 +230,7 @@ describe('DBPoller status (OBS-04)', () => {
     expect(p.getStatus().consecutiveFailures).toBe(1);
 
     const status = p.getStatus();
-    expect(Object.keys(status).sort()).toEqual(['consecutiveFailures', 'intervalMs', 'lastSuccessAt', 'reconcileMissing', 'state']);
+    expect(Object.keys(status).sort()).toEqual(['consecutiveFailures', 'intervalMs', 'lastSuccessAt', 'reconcileRecovered', 'state']);
     expect(Object.values(status).filter((v) => typeof v === 'string')).toEqual([status.state]);
     const raw = JSON.stringify(status);
     for (const secret of [DB.host, DB.user, DB.password, DB.database, 'ECONNREFUSED']) {
