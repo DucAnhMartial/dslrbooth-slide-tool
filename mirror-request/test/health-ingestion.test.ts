@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -185,6 +185,18 @@ describe('OBS-04: through the shipped createApp()', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('degraded');
     expect(ingestionWarnings(res.body.warnings)).toHaveLength(1);
+  });
+
+  it('wires the booth-fault hold and the event-gate count from the queue and store into /health', async () => {
+    // HealthDeps.boothFault / queuedBlockedByEventGate are optional, so tsc cannot
+    // catch app.ts forgetting them; only a request through createApp can.
+    const app = build({ getStatus: () => ({ ...STALE, lastSuccessAt: Date.now() }) });
+    vi.spyOn(queue, 'getBoothFault').mockReturnValue({ reason: 'Incorrect password', since: Date.now() });
+    vi.spyOn(store, 'countQueuedJobsBlockedByEventGate').mockReturnValue(2);
+    const res = await request(app).get('/health');
+    const text = JSON.stringify(res.body.warnings);
+    expect(text).toContain('dslrBooth configuration fault');
+    expect(text).toContain('2 queued job(s) predate the active event');
   });
 
   it('Test 6 (control): the body carries no host, user, address or error text', async () => {

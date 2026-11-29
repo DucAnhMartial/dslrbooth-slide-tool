@@ -246,7 +246,11 @@ export function createApp(deps: ServiceDeps): express.Express {
     },
     minFreePct: config.HEALTH_DISK_MIN_FREE_PCT,
   };
-  app.use(createHealthRouter({ store, agent: agentServer, config, ingestion, disk }));
+  app.use(createHealthRouter({
+    store, agent: agentServer, config, ingestion, disk,
+    boothFault: () => queue.getBoothFault() !== undefined,
+    queuedBlockedByEventGate: () => store.countQueuedJobsBlockedByEventGate(),
+  }));
 
   // D-13's two layers, in the ONE order that makes them two layers: the IP
   // allow-list gate is mounted BEFORE the router, so a non-whitelisted peer is
