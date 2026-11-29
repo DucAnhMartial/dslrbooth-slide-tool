@@ -12,6 +12,8 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { EventOutbox, type OutboxEvent } from './outbox'
 
+const REPLAY_INTERVAL_MS = 60_000
+
 /**
  * The snapshot a window can draw and an IPC channel can carry (plan 10-01,
  * Task 3, SC-3 groundwork). Assembled field by field from state the factory
@@ -177,6 +179,15 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     readyRetryTotalMs: config.readyRetryTotalMs ?? 45_000,
   })
 
+  let replayTimer: ReturnType<typeof setInterval> | null = null
+  function replayPending(): void {
+    for (const event of outbox.pending()) ws.send(event)
+  }
+  function stopReplayTimer(): void {
+    if (replayTimer) clearInterval(replayTimer)
+    replayTimer = null
+  }
+
   // Registered once, at construction time. Registering a callback opens
   // nothing — the config-request round trip on connect must survive every
   // later restart, so it cannot be re-registered inside start().
@@ -185,9 +196,13 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     socketState = status
     connectionGeneration += 1
     notifyStatusSubscribers()
+    stopReplayTimer()
     if (status === 'connected') {
       requestConfig((payload) => { ws.send(payload) })
-      for (const event of outbox.pending()) ws.send(event)
+      replayPending()
+      // A send lost on a socket that never closes would otherwise wait for the
+      // next reconnect (audit D11); the server dedupes by event_id.
+      replayTimer = setInterval(replayPending, REPLAY_INTERVAL_MS)
     }
   })
 
@@ -326,6 +341,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
         reachabilityTimer = null
       }
       dslrBoothReachable = 'unknown'
+      stopReplayTimer()
       ws.disconnect()
       // `disconnect()` removes the socket's own listeners before closing it,
       // so the `close` event that would otherwise flip `socketState` through

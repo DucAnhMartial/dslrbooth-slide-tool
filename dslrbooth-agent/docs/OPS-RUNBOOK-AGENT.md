@@ -197,7 +197,7 @@ its own executable on Windows. The window's log pane tails this exact
 file — nothing about the logger itself was re-plumbed for this phase.
 
 The event outbox (events not yet acknowledged by the Extension Service,
-replayed after a reconnect) lives in the same folder:
+replayed after a reconnect and every 60 s while connected) lives in the same folder:
 
 ```
 %APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl
