@@ -170,6 +170,7 @@ export function createAgent(config: Config, logger: Logger, options: AgentOption
     closeDisplay: () => closeDisplayWindow(logger),
     setActiveJobId: (jobId) => { activeJobId = jobId },
     getLocalSessionGeneration: () => localSessionGeneration,
+    isActive: () => running && socketState === 'connected',
     readyPollMs: config.readyPollMs ?? 2_000,
     readyRetryTotalMs: config.readyRetryTotalMs ?? 45_000,
   })
