@@ -12,7 +12,9 @@ import { QueueService, queueLogger } from '../src/queue/queueService';
 const A = 'ATTRIB-A';
 const PRINTS = 'C:\\dslrBooth\\Event\\Prints\\';
 const URL_A = 'https://fotoshare.co/i/attribA';
+const B = 'ATTRIB-B';
 const URL_STRANGER = 'https://fotoshare.co/i/stranger';
+const URL_B = 'https://fotoshare.co/i/attribB';
 
 const CONFIG = {
   SESSION_TIMEOUT_MS: 300_000,
@@ -79,6 +81,48 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(sendPhotoLink).not.toHaveBeenCalled();
       expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${A} refused`))).toBe(true);
+    });
+  });
+
+  describe('X2/X3: a print upload whose composite is not the slot\'s', () => {
+    const upload = (jobId: string, stem: string, url: string) =>
+      service.onAgentEvent('file_upload', jobId, { param1: `${PRINTS}${stem}_1x.jpg`, param2: url, param3: 'print', param4: 'Event' });
+
+    it('X2: A\'s late upload stamped with B\'s jobId is refused; B\'s own upload still lands', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      store.enqueueJob({ id: B, queued_at: Date.now() });
+      store.setBoothBusy(B);
+      service.onAgentEvent('session_start', B, {});
+      service.onAgentEvent('processing_start', B, { param1: `${PRINTS}20261129_100200_000.jpg` });
+      const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+      upload(B, '20261129_100000_000', URL_A);
+      expect(store.getPendingPrint(B)?.photoUrl).toBeUndefined();
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
+
+      upload(B, '20261129_100200_000', URL_B);
+      expect(store.getPendingPrint(B)?.photoUrl).toBe(URL_B);
+    });
+
+    it('X3: a retake\'s discarded-attempt upload does not land in the new attempt\'s slot', () => {
+      store.enqueueJob({ id: A, queued_at: Date.now() });
+      store.setBoothBusy(A);
+      service.onAgentEvent('session_start', A, {});
+      service.onAgentEvent('processing_start', A, { param1: `${PRINTS}20261129_100000_000.jpg` });
+      service.onAgentEvent('session_start', A, {});
+      service.onAgentEvent('processing_start', A, { param1: `${PRINTS}20261129_100100_000.jpg` });
+
+      upload(A, '20261129_100000_000', URL_STRANGER);
+      expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
+
+      upload(A, '20261129_100100_000', URL_A);
+      expect(store.getPendingPrint(A)?.photoUrl).toBe(URL_A);
+    });
+
+    it('control: an upload with no Prints path keeps today\'s behaviour', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      service.onAgentEvent('file_upload', A, { param3: 'print', param2: URL_A });
+      expect(store.getJob(A)?.status).toBe('completed');
     });
   });
 });

@@ -1644,6 +1644,16 @@ export class QueueService {
     // a photo_url already — a double delivery / replay of the upload the
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
+    // X2/X3 (audit 2026-11-29): the frame's jobId can be stale (previous guest)
+    // or the upload can be a discarded retake's; when the payload names its
+    // \Prints\ composite, it must be this slot's. No path: unchanged behaviour.
+    const uploadPath = this.extractCompositePath('file_upload', payload);
+    if (/\\Prints\\/i.test(uploadPath) && pending.compositePath
+      && this.compositeStem(uploadPath) !== this.compositeStem(pending.compositePath)) {
+      queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
+      return;
+    }
+
     const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
     if (!wrote && pending.approvedBy === 'sealed') {
       queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
