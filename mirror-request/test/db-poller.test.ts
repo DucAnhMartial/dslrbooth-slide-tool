@@ -515,6 +515,29 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
     vi.useRealTimers();
   });
 
+  it('a failing re-read does not stall forward ingest, and the 24 h query is not retried every cycle', async () => {
+    vi.useFakeTimers();
+    store.setCursor('registrations', CURSOR);
+    let reconciles = 0;
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/registered_at <= \?/.test(sql)) {
+        if (String(params[0]).startsWith('2026-08-10')) reconciles += 1;
+        throw new Error('Query inactivity timeout');
+      }
+      return [[row('new-1', '2026-08-11 10:01:00.000000')]];
+    });
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getRegistration('new-1')).toBeDefined();
+    expect(store.getCursor('registrations')).toBe('2026-08-11 10:01:00.000000');
+    expect(poller.getStatus().consecutiveFailures).toBe(0);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reconciles).toBe(1);
+    poller.stop();
+    vi.useRealTimers();
+  });
+
   it('a seeded floor bounds both windows: history the seed skipped on purpose is neither re-read nor reported', async () => {
     store.setCursor('registrations', CURSOR);
     store.setCursor('registrations_floor', '2026-08-11 09:58:00.000000');

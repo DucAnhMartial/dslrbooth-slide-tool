@@ -187,15 +187,6 @@ export class DBPoller {
       );
 
       const records = rows as SourceRow[];
-      if (cursor) await this.rereadUnderCursor(conn, cursor);
-      if (records.length === 0) {
-        // Success stamp 1 of 2. A cycle that finds no new rows is the NORMAL
-        // outcome outside event hours; if only the end of the try body stamped,
-        // /health would read "no success" all night and report degraded.
-        this.recordPollOk();
-        return;
-      }
-
       this.ingestRows(records);
 
       // The cursor moves only here, AFTER the loop: it is the second half of
@@ -208,7 +199,18 @@ export class DBPoller {
       if (lastRow) {
         this.store.setCursor('registrations', lastRow.registered_at);
       }
-      // Success stamp 2 of 2: the cycle that did find rows and ingested them.
+
+      // After the forward ingest and in its own try: a slow or failing re-read
+      // must never stop the cursor from advancing (it once stalled the poller).
+      if (cursor) {
+        try {
+          await this.rereadUnderCursor(conn, cursor);
+        } catch (err) {
+          logger.warn(`DB poller re-read under the cursor failed, will retry on its schedule: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      // Stamped on every completed cycle, rows or none: no new rows is the
+      // NORMAL outcome outside event hours and must not read as degraded.
       this.recordPollOk();
     } catch (err) {
       // A failed cycle is counted and never stamped as a success.
@@ -251,15 +253,17 @@ export class DBPoller {
       );
       return rows as SourceRow[];
     };
+    // Each stamp is taken BEFORE its query, so a failing query waits for its
+    // next slot instead of re-running (a 24 h scan) every 3 s.
     if (now - this.lastOverlapAt >= OVERLAP_EVERY_MS) {
-      this.ingestRows(await readUnder(OVERLAP_MS));
       this.lastOverlapAt = now;
+      this.ingestRows(await readUnder(OVERLAP_MS));
     }
     if (now - this.lastReconcileAt >= RECONCILE_EVERY_MS) {
+      this.lastReconcileAt = now;
       const missing = (await readUnder(RECONCILE_WINDOW_MS)).filter((r) => r.id && r.name && !this.store.isProcessed(r.id));
       this.ingestRows(missing);
       this.reconcileRecovered = missing.length;
-      this.lastReconcileAt = now;
       if (missing.length > 0) {
         logger.error(
           `DB poller reconciliation recovered ${missing.length} source row(s) the overlap re-read missed: ${missing.slice(0, 20).map((r) => r.id).join(', ')}`
