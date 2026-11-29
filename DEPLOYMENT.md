@@ -440,7 +440,7 @@ Cấu hình lần đầu qua form trong ứng dụng, cần bốn giá trị:
 
 | Trường | Giá trị |
 |---|---|
-| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` |
+| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` — chỉ khi booth và máy chủ chung LAN tin cậy; khác LAN thì `wss://<tên-miền>/agent` qua proxy TLS (`SECURITY.md`, mục giả định vận chuyển) |
 | `EXTENSION_SERVICE_WS_TOKEN` | đúng `AGENT_WS_TOKEN` ở §3 |
 | `DSLRBOOTH_API_PORT` | `1500` (mặc định của dslrBooth) |
 | `DSLRBOOTH_PASSWORD` | mật khẩu Local API của dslrBooth |

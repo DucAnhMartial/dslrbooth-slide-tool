@@ -49,6 +49,43 @@ Làm ngược thứ tự là vô nghĩa: dọn history không thu hồi được
 - **Webhook ký bằng HMAC** với `WEBHOOK_HMAC_SECRET`.
 - **Mật khẩu CMS lưu dạng băm**, sinh bằng `npm run cms:hash-password` để mật
   khẩu rõ không đi qua shell history.
+- **Webhook giao ảnh đi ra ký HMAC** khi đặt `NOTIFY_WEBHOOK_SECRET` (cùng sơ đồ
+  header với `/on-register`, xem `DEPLOYMENT.md` §3).
+
+## Giả định vận chuyển: HTTP/WS thuần, chỉ trong LAN (audit 2026-11-29, K16)
+
+Service nghe HTTP thuần trên `:3002` (bind `0.0.0.0`). Agent nối bằng
+`ws://<ip-máy-chủ>:3002/agent`, CMS và `/health` cũng đi HTTP thuần; cookie CMS cố
+ý không có `Secure` (`src/cms/cmsAuth.ts`). Điều đó **chỉ chấp nhận được khi booth,
+máy CMS và máy chủ cùng một LAN tin cậy** (mạng riêng của địa điểm, không Wi-Fi
+khách). Trên mạng đó, ai nghe được dây sẽ đọc được:
+
+- `AGENT_WS_TOKEN` (header `Authorization` lúc nối) — có token là giả được một
+  Agent: nhận lệnh `start_session`, tiêm event (URL ảnh vẫn qua allow-list host);
+- cookie phiên CMS và mật khẩu CMS lúc đăng nhập;
+- tên khách và URL ảnh trên `/display*`, `/status/:jobId`.
+
+**Nếu booth và máy chủ không chung LAN** (máy chủ trên cloud, đi qua Internet,
+hay qua Wi-Fi dùng chung) thì phải có TLS trước khi chạy sự kiện:
+
+1. Đặt reverse proxy có TLS (nginx/Caddy) trước `:3002`, cho proxy nghe `:443`,
+   và chặn `:3002` khỏi mạng ngoài bằng firewall (hoặc đổi `HOST=127.0.0.1`).
+   Proxy phải chuyển tiếp nâng cấp WebSocket cho `/agent` (`Upgrade`/`Connection`
+   header; Caddy tự làm, nginx cần `proxy_http_version 1.1` + hai header đó).
+2. Trên mỗi booth đổi `EXTENSION_SERVICE_WS_URL` từ `ws://<ip>:3002/agent` sang
+   `wss://<tên-miền>/agent` (Agent chấp nhận cả hai tiền tố). Cert phải hợp lệ
+   với máy booth — Agent không có tuỳ chọn bỏ qua kiểm cert.
+3. Khi CMS chỉ còn đi qua HTTPS, thêm `Secure` vào cookie trong
+   `src/cms/cmsAuth.ts` (comment tại đó nói đúng chỗ này).
+
+**Bẫy khi đặt proxy:** service không bật `trust proxy`, nên sau proxy **mọi
+request đều có IP nguồn là proxy** (thường `127.0.0.1`). Các allow-list
+(`CMS_IP_WHITELIST`, `DISPLAY_IP_WHITELIST`) và cổng loopback của `/health` sẽ
+thấy mọi người là loopback — tức là **mở cho cả Internet**. Trước khi đưa proxy
+ra ngoài, hoặc chỉ cho proxy chuyển tiếp `/agent` (CMS/display giữ trong LAN),
+hoặc chặn `/cms`, `/health`, `/display*` ở chính proxy theo IP thật. Bật
+`trust proxy` là thay đổi mã, cần review riêng (`src/security/ipAllowlist.ts`
+ghi lý do hiện chưa bật).
 
 ## Báo lỗi bảo mật
 
