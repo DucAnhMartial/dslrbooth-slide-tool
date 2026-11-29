@@ -92,11 +92,13 @@ async fn a_non_json_body_is_an_invalid_json_failure() {
 #[tokio::test]
 async fn a_closed_port_is_a_connection_failure_not_a_panic() {
     let port = free_port().await;
-    let result = DslrBoothClient::new(port, "pw".into())
+    let result = DslrBoothClient::new(port, "S3CRETPW".into())
         .start_session("print")
         .await;
     assert!(!result.is_successful);
     assert!(result.error_message.starts_with("Connection failed: "));
+    // The message is logged and sent to the server in the NAK: it must not carry the URL's password.
+    assert!(!result.error_message.contains("S3CRETPW"), "{}", result.error_message);
     assert_eq!(result.raw_response, "");
 }
 

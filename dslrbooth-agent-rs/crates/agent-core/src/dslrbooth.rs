@@ -63,14 +63,14 @@ impl DslrBoothClient {
             Err(e) if e.is_timeout() => {
                 return ApiResult::failed("Request timeout (10s)".into(), String::new())
             }
-            Err(e) => return ApiResult::failed(format!("Connection failed: {e}"), String::new()),
+            Err(e) => return ApiResult::failed(format!("Connection failed: {}", e.without_url()), String::new()),
         };
         let body = match response.text().await {
             Ok(b) => b,
             Err(e) if e.is_timeout() => {
                 return ApiResult::failed("Request timeout (10s)".into(), String::new())
             }
-            Err(e) => return ApiResult::failed(format!("Connection failed: {e}"), String::new()),
+            Err(e) => return ApiResult::failed(format!("Connection failed: {}", e.without_url()), String::new()),
         };
         match serde_json::from_str::<Value>(&body) {
             Ok(Value::Object(parsed)) => ApiResult {
