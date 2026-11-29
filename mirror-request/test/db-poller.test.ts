@@ -134,7 +134,7 @@ describe('DBPoller — typed config + mocked-pool harness', () => {
       expect(queryMock).toHaveBeenCalled();
     });
 
-    const sql = queryMock.mock.calls[0][0] as string;
+    const { sql } = queryMock.mock.calls[0][0] as { sql: string };
     expect(sql).toMatch(/^\s*SELECT\b/i);
     expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|DROP|ALTER)\b/i);
 
@@ -223,6 +223,32 @@ describe('DBPoller — retry, reconcile, audit-skip, advance (task 2)', () => {
     );
     expect(cycleFailedCalls).toHaveLength(1);
 
+    poller.stop();
+  });
+
+  it('a tick whose getConnection() never settles blocks later ticks from stacking a second cycle', async () => {
+    vi.useFakeTimers();
+    getConnectionMock
+      .mockResolvedValueOnce({ query: queryMock, release: releaseMock })
+      .mockReturnValue(new Promise(() => {}));
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3000); // second cycle hangs in getConnection()
+    expect(getConnectionMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(getConnectionMock).toHaveBeenCalledTimes(2);
+    poller.stop();
+  });
+
+  it('the cursor query carries a driver-side timeout, and a timed-out query counts as a failed cycle', async () => {
+    queryMock.mockRejectedValue(Object.assign(new Error('Query inactivity timeout'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }));
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(poller.getStatus().consecutiveFailures).toBe(1));
+    expect(queryMock.mock.calls[0][0]).toMatchObject({ timeout: 10_000 });
     poller.stop();
   });
 
