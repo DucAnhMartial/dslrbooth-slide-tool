@@ -1685,6 +1685,15 @@ refused unless `--force` is passed, naming the existing value, so a
 re-run cannot silently skip every guest between the old seed and the new
 one.
 
+The seed also writes `registrations_floor` (same value). Since the 2026-11-29
+audit (D4) the poller re-reads the 10 minutes under the cursor once a minute
+(a row that turned `valid` late is ingested then) and, once a day, compares the
+VIEW ids of the 24 h under the cursor with `processed_id`. Ids it cannot find
+are logged at `error` (`DB poller reconciliation: N source row(s) …`) and
+`/health` warns with the count until the next daily run; they are **not**
+ingested automatically — decide per guest. Neither window reaches below
+`registrations_floor`, so history a seed skipped stays skipped.
+
 ### The health probe
 
 `VIEW_PROBE_INTERVAL_MS` (default `60000`ms, §3) controls how often

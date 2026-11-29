@@ -427,3 +427,88 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
     poller.stop();
   });
 });
+
+describe('D4: overlap re-read and daily reconciliation', () => {
+  let dir: string;
+  let store: LocalStore;
+  let queryMock: ReturnType<typeof vi.fn>;
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  const dbConfig = { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' };
+  const CURSOR = '2026-08-11 10:00:00.000000';
+  const row = (id: string, registered_at: string) => ({ id, name: `Guest ${id}`, email: '', phone: '', mode: 'print', registered_at });
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-dbpoller-d4-'));
+    store = new LocalStore(path.join(dir, 'test.sqlite'));
+    queryMock = vi.fn();
+    vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
+      getConnection: vi.fn().mockResolvedValue({ query: queryMock, release: vi.fn() }),
+      end: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.spyOn(logger, 'warn').mockImplementation(() => logger);
+    vi.spyOn(logger, 'info').mockImplementation(() => logger);
+    errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => logger);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('a row that appears late, 5 minutes under the cursor, is ingested and the cursor does not move back', async () => {
+    store.setCursor('registrations', CURSOR);
+    const overlapParams: unknown[][] = [];
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/SELECT id, name/.test(sql) && /registered_at <= \?/.test(sql)) {
+        overlapParams.push(params);
+        return [[row('late-1', '2026-08-11 09:55:00.000000')]];
+      }
+      return [[]];
+    });
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(store.getRegistration('late-1')).toBeDefined());
+    expect(overlapParams[0]).toEqual(['2026-08-11 09:50:00', CURSOR]);
+    expect(store.getCursor('registrations')).toBe(CURSOR);
+    poller.stop();
+  });
+
+  it('source ids of the last 24 h missing from processed_id are logged at error and counted in getStatus()', async () => {
+    store.setCursor('registrations', CURSOR);
+    store.markProcessed('seen-1');
+    const reconcileParams: unknown[][] = [];
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/^SELECT id FROM/.test(sql)) {
+        reconcileParams.push(params);
+        return [[{ id: 'seen-1' }, { id: 'lost-1' }]];
+      }
+      return [[]];
+    });
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(poller.getStatus().reconcileMissing).toBe(1));
+    expect(reconcileParams[0]).toEqual(['2026-08-10 10:00:00', CURSOR]);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('lost-1'));
+    expect(store.getRegistration('lost-1')).toBeUndefined();
+    poller.stop();
+  });
+
+  it('a seeded floor bounds both windows: history the seed skipped on purpose is neither re-read nor reported', async () => {
+    store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', '2026-08-11 09:58:00.000000');
+    const lowerBounds: unknown[] = [];
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/registered_at <= \?/.test(sql)) lowerBounds.push(params[0]);
+      return [[]];
+    });
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(lowerBounds).toHaveLength(2));
+    expect(lowerBounds).toEqual(['2026-08-11 09:58:00.000000', '2026-08-11 09:58:00.000000']);
+    poller.stop();
+  });
+});

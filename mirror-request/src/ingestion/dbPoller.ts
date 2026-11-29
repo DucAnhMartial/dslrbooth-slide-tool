@@ -24,6 +24,24 @@ export interface DBPollerStatus {
   /** Consecutive cycles that threw since the last success. */
   consecutiveFailures: number;
   intervalMs: number;
+  /** D4: source ids of the last 24 h never ingested, as of the last daily reconciliation. */
+  reconcileMissing: number;
+}
+
+type SourceRow = { id: string; name: string; email: string; phone: string; mode: string; registered_at: string };
+
+const OVERLAP_MS = 10 * 60_000;
+const OVERLAP_EVERY_MS = 60_000;
+const RECONCILE_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * Shifts a VIEW `registered_at` string ('YYYY-MM-DD HH:MM:SS[.ffffff]') by
+ * deltaMs, reading and writing it as naive time so the MySQL timezone never
+ * matters. The result compares lexicographically with the column.
+ */
+export function shiftSourceTime(value: string, deltaMs: number): string {
+  const ms = Date.parse(value.slice(0, 19).replace(' ', 'T') + 'Z');
+  return Number.isNaN(ms) ? value : new Date(ms + deltaMs).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 export class DBPoller {
@@ -44,6 +62,9 @@ export class DBPoller {
   private lastSuccessAt: number | null = null;
   private consecutiveFailures = 0;
   private pollerState: DBPollerState = 'running';
+  private lastOverlapAt = 0;
+  private lastReconcileAt = 0;
+  private reconcileMissing = 0;
 
   constructor(
     intervalMs: number,
@@ -136,6 +157,7 @@ export class DBPoller {
       lastSuccessAt: this.lastSuccessAt,
       consecutiveFailures: this.consecutiveFailures,
       intervalMs: this.intervalMs,
+      reconcileMissing: this.reconcileMissing,
     };
   }
 
@@ -163,7 +185,8 @@ export class DBPoller {
         [lastAt, this.batchSize]
       );
 
-      const records = rows as Array<{ id: string; name: string; email: string; phone: string; mode: string; registered_at: string }>;
+      const records = rows as SourceRow[];
+      if (cursor) await this.rereadUnderCursor(conn, cursor);
       if (records.length === 0) {
         // Success stamp 1 of 2. A cycle that finds no new rows is the NORMAL
         // outcome outside event hours; if only the end of the try body stamped,
@@ -172,31 +195,7 @@ export class DBPoller {
         return;
       }
 
-      for (const row of records) {
-        if (!row.id || !row.name) {
-          logger.warn(`DB poller skipped malformed source row: id=${row.id ?? '(missing)'} name=${row.name ? 'present' : '(missing)'}`);
-          continue;
-        }
-        if (this.store.isProcessed(row.id)) {
-          logger.info(`DB poller reconciled ${row.id}: already ingested via mirror webhook, skipping`);
-          continue;
-        }
-        // STO-03 (audit H2): registration + processed_id + queue_job are one
-        // transaction, so a throw here leaves none of the three. Before this,
-        // dying between markProcessed() and the queue_job INSERT left a
-        // processed_id that made the isProcessed() check above skip this guest
-        // on every later poll, silently, forever.
-        this.store.ingestRegistration({
-          id: row.id,
-          name: row.name,
-          email: row.email,
-          phone: row.phone ?? '',
-          mode: row.mode,
-          registered_at: row.registered_at ?? new Date().toISOString(),
-          queued_at: Date.now(),
-        });
-        logger.info(`DB poller ingested ${row.id}`);
-      }
+      this.ingestRows(records);
 
       // The cursor moves only here, AFTER the loop: it is the second half of
       // "exactly once". If ingestRegistration() throws, control jumps to the
@@ -222,6 +221,79 @@ export class DBPoller {
     } finally {
       conn?.release();
       this.polling = false;
+    }
+  }
+
+  /**
+   * D4: the cursor query reads only `> cursor`, so a row that becomes visible
+   * late under the cursor (ticket turned valid after check-in, or a same-instant
+   * row cut by LIMIT) used to be skipped for good. Once a minute the 10 minutes
+   * under the cursor are read again (isProcessed dedupes; the cursor is never
+   * moved here), and once a day the last 24 h of ids are compared with
+   * processed_id. Missing ids are reported, not ingested: a guest from hours ago
+   * may have left, so the operator decides. Neither window reaches below the
+   * `registrations_floor` that seedRegistrationsCursor writes: history the seed
+   * skipped on purpose must stay skipped.
+   */
+  private async rereadUnderCursor(conn: PoolConnection, cursor: string): Promise<void> {
+    const now = Date.now();
+    const floor = this.store.getCursor('registrations_floor') ?? '';
+    const from = (deltaMs: number) => {
+      const shifted = shiftSourceTime(cursor, -deltaMs);
+      return floor > shifted ? floor : shifted;
+    };
+    if (now - this.lastOverlapAt >= OVERLAP_EVERY_MS) {
+      const [late] = await conn.query(
+        {
+          sql: 'SELECT id, name, email, phone, mode, registered_at FROM registrations WHERE registered_at > ? AND registered_at <= ? ORDER BY registered_at ASC',
+          timeout: 10_000,
+        },
+        [from(OVERLAP_MS), cursor]
+      );
+      this.ingestRows(late as SourceRow[]);
+      this.lastOverlapAt = now;
+    }
+    if (now - this.lastReconcileAt >= RECONCILE_WINDOW_MS) {
+      const [ids] = await conn.query(
+        { sql: 'SELECT id FROM registrations WHERE registered_at > ? AND registered_at <= ?', timeout: 10_000 },
+        [from(RECONCILE_WINDOW_MS), cursor]
+      );
+      const missing = (ids as Array<{ id: string }>).map((r) => r.id).filter((id) => !this.store.isProcessed(id));
+      this.reconcileMissing = missing.length;
+      this.lastReconcileAt = now;
+      if (missing.length > 0) {
+        logger.error(
+          `DB poller reconciliation: ${missing.length} source row(s) of the last 24 h were never ingested: ${missing.slice(0, 20).join(', ')}`
+        );
+      }
+    }
+  }
+
+  private ingestRows(records: SourceRow[]): void {
+    for (const row of records) {
+      if (!row.id || !row.name) {
+        logger.warn(`DB poller skipped malformed source row: id=${row.id ?? '(missing)'} name=${row.name ? 'present' : '(missing)'}`);
+        continue;
+      }
+      if (this.store.isProcessed(row.id)) {
+        logger.info(`DB poller reconciled ${row.id}: already ingested via mirror webhook, skipping`);
+        continue;
+      }
+      // STO-03 (audit H2): registration + processed_id + queue_job are one
+      // transaction, so a throw here leaves none of the three. Before this,
+      // dying between markProcessed() and the queue_job INSERT left a
+      // processed_id that made the isProcessed() check above skip this guest
+      // on every later poll, silently, forever.
+      this.store.ingestRegistration({
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        phone: row.phone ?? '',
+        mode: row.mode,
+        registered_at: row.registered_at ?? new Date().toISOString(),
+        queued_at: Date.now(),
+      });
+      logger.info(`DB poller ingested ${row.id}`);
     }
   }
 }

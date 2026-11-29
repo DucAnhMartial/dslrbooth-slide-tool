@@ -325,3 +325,18 @@ describe('OBS-04: thresholds, grace and state rules', () => {
     }
   });
 });
+
+describe('D4: the daily source reconciliation on /health', () => {
+  it('warns with the count when source rows of the last 24 h were never ingested', () => {
+    const report = buildHealthReport(makeDeps({ ingestion: ingestionWith({ reconcileMissing: 2 }) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings.filter((w) => w.includes('never ingested'))).toEqual([
+      expect.stringContaining('2 registration(s)'),
+    ]);
+  });
+
+  it('stays quiet at 0', () => {
+    const report = buildHealthReport(makeDeps({ ingestion: ingestionWith({ reconcileMissing: 0 }) }));
+    expect(report.warnings).toEqual([]);
+  });
+});

@@ -70,6 +70,8 @@ export interface IngestionStatusSource {
     lastSuccessAt: number | null;
     consecutiveFailures: number;
     intervalMs: number;
+    /** D4: a count, never the ids (those go to the error log). */
+    reconcileMissing?: number;
   };
 }
 
@@ -428,6 +430,12 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
       warnings.push(
         'Database ingestion is disabled (no DB_USER configured) in production: new registrations from the ' +
           'backend database are NOT entering the queue.',
+      );
+    }
+    if ((ing.reconcileMissing ?? 0) > 0) {
+      warnings.push(
+        `${ing.reconcileMissing} registration(s) of the last 24 h in the backend database were never ingested ` +
+          '(daily reconciliation; the ids are in the service log at error level).',
       );
     }
   }
