@@ -131,6 +131,14 @@ if (!gotLock) {
       },
     }
 
+    // buildConfig() decrypts both secrets; cache them and refresh only when
+    // the stored configuration changes (config:set / config:import-legacy).
+    const readMaskSecrets = (): string[] => {
+      const built = store.buildConfig()
+      return built.ok ? [built.config.extensionServiceWsToken, built.config.dslrBoothPassword] : []
+    }
+    let maskSecrets = readMaskSecrets()
+
     // The log tail (SC-3, Task 2). Reads the exact file `bootLogger`'s
     // sibling `DailyRotateFile` transport already writes — nothing here
     // re-plumbs the logger (10-CONTEXT's explicit instruction). The
@@ -153,10 +161,7 @@ if (!gotLock) {
       emit: (line) => {
         mainWindow?.webContents.send(LOG_LINE_PUSH_CHANNEL, line)
       },
-      secrets: () => {
-        const built = store.buildConfig()
-        return built.ok ? [built.config.extensionServiceWsToken, built.config.dslrBoothPassword] : []
-      },
+      secrets: () => maskSecrets,
     })
 
     const handlers = createIpcHandlers({
@@ -189,6 +194,18 @@ if (!gotLock) {
     handlers['agent:start'] = async () => {
       const result = await rawAgentStart()
       if (result.ok) logTail.start()
+      return result
+    }
+    const rawConfigSet = handlers['config:set']
+    handlers['config:set'] = async (patch) => {
+      const result = await rawConfigSet(patch)
+      maskSecrets = readMaskSecrets()
+      return result
+    }
+    const rawImportLegacy = handlers['config:import-legacy']
+    handlers['config:import-legacy'] = async () => {
+      const result = await rawImportLegacy()
+      maskSecrets = readMaskSecrets()
       return result
     }
     const rawAgentStop = handlers['agent:stop']
