@@ -248,6 +248,9 @@ export class AgentServer {
   stop(): void {
     this.stopHeartbeatWatchdog();
     this.stopReplayPurgeTimer();
+    // wss.close() leaves established sockets open in noServer mode, which
+    // would keep server.close() waiting and let a late message hit a closed store.
+    this.agentConn?.ws.terminate();
     this.agentConn = null;
     this.wss?.close();
     this.wss = null;
