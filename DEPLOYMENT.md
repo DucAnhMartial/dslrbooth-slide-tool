@@ -674,6 +674,43 @@ Còn treo — **cần xử lý trước sự kiện thật**:
 
 ---
 
+## 11a. Việc trên máy chủ thật sau đợt sửa audit 2026-11-29
+
+Mã đã sẵn sàng; các việc dưới đây chỉ làm được trên host chạy service (cần
+quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
+
+1. **Áp chính sách restart mới** (K5/K14): `pm2 delete mirror-service && pm2 start ecosystem.config.js && pm2 save`
+   — `restart` không đọc lại `max_restarts`/`exp_backoff_restart_delay`. Rồi `pm2 startup systemd` (§5).
+2. **Quyền file** (K7) — `.env`, DB và log chứa bí mật/thông tin khách:
+   ```bash
+   chmod 600 .env data/*.sqlite*
+   chmod 700 data logs
+   ```
+3. **Cron cảnh báo** `/health` (§5, K3) và **logrotate** cho `logs/db-backup.log` (§5).
+   Nên đặt `HEALTHCHECK_PING_URL` (healthchecks.io hoặc tương đương) để có người canh từ ngoài host.
+4. **Backup ra khỏi đĩa này** (D9): trỏ `BACKUP_DEST_DIR` sang đĩa/host khác (hoặc rsync sau mỗi
+   `BACKUP_OK`), thêm một bản mỗi ngày giữ 14 ngày, và rsync cả `PHOTO_STORE_DIR` (ảnh không nằm trong DB backup).
+5. **Job cũ bị cổng sự kiện giữ** (136 job tháng 10, hoặc khách còn chờ khi chuyển sang sự kiện khác):
+   `/health` báo `N queued job(s) predate the active event`. Họ không bao giờ được gọi. Để đóng họ
+   lại mà **giữ nguyên dữ liệu**, sau khi `npm run db:backup` thành công:
+   ```bash
+   sqlite3 data/extension-service.sqlite <<'SQL'
+   UPDATE queue_job SET status = 'failed', stall_reason = 'stale_backlog'
+   WHERE status = 'queued'
+     AND registration_id IN (
+       SELECT q.registration_id FROM queue_job q LEFT JOIN registration r ON r.id = q.registration_id
+       WHERE q.status = 'queued' AND (r.received_at IS NULL OR r.received_at <
+         (SELECT CAST((julianday(updated_at) - 2440587.5) * 86400000 AS INTEGER)
+          FROM active_event WHERE id = 1 AND event_id IS NOT NULL)));
+   SELECT changes();
+   SQL
+   ```
+   Câu lệnh chọn đúng tập mà cổng đang giữ (đã chạy thử trên store tạm), không xoá dòng nào;
+   `changes()` phải bằng con số `/health` báo. Chạy khi **đã có sự kiện đang phát** — không có sự kiện
+   thì câu lệnh không chạm dòng nào.
+
+---
+
 ## 12. Checklist một trang
 
 ```
