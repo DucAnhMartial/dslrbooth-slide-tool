@@ -83,15 +83,32 @@ export function isFetchableShareUrl(raw: string): boolean {
 
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host.endsWith('.localhost')) return false;
-  if (host === '::1' || host === '0.0.0.0') return false;
+  if (host === '::1' || host === '::' || host === '0.0.0.0') return false;
+  // fc00::/7 (unique local) and fe80::/10 (link-local).
+  if (/^f[cd][0-9a-f]{0,2}:/.test(host) || /^fe[89ab][0-9a-f]?:/.test(host)) return false;
 
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  // `new URL` rewrites `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`; turn it back
+  // into dotted v4 so the v4 rules below apply to the mapped address.
+  let v4Host = host;
+  const mapped = host.match(/^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/);
+  if (mapped) {
+    if (mapped[1]) {
+      v4Host = mapped[1];
+    } else {
+      const hi = parseInt(mapped[2], 16);
+      const lo = parseInt(mapped[3], 16);
+      v4Host = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    }
+  }
+
+  const v4 = v4Host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     if (a === 127 || a === 0 || a === 10) return false;
     if (a === 169 && b === 254) return false;
     if (a === 172 && b >= 16 && b <= 31) return false;
     if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64.0.0/10
   }
   return true;
 }
@@ -137,7 +154,7 @@ export async function resolveDirectImageUrl(
   opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<string | undefined> {
   if (!isFetchableShareUrl(shareUrl)) {
-    log.warn(`Refusing to resolve a share URL this service will not fetch: ${shareUrl}`);
+    log.warn(`Refusing to resolve a share URL this service will not fetch (host ${hostOf(shareUrl)})`);
     return undefined;
   }
 
@@ -146,24 +163,77 @@ export async function resolveDirectImageUrl(
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? RESOLVE_TIMEOUT_MS);
 
   try {
-    const res = await doFetch(shareUrl, { signal: controller.signal, redirect: 'follow' });
+    // Manual redirects, each hop re-checked: `follow` would let a public share
+    // URL bounce this service to 127.0.0.1 or the venue LAN.
+    let target = shareUrl;
+    let res = await doFetch(target, { signal: controller.signal, redirect: 'manual' });
+    for (let hop = 0; REDIRECT_STATUSES.has(res.status); hop++) {
+      const location = res.headers.get('location');
+      await res.body?.cancel().catch(() => undefined);
+      const next = location ? safeUrl(location, target) : undefined;
+      if (!next || hop >= MAX_REDIRECTS || !isFetchableShareUrl(next)) {
+        log.warn(`Share page on ${hostOf(shareUrl)} redirected somewhere this service will not follow`);
+        return undefined;
+      }
+      target = next;
+      res = await doFetch(target, { signal: controller.signal, redirect: 'manual' });
+    }
     if (!res.ok) {
-      log.warn(`Share page for ${shareUrl} answered ${res.status}; no direct image URL`);
+      await res.body?.cancel().catch(() => undefined);
+      log.warn(`Share page on ${hostOf(shareUrl)} answered ${res.status}; no direct image URL`);
       return undefined;
     }
-    const body = (await res.text()).slice(0, MAX_BODY_BYTES);
-    const direct = extractDirectImageUrl(body);
+    const direct = extractDirectImageUrl(await readCapped(res));
     if (!direct) {
-      log.warn(`Share page for ${shareUrl} advertised no usable og:image`);
+      log.warn(`Share page on ${hostOf(shareUrl)} advertised no usable og:image`);
       return undefined;
     }
     return direct;
   } catch (err) {
     // An abort lands here too, which is the point: a slow third party must
     // cost this service one log line, never a hung capture path.
-    log.warn(`Could not resolve ${shareUrl}: ${(err as Error).message}`);
+    log.warn(`Could not resolve a share URL on ${hostOf(shareUrl)}: ${(err as Error).message}`);
     return undefined;
   } finally {
     clearTimeout(timer);
   }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 3;
+
+/** Only the host goes in logs: a share path is a bearer token for one guest's photo. */
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return '<unparseable>';
+  }
+}
+
+function safeUrl(raw: string, base: string): string | undefined {
+  try {
+    return new URL(raw, base).toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads at most MAX_BODY_BYTES, then cancels: a huge page is never buffered. */
+async function readCapped(res: Response): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_BODY_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES).toString('utf8');
 }

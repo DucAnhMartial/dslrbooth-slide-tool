@@ -11,6 +11,8 @@ import type { DisplaySnapshot } from '../types';
 import { resolveCaptions } from './resolveCaptions';
 
 const DEFAULT_POLL_INTERVAL_MS = 250;
+/** Far above any real room; bounds the snapshot fan-out a looping client could force. */
+const MAX_DISPLAY_CLIENTS = 50;
 
 /**
  * D-09's hero window: how long after a capture the guest who just shot owns
@@ -70,7 +72,9 @@ export class DisplayServer {
   }
 
   start(httpServer: http.Server): void {
-    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+    // Screens only listen; a 1 KB cap stops a peer from making ws buffer
+    // megabytes it will never read.
+    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 });
     this.wss = wss;
 
     httpServer.on('upgrade', (req, socket, head) => {
@@ -87,6 +91,13 @@ export class DisplayServer {
       if (!isWhitelisted(ip, this.displayWhitelist)) {
         logger.warn(`Blocked /display from non-whitelisted IP: ${ip}`);
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      if (this.clients.size >= MAX_DISPLAY_CLIENTS) {
+        logger.warn(`Refused /display from ${ip}: ${MAX_DISPLAY_CLIENTS} screens already connected`);
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }

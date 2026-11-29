@@ -1497,12 +1497,14 @@ a new value that must reach the guest's QR code, generated outside this
 service. This is tracked as WINDOWS ledger item 6 and is never to be
 silently closed.
 
-**No connection cap on `/display` — accepted, judged low risk.** Nothing
-in `src/display/displayServer.ts` limits how many WebSocket clients may
-hold an open `/display` connection simultaneously. Judged acceptable
-because, after D-09, the endpoint is now LAN-restricted by
-`DISPLAY_IP_WHITELIST` and in practice serves a handful of physical
-browsers in one room, not an internet-facing audience.
+**Connection and frame caps on `/display`.** At most 50 screens
+(`MAX_DISPLAY_CLIENTS` in `src/display/displayServer.ts`) may hold an open
+`/display` connection; the 51st upgrade is refused with a raw `503` and a
+`Refused /display from <ip>: 50 screens already connected` warning. A real
+room uses a handful, so seeing that line means a browser tab is
+reconnecting in a loop or something on the LAN is misbehaving — close
+stray tabs or find the peer by IP. Screens never send data, so any frame
+over 1 KB closes that socket with code `1009`.
 
 ## 10. The ingestion VIEW (`photobooth.registrations`)
 

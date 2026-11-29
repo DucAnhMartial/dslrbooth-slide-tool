@@ -87,6 +87,19 @@ function expectForbidden(res: request.Response): void {
   expect(res.body.error).toBe('Forbidden');
 }
 
+describe('isWhitelisted wildcard', () => {
+  it('matches only within the octet boundary', () => {
+    const wl = ['192.168.1.*'];
+    expect(isWhitelisted('192.168.1.7', wl)).toBe(true);
+    expect(isWhitelisted('192.168.10.7', wl)).toBe(false);
+    expect(isWhitelisted('192.168.150.2', wl)).toBe(false);
+    expect(isWhitelisted('10.0.0.5', ['10.0.0.*'])).toBe(true);
+    expect(isWhitelisted('10.0.0.5', ['10.0.0.5'])).toBe(true);
+    expect(isWhitelisted('10.0.0.6', ['10.0.0.5'])).toBe(false);
+    expect(isWhitelisted('1.2.3.4', [])).toBe(true);
+  });
+});
+
 describe('GET /display-screen — IP allow-list (D-09)', () => {
   it('refuses an address not on the list with the generic 403 body', async () => {
     const app = buildDisplayScreenAppWithFakeIp(['203.0.113.9'], '198.51.100.5');
@@ -270,6 +283,45 @@ describe('WS /display — IP allow-list before handshake (D-09/D-10)', () => {
     expect(second.data.queueLength).toBe(9);
 
     ws.close();
+    display.stop();
+    await closeServer(httpServer);
+  });
+});
+
+describe('WS /display — resource limits', () => {
+  async function startDisplay() {
+    const httpServer = http.createServer();
+    const display = new DisplayServer(makeMockQueue() as QueueService, makeMockAgent() as AgentServer, makeStore(), {
+      displayWhitelist: [],
+      pollIntervalMs: 10_000,
+    });
+    display.start(httpServer);
+    const port = await listen(httpServer);
+    return { httpServer, display, port };
+  }
+
+  it('closes a client that sends a frame larger than 1 KB (1009)', async () => {
+    const { httpServer, display, port } = await startDisplay();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/display`);
+    await new Promise((resolve) => ws.once('message', resolve));
+    const code = await new Promise<number>((resolve) => {
+      ws.once('close', (c) => resolve(c));
+      ws.send('x'.repeat(2048));
+    });
+    expect(code).toBe(1009);
+    display.stop();
+    await closeServer(httpServer);
+  });
+
+  it('refuses the upgrade with 503 once 50 screens are connected', async () => {
+    const { httpServer, display, port } = await startDisplay();
+    const clients = (display as unknown as { clients: Set<unknown> }).clients;
+    for (let i = 0; i < 50; i++) clients.add({ close: () => undefined });
+
+    const result = await attemptConnection(`ws://127.0.0.1:${port}/display`);
+    expect(result.opened).toBe(false);
+    expect(result.statusCode).toBe(503);
+
     display.stop();
     await closeServer(httpServer);
   });
