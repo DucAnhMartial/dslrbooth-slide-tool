@@ -21,7 +21,6 @@ function buildStore() {
     setBoothState: (state: string) => { booth = state; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     setBoothBusy: (jobId?: string | null) => { booth = 'BUSY'; currentJobId = jobId ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (jobId: string | null) => { currentJobId = jobId ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),
@@ -61,7 +60,8 @@ describe('QueueService — stale session_end before the bound session starts', (
     service.bindAnnouncement(() => {});
     const warnSpy = vi.spyOn(queueLogger, 'warn');
 
-    service.enqueueJob(JOB_ID);
+    service.start(); // production entry: the 250ms tick picks the queued job up
+    vi.advanceTimersByTime(250);
     vi.advanceTimersByTime(5_000);
     expect(store.getBoothAttempt()).toEqual({ attemptOpen: false, attemptNo: 0 });
 

@@ -2,7 +2,7 @@ import { getStore, LocalStore } from '../state/localStore';
 import type { AgentServer } from '../agent/agentServer';
 import { getConfig } from '../config';
 import type { EnvConfig } from '../types';
-import { labelLogger } from '../logging/logger';
+import logger, { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
 import { parseAllowedPhotoUrl, type PhotoUrlRejection } from '../photos/photoUrlPolicy';
 import { createPhotoAssetStore, PhotoAssetError, type PhotoAssetStore } from '../photos/photoAssetStore';
@@ -110,7 +110,7 @@ export class QueueService {
    * finalizePendingPrint(jobId, 'grace') and nothing else. Same discipline
    * every timer in this file follows: it must NEVER route through
    * handleStall()/requeueWithRetry()/requeueNoRetry()/failJob()/
-   * setBoothTimeout(), and must never write a stall_reason — stall_reason is
+   * a timeout reset, and must never write a stall_reason — stall_reason is
    * a closed, server-authored vocabulary (OPS-RUNBOOK §6) that must not gain
    * a value here.
    */
@@ -384,7 +384,8 @@ export class QueueService {
         this.startBusyTimer(survivorId, remainingMs);
         queueLogger.info(`Booth possibly live: keeping job ${survivorId} BUSY with ${Math.ceil(remainingMs / 1000)}s remaining`);
       } else {
-        this.store.setBoothTimeout('restart recovery: booth was BUSY at startup');
+        this.store.setBoothIdle();
+        logger.warn('Booth timeout reset: restart recovery: booth was BUSY at startup');
       }
     } else if (state === 'ANNOUNCING') {
       this.store.setBoothIdle();
@@ -456,8 +457,6 @@ export class QueueService {
     bindNotificationService(ns: { sendPhotoLink: (jid: string, url: string) => Promise<void> } | null): void {
       this.notificationService = ns;
     }
-
-  enqueueJob(_jobId: string): void { if (!this.running) this.tick(); }
 
   /**
    * D-02/D11-06: booth-release logic only. Job completion never happens
@@ -815,7 +814,7 @@ export class QueueService {
    * codebase uses.
    *
    * Never calls handleStall()/requeueWithRetry()/requeueNoRetry()/failJob()/
-   * setBoothTimeout() and never writes a stall_reason — the job this closes
+   * a timeout reset and never writes a stall_reason — the job this closes
    * is either genuinely finished or genuinely abandoned, and neither is a
    * stall.
    */
@@ -1325,7 +1324,7 @@ export class QueueService {
    * ordering-based discriminator may be reintroduced into this path.
    *
    * Like sweepPendingPrints(), this must never call handleStall(),
-   * requeueWithRetry(), requeueNoRetry(), failJob() or setBoothTimeout(): the
+   * requeueWithRetry(), requeueNoRetry(), failJob() or a timeout reset: the
    * outcome is nobody's fault, so it charges no retry and writes no
    * stall_reason (D-03, Phase 3 D-01/D-13).
    */
@@ -1492,7 +1491,8 @@ export class QueueService {
     this.clearBusyTimer();
     this.busyTimer = setTimeout(() => {
       this.busyTimer = null;
-      this.store.setBoothTimeout('session_ack timeout');
+      this.store.setBoothIdle();
+      logger.warn('Booth timeout reset: session_ack timeout');
       this.handleStall(jobId, 'session_ack_timeout');
       this.tick();
     }, timeoutMs);

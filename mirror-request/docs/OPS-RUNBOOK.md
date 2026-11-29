@@ -434,9 +434,9 @@ table (`id = 1`). It has three live states:
 - **BUSY** — a session has been dispatched to the Agent and is either
   awaiting acknowledgement or actively running.
 
-The type `BoothState` in `src/types.ts` declares a fourth value,
-`TIMEOUT_RESET`, which no code path in this service ever writes. It is
-dead by design — do not look for it in the database.
+These three are the whole `BoothState` type in `src/types.ts`. A timeout
+reset writes `IDLE` and logs `Booth timeout reset: <reason>`; there is no
+separate reset state in the database.
 
 ### The booth still has exactly these three states (Phase 11)
 

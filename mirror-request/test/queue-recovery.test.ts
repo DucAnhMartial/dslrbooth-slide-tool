@@ -7,6 +7,12 @@ import { LocalStore } from '../src/state/localStore';
 import { createPendingPrintRegistry } from './helpers/pendingPrintRegistry';
 import { QueueService } from '../src/queue/queueService';
 import { NO_PHOTO_SWEEP_STUB } from './helpers/noPhotoSweep';
+import logger from '../src/logging/logger';
+
+// A timeout reset is setBoothIdle() plus this one warning (root logger).
+function timeoutResets(warn: { mock: { calls: unknown[][] } }): number {
+  return warn.mock.calls.filter((c) => String(c[0]).startsWith('Booth timeout reset')).length;
+}
 
 // `booth_state` is a single global row (`CHECK (id = 1)`), shared across every
 // test file that uses the shared store singleton under parallel Vitest
@@ -133,13 +139,16 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
 describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCING reset', () => {
   const NOW = Date.UTC(2026, 7, 10, 12, 0, 0);
 
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('BUSY at 60s of a 300_000ms timeout with one in-flight row leaves the booth BUSY and re-arms the timer for exactly the 240_000ms remainder', () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
-    const setBoothTimeout = vi.fn();
+    const warn = vi.spyOn(logger, 'warn');
     const setBoothIdle = vi.fn();
     const requeueNoRetry = vi.fn();
     const requeueWithRetry = vi.fn().mockReturnValue({ retries: 1 });
@@ -148,7 +157,6 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       getBoothState: () => 'BUSY',
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: new Date(NOW - 60_000).toISOString() }),
       getInFlightJobs: () => [{ id: 'job-live' }],
-      setBoothTimeout,
       setBoothIdle,
       updateJobStatus: vi.fn(),
       getJobRegistration: () => undefined,
@@ -171,7 +179,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     queue.recover();
 
     // No reset call is made — the booth stays BUSY.
-    expect(setBoothTimeout).not.toHaveBeenCalled();
+    expect(timeoutResets(warn)).toBe(0);
     expect(setBoothIdle).not.toHaveBeenCalled();
     // The single in-flight row is the survivor — it is not swept.
     expect(requeueNoRetry).not.toHaveBeenCalled();
@@ -180,9 +188,9 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     // The re-armed busyTimer fires at exactly 240_000ms, not 300_000ms and
     // not immediately.
     vi.advanceTimersByTime(239_999);
-    expect(setBoothTimeout).not.toHaveBeenCalled();
+    expect(timeoutResets(warn)).toBe(0);
     vi.advanceTimersByTime(1);
-    expect(setBoothTimeout).toHaveBeenCalledTimes(1);
+    expect(timeoutResets(warn)).toBe(1);
   });
 
   it('sweeps only the older in-flight row, leaving the most recently dispatched one alone', () => {
@@ -195,7 +203,6 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: new Date(NOW - 60_000).toISOString() }),
       // dispatched_at DESC — job-live (most recent) first, job-old (earlier) second.
       getInFlightJobs: () => [{ id: 'job-live' }, { id: 'job-old' }],
-      setBoothTimeout: vi.fn(),
       setBoothIdle: vi.fn(),
       updateJobStatus: vi.fn(),
       getJobRegistration: () => undefined,
@@ -224,12 +231,11 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
-    const setBoothTimeout = vi.fn();
+    const warn = vi.spyOn(logger, 'warn');
     const store = {
       getBoothState: () => 'BUSY',
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: new Date(NOW - 60_000).toISOString() }),
       getInFlightJobs: () => [],
-      setBoothTimeout,
       setBoothIdle: vi.fn(),
       getJobRegistration: () => undefined,
       requeueWithRetry: vi.fn(),
@@ -249,21 +255,20 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     const queue = new QueueService(store, { SESSION_TIMEOUT_MS: 300_000, NEXT_GUEST_COUNTDOWN_MS: 7_000, SESSION_MAX_RETRIES: 2 });
     queue.recover();
 
-    expect(setBoothTimeout).toHaveBeenCalledTimes(1);
+    expect(timeoutResets(warn)).toBe(1);
   });
 
   it('ANNOUNCING resets to IDLE without a timeout warning, and still sweeps any in-flight orphan row', () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
-    const setBoothTimeout = vi.fn();
+    const warn = vi.spyOn(logger, 'warn');
     const setBoothIdle = vi.fn();
     const requeueNoRetry = vi.fn();
     const store = {
       getBoothState: () => 'ANNOUNCING',
       getBoothStateDetailed: () => ({ state: 'ANNOUNCING', updated_at: new Date(NOW - 3_000).toISOString() }),
       getInFlightJobs: () => [{ id: 'orphan-job' }],
-      setBoothTimeout,
       setBoothIdle,
       getJobRegistration: () => undefined,
       requeueNoRetry,
@@ -284,7 +289,7 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     queue.recover();
 
     expect(setBoothIdle).toHaveBeenCalledTimes(1);
-    expect(setBoothTimeout).not.toHaveBeenCalled();
+    expect(timeoutResets(warn)).toBe(0);
     expect(requeueNoRetry).toHaveBeenCalledWith('orphan-job');
   });
 
@@ -292,13 +297,12 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
-    const setBoothTimeout = vi.fn();
+    const warn = vi.spyOn(logger, 'warn');
     const requeueNoRetry = vi.fn();
     const store = {
       getBoothState: () => 'BUSY',
       getBoothStateDetailed: () => ({ state: 'BUSY', updated_at: 'not-a-real-timestamp' }),
       getInFlightJobs: () => [{ id: 'job-corrupt-age' }],
-      setBoothTimeout,
       setBoothIdle: vi.fn(),
       getJobRegistration: () => undefined,
       requeueNoRetry,
@@ -318,13 +322,16 @@ describe('QueueService.recover() — D-03 age-based BUSY survival, D-04 ANNOUNCI
     const queue = new QueueService(store, { SESSION_TIMEOUT_MS: 300_000, NEXT_GUEST_COUNTDOWN_MS: 7_000, SESSION_MAX_RETRIES: 2 });
     queue.recover();
 
-    expect(setBoothTimeout).toHaveBeenCalledTimes(1);
+    expect(timeoutResets(warn)).toBe(1);
     expect(requeueNoRetry).toHaveBeenCalledWith('job-corrupt-age');
   });
 });
 
 describe('QueueService config injection (D-13)', () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('announces for the injected countdown and times out at the injected SESSION_TIMEOUT_MS, with no environment variable involved', () => {
     vi.useFakeTimers();
@@ -346,8 +353,8 @@ describe('QueueService config injection (D-13)', () => {
         getNextQueuedJob: () => (booth === 'IDLE' ? job : undefined),
         setBoothState: (state: string) => { booth = state; },
         setBoothBusy: () => { booth = 'BUSY'; },
-        setBoothIdle: () => { booth = 'IDLE'; },
-        setBoothTimeout: () => { timeoutEvents.push('timeout'); booth = 'IDLE'; },
+        // Only the session timeout releases the booth in this walk.
+        setBoothIdle: () => { timeoutEvents.push('timeout'); booth = 'IDLE'; },
         updateJobStatus: () => {},
         getQueuePosition: () => 1,
         getQueueLength: () => 1,

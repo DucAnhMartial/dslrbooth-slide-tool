@@ -78,8 +78,8 @@ function at(i: number): number {
  * composite (the booth finished capturing) and, optionally, a photo link.
  */
 function seedPrint(store: LocalStore, jobId: string, resolvedAt: number, withPhotoUrl: boolean): void {
-  store.openPendingPrint({
-    jobId,
+  store.openOrOverwritePendingPrint({
+    attemptNo: 1, jobId,
     compositePath: `C:\\booth\\${jobId}.png`,
     openedAt: resolvedAt - 10,
     expiresAt: resolvedAt + 1_000,

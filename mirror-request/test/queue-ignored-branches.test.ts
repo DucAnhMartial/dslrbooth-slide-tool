@@ -74,7 +74,6 @@ function buildStore(opts: {
     setBoothState: (s: string) => { booth = s; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     setBoothBusy: (id?: string | null) => { booth = 'BUSY'; currentJobId = id ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: () => { booth = 'IDLE'; currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     getBoothCurrentJobId: () => currentJobId,
     setBoothCurrentJob: (id: string | null) => { currentJobId = id ?? undefined; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),

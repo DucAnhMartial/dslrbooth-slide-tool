@@ -128,8 +128,8 @@ function captureThroughUpload(
   });
   store.enqueueJob({ id: opts.jobId, queued_at: Date.now() });
   const compositePath = 'C:\\dslrBooth\\Prints\\20260812_143526_970.jpg';
-  store.openPendingPrint({
-    jobId: opts.jobId,
+  store.openOrOverwritePendingPrint({
+    attemptNo: 1, jobId: opts.jobId,
     compositePath,
     openedAt: Date.now() - 60_000,
     expiresAt: Date.now() + 60_000,

@@ -63,8 +63,8 @@ describe('STO-05: registration and queue_job are deleted in pairs', () => {
       queued_at: receivedAt,
     });
     store.enqueueNotification({ jobId: id, photoUrl: `https://cdn.example.invalid/${id}.jpg`, dueAt: NOW - 1000 });
-    store.openPendingPrint({
-      jobId: id,
+    store.openOrOverwritePendingPrint({
+      attemptNo: 1, jobId: id,
       compositePath: `/nonexistent/${id}.png`,
       openedAt: receivedAt,
       expiresAt: receivedAt + 1000,

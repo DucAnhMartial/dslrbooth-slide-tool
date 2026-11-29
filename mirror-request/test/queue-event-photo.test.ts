@@ -99,7 +99,6 @@ function buildStore(opts: {
     setBoothCurrentJob: (id: string | null) => { currentJobId = id ?? undefined; },
     setBoothBusy: (id?: string | null) => { currentJobId = id ?? undefined; attemptOpen = false; attemptNo = 0; },
     setBoothIdle: () => { currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
-    setBoothTimeout: () => { currentJobId = undefined; attemptOpen = false; attemptNo = 0; },
     getBoothAttempt: () => ({ attemptOpen, attemptNo }),
     openBoothAttempt: () => { attemptOpen = true; attemptNo += 1; return { attemptOpen, attemptNo }; },
     closeBoothAttempt: () => { attemptOpen = false; },

@@ -54,10 +54,6 @@ function buildStore(jobs: MockJob[]) {
       booth = 'IDLE';
       boundJobId = undefined;
     },
-    setBoothTimeout: () => {
-      booth = 'IDLE';
-      boundJobId = undefined;
-    },
     updateJobStatus,
     getQueuedGuestSummaries: () =>
       jobs.filter((j) => j.status === 'queued').map((j, i) => ({ jobId: j.id, name: `Guest ${j.id}`, position: i + 1 })),

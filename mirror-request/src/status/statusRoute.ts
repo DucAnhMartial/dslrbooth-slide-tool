@@ -143,12 +143,7 @@ export function createStatusRouter(
 
     const boothState = store.getBoothState();
     // D-05: when nothing can be dispatched, say so and suppress the estimate.
-    // NOTE: the TIMEOUT_RESET arm is currently unreachable in practice —
-    // LocalStore.setBoothTimeout() writes 'IDLE', not 'TIMEOUT_RESET'. Fixing
-    // that is a change to Phase 2's booth state machine and is out of Phase
-    // 5's bounds; the arm is written now so it becomes correct for free if
-    // Phase 2 ever starts persisting the state its own type already declares.
-    const boothPaused = !agent.isAgentOnline() || boothState === 'TIMEOUT_RESET';
+    const boothPaused = !agent.isAgentOnline();
 
     const announced = queue.getAnnouncement()?.jobId === jobId;
     const status = toGuestStatus({ jobStatus: job.status, announced, photoDelivery });

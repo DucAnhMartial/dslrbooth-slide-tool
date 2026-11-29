@@ -31,7 +31,6 @@ function buildStore(queued: Array<{ id: string }>) {
     setBoothState: (state: string) => { booth = state; },
     setBoothBusy: () => { booth = 'BUSY'; },
     setBoothIdle: () => { booth = 'IDLE'; },
-    setBoothTimeout: () => { booth = 'IDLE'; },
     updateJobStatus,
     getQueuedGuestSummaries: () =>
       queued.map((job, index) => ({ jobId: job.id, name: `Guest ${job.id}`, position: index + 1 })),
