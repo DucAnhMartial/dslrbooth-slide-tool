@@ -1597,6 +1597,8 @@ export class QueueService {
       }
       if (pending?.compositePath) {
         queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
+        // Idle booth: a walk-up under a stale jobId. Keep it for the slideshow.
+        if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);
         return;
       }
     }

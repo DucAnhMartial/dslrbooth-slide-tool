@@ -157,6 +157,17 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
     });
 
+    it('an unknown-stem upload on an idle booth is kept as a walk-in, never sent to a guest', () => {
+      store.setActiveEvent(store.createEvent({ name: 'Ev' }).id);
+      shootAndCloseNoPhoto(B, '20261129_100200_000');
+
+      upload(B, '20261129_090000_000', URL_STRANGER);
+      const photos = store.listEventPhotos(store.getActiveEventId() ?? '', { limit: 50, offset: 0 });
+      expect(photos.filter((p) => p.jobId.startsWith('WALKIN-'))).toHaveLength(1);
+      expect(sendPhotoLink).not.toHaveBeenCalled();
+      expect(store.getJob(B)?.status).toBe('no_photo');
+    });
+
     it('X3: a retake\'s discarded-attempt upload does not land in the new attempt\'s slot', () => {
       store.enqueueJob({ id: A, queued_at: Date.now() });
       store.setBoothBusy(A);
