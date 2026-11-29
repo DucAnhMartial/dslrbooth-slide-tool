@@ -199,6 +199,8 @@ export class QueueService {
   private captureCounts = new Map<string, number>();
   private busyNakCounts = new Map<string, number>();
   private dispatchHoldUntil = 0;
+  // D6 (audit 2026-11-29): the dslrBooth config fault holding dispatch, until a good ack.
+  private boothFault: { reason: string; since: number } | undefined;
   /**
    * AGT-09 reference point (18-07 / WR-01): the BOOTH-clock `timestamp` of the
    * session_start that opened the attempt currently being counted, or
@@ -881,6 +883,7 @@ export class QueueService {
       return;
     }
     if (ok) {
+      this.boothFault = undefined;
       this.sessionAcked(jobId);
     } else {
       // The Agent's reason used to go to DEBUG — a level this service does not
@@ -895,13 +898,21 @@ export class QueueService {
       this.store.recordAckError(jobId, reason);
       this.store.setBoothIdle();
       this.clearBusyTimer();
-      // The booth's own "not ready", the Agent's three "not now" refusals
+      // dslrBooth configuration faults no retry cures (app not listening, port
+      // answered by something else, wrong API password — audit 2026-11-29 D6):
+      // the guest stays queued and is never failed; dispatch is held and probed
+      // once a minute until an operator fixes the booth.
+      if (/ECONNREFUSED|Cannot GET \/api\/start|Incorrect password/i.test(reason)) {
+        this.captureCounts.delete(jobId);
+        this.store.requeueNoRetry(jobId);
+        this.boothFault = { reason, since: this.boothFault?.since ?? Date.now() };
+        this.dispatchHoldUntil = Date.now() + 60_000;
+        queueLogger.error(`Booth configuration fault, job ${jobId} kept queued and dispatch held 60000ms: ${reason}`);
+      // The booth's own "not ready" and the Agent's three "not now" refusals
       // (another start_session in flight; the WS changed while it waited; a
-      // walk-up session started meanwhile), and dslrBooth configuration faults
-      // no retry cures (app not listening, port answered by something else,
-      // wrong API password — audit 2026-11-29 D6): all are the booth's state,
-      // never the guest's, so none charges a retry.
-      if (/not on the start screen|start_session is already in progress|disconnected while waiting|local session started while waiting|ECONNREFUSED|Cannot GET \/api\/start|Incorrect password/i.test(reason)) {
+      // walk-up session started meanwhile): all are the booth's state, never
+      // the guest's, so none charges a retry.
+      } else if (/not on the start screen|start_session is already in progress|disconnected while waiting|local session started while waiting/i.test(reason)) {
         this.captureCounts.delete(jobId); // requeued or failed: either way this dispatch's shots are void
         const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
         if (count >= 8) {
@@ -1903,6 +1914,11 @@ export class QueueService {
 private clearBusyTimer(): void {
     if (this.busyTimer) clearTimeout(this.busyTimer);
     this.busyTimer = null;
+  }
+
+  /** D6: the dslrBooth config fault holding dispatch, for /health; undefined when none. */
+  getBoothFault(): { reason: string; since: number } | undefined {
+    return this.boothFault;
   }
 
   getQueuePosition(jobId: string): number | undefined {

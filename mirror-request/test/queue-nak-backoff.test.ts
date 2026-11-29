@@ -115,6 +115,20 @@ describe('QueueService busy booth NAK backoff', () => {
     }
   });
 
+  it('a config fault never fails the guest: the queue is held, the fault is exposed, a good ack clears it', () => {
+    const { store, service, jobId } = setup();
+    for (let i = 0; i < 12; i += 1) {
+      dispatch(store, jobId);
+      service.onAgentAck(jobId, false, 'Incorrect password');
+    }
+    expect(row(store, jobId)).toMatchObject({ status: 'queued', retries: 0 });
+    expect(service.getBoothFault()).toMatchObject({ reason: 'Incorrect password' });
+
+    dispatch(store, jobId);
+    service.onAgentAck(jobId, true);
+    expect(service.getBoothFault()).toBeUndefined();
+  });
+
   it('keeps other NAK reasons on the existing retry-charging path', () => {
     const { store, service, jobId } = setup();
     dispatch(store, jobId);
