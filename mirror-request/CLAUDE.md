@@ -19,5 +19,4 @@ See `.planning/PROJECT.md` for full context.
 - Packages: express, ws, better-sqlite3, winston, dotenv
 - Deployment: PM2 or Docker on server/cloud
 
-## Next step
-After repo init: `/gsd-discuss-phase 1` to plan Phase 1.
+Repo-wide conventions (xưng hô, quy trình, commit theo feature, test env pinning): see `../CLAUDE.md`.
