@@ -5,9 +5,12 @@
 pub mod agent;
 pub mod commands;
 pub mod config;
+pub mod config_store;
+pub mod desktop;
 pub mod display;
 pub mod dslrbooth;
 pub mod live_config;
+pub mod log_tail;
 pub mod logging;
 pub mod messages;
 pub mod outbox;

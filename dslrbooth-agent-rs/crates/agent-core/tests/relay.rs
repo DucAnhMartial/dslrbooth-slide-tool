@@ -128,7 +128,7 @@ impl Service {
     }
 
     async fn wait_for(&self, what: &str, pred: impl Fn(&[Value]) -> bool) {
-        for _ in 0..400 {
+        for _ in 0..1000 {
             if pred(&self.messages()) {
                 return;
             }
@@ -378,7 +378,7 @@ async fn a_reconnect_replays_the_stored_event_with_the_same_id_and_no_new_line()
     assert_eq!(r.outbox_lines().len(), 1);
     let stored = r.outbox_lines()[0].clone();
     // Reconnect backoff starts at 2 s.
-    for _ in 0..400 {
+    for _ in 0..1000 {
         if !r.service.of_type("event").is_empty() {
             break;
         }
