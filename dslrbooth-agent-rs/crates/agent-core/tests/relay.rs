@@ -169,6 +169,14 @@ struct Rig {
 }
 
 async fn rig_with(body: &'static str, tweak: impl FnOnce(&mut Config)) -> Rig {
+    rig_full(body, tweak, Duration::from_secs(60)).await
+}
+
+async fn rig_full(
+    body: &'static str,
+    tweak: impl FnOnce(&mut Config),
+    replay_interval: Duration,
+) -> Rig {
     let service = Service::start().await;
     let (booth_port, booth_calls) = booth(body).await;
     let dir = tempfile::tempdir().unwrap();
@@ -190,6 +198,7 @@ async fn rig_with(body: &'static str, tweak: impl FnOnce(&mut Config)) -> Rig {
         config,
         AgentOptions {
             reachability_interval: Duration::from_millis(50),
+            replay_interval,
             ..Default::default()
         },
     );
@@ -617,4 +626,45 @@ async fn message_bodies_and_secrets_never_reach_the_log() {
         "{text}"
     );
     assert!(!text.contains("SECRET"), "{text}");
+}
+
+#[tokio::test]
+async fn while_connected_unacked_events_are_replayed_periodically_and_stop_with_the_agent() {
+    let r = rig_full(OK, |_| {}, Duration::from_millis(300))
+        .await
+        .started()
+        .await;
+    r.trigger("event_type=printing").await;
+    r.service
+        .wait_for("a replay", |m| {
+            m.iter().filter(|m| m["type"] == "event").count() >= 2
+        })
+        .await;
+    let events = r.service.of_type("event");
+    assert_eq!(
+        events[0], events[1],
+        "the replay is the stored object, same event_id"
+    );
+    assert_eq!(r.outbox_lines().len(), 1);
+    r.agent.stop().await;
+    let after_stop = r.service.of_type("event").len();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(r.service.of_type("event").len(), after_stop);
+}
+
+#[tokio::test]
+async fn an_acked_event_is_not_replayed() {
+    let r = rig_full(OK, |_| {}, Duration::from_millis(300))
+        .await
+        .started()
+        .await;
+    r.trigger("event_type=printing").await;
+    r.service
+        .wait_for("event", |m| m.iter().any(|m| m["type"] == "event"))
+        .await;
+    let id = r.service.of_type("event")[0]["event_id"].clone();
+    r.service.send(json!({"type": "event_ack", "event_id": id}));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(r.service.of_type("event").len(), 1);
+    r.agent.stop().await;
 }

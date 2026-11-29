@@ -58,7 +58,10 @@ impl EventOutbox {
             .create(true)
             .append(true)
             .open(&self.path)?;
-        file.write_all(format!("{line}\n").as_bytes())
+        file.write_all(format!("{line}\n").as_bytes())?;
+        // Durable before the event goes on the wire: a power cut must not
+        // lose an event the server never acked.
+        file.sync_all()
     }
 
     pub fn append(&mut self, event: &Value) {

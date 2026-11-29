@@ -60,6 +60,9 @@ pub type LevelSetter = Box<dyn Fn(&str) + Send + Sync>;
 
 pub struct AgentOptions {
     pub reachability_interval: Duration,
+    /// How often unacked events are re-sent while connected (the server
+    /// dedupes by event_id).
+    pub replay_interval: Duration,
     /// Applies a server-pushed log level to the process logger.
     pub on_log_level: Option<LevelSetter>,
 }
@@ -68,6 +71,7 @@ impl Default for AgentOptions {
     fn default() -> Self {
         Self {
             reachability_interval: Duration::from_secs(10),
+            replay_interval: Duration::from_secs(60),
             on_log_level: None,
         }
     }
@@ -100,6 +104,9 @@ struct Inner {
     local_session_generation: AtomicU64,
     reachability_interval: Duration,
     reachability_task: Mutex<Option<JoinHandle<()>>>,
+    replay_interval: Duration,
+    replay_task: Mutex<Option<JoinHandle<()>>>,
+    self_ref: Weak<Inner>,
     status_tx: watch::Sender<AgentStatus>,
     lifecycle: tokio::sync::Mutex<()>,
 }
@@ -206,12 +213,21 @@ impl Inner {
                 lock(&self.state).socket_connected = connected;
                 self.connection_generation.fetch_add(1, Ordering::SeqCst);
                 self.notify();
+                self.stop_replay();
                 if connected {
                     self.ws.send(&config_request());
-                    let pending = lock(&self.outbox).pending();
-                    for event in pending {
-                        self.ws.send(&event);
-                    }
+                    self.replay_pending();
+                    let weak = self.self_ref.clone();
+                    let interval = self.replay_interval;
+                    *lock(&self.replay_task) = Some(tokio::spawn(async move {
+                        loop {
+                            tokio::time::sleep(interval).await;
+                            match weak.upgrade() {
+                                Some(inner) => inner.replay_pending(),
+                                None => return,
+                            }
+                        }
+                    }));
                 }
             }
             WsEvent::Message(msg) => {
@@ -228,6 +244,19 @@ impl Inner {
                     tokio::spawn(work);
                 }
             }
+        }
+    }
+
+    fn replay_pending(&self) {
+        let pending = lock(&self.outbox).pending();
+        for event in pending {
+            self.ws.send(&event);
+        }
+    }
+
+    fn stop_replay(&self) {
+        if let Some(task) = lock(&self.replay_task).take() {
+            task.abort();
         }
     }
 
@@ -339,6 +368,9 @@ impl Agent {
                 local_session_generation: AtomicU64::new(0),
                 reachability_interval: options.reachability_interval,
                 reachability_task: Mutex::new(None),
+                replay_interval: options.replay_interval,
+                replay_task: Mutex::new(None),
+                self_ref: weak.clone(),
                 status_tx: watch::channel(AgentStatus::idle()).0,
                 lifecycle: tokio::sync::Mutex::new(()),
                 config,
@@ -446,6 +478,7 @@ impl Agent {
             task.abort();
         }
         inner.ws.disconnect();
+        inner.stop_replay();
         inner.connection_generation.fetch_add(1, Ordering::SeqCst);
         close_display_window().await;
         let server = lock(&inner.trigger).take();

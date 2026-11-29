@@ -70,9 +70,11 @@ async fn a_plain_request_like_dslrbooth_sends_is_200_and_forwarded_with_its_para
         json!({"param1": "a b", "url": "http://x/p.jpg"})
     );
     assert_eq!(
-        logs.count(r#"Trigger received: file_upload {"param1":"a b","url":"http://x/p.jpg"}"#),
+        logs.count(r#"Trigger received: file_upload keys=["param1","url"]"#),
         1
     );
+    // Share URLs are guest capabilities: param values never reach the log.
+    assert!(!logs.text().contains("p.jpg") && !logs.text().contains("a b"));
     server.close().await;
 }
 
