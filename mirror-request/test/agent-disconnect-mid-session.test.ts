@@ -63,6 +63,20 @@ describe('QueueService.onAgentDisconnected — mid-session', () => {
     expect(store.getBoothCurrentJobId()).toBeUndefined();
   });
 
+  it('an outage that outlasts the session timeout requeues without charging a retry (D-01)', () => {
+    service.onAgentEvent('session_start', 'job-x', {});
+    online = false;
+    service.onAgentDisconnected();
+    vi.advanceTimersByTime(CONFIG.SESSION_TIMEOUT_MS);
+
+    const job = store.getJob('job-x')!;
+    expect(job.status).toBe('queued');
+    expect(job.retries).toBe(0);
+    expect(job.stall_reason ?? null).toBeNull();
+    expect(store.getBoothState()).toBe('IDLE');
+    expect(store.getBoothCurrentJobId()).toBeUndefined();
+  });
+
   it('before session_start still requeues without charging a retry', () => {
     online = false;
     service.onAgentDisconnected();

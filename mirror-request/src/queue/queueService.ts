@@ -1491,6 +1491,19 @@ export class QueueService {
     this.clearBusyTimer();
     this.busyTimer = setTimeout(() => {
       this.busyTimer = null;
+      // onAgentDisconnected() keeps a started session bound and leaves this
+      // timer running; if the Agent is still offline when it fires, that is a
+      // system-side fault (D-01): release and requeue for free, as a disconnect
+      // before session_start does. Before session_start the stall path is unchanged.
+      if (!this.isAgentOnlineCb() && this.store.getBoothAttempt().attemptNo >= 1) {
+        this.clearReleaseGraceTimer();
+        this.captureCounts.delete(jobId);
+        this.store.setBoothIdle();
+        this.store.requeueNoRetry(jobId);
+        queueLogger.warn(`Job ${jobId} requeued after the session timeout with the Agent still offline (no retry charged)`);
+        this.tick();
+        return;
+      }
       this.store.setBoothIdle();
       logger.warn('Booth timeout reset: session_ack timeout');
       this.handleStall(jobId, 'session_ack_timeout');
