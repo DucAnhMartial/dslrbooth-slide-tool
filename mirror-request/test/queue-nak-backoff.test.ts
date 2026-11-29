@@ -31,6 +31,12 @@ function setup(jobId = 'JOB-NAK') {
   return { store, service, sendCommand, jobId };
 }
 
+/** What dispatchJob() writes: an ack only applies to the bound, dispatched job. */
+function dispatch(store: LocalStore, jobId: string): void {
+  store.updateJobStatus(jobId, 'dispatched', 'dispatched_at', Date.now());
+  store.setBoothBusy(jobId);
+}
+
 function row(store: LocalStore, id: string): Record<string, unknown> {
   return (store as unknown as { db: { prepare: (sql: string) => { get: (value: string) => Record<string, unknown> } } }).db
     .prepare('SELECT * FROM queue_job WHERE id = ?').get(id);
@@ -63,12 +69,16 @@ describe('QueueService busy booth NAK backoff', () => {
 
   it('fails after eight consecutive busy refusals with the dedicated reason', () => {
     const { store, service, jobId } = setup();
-    for (let i = 0; i < 8; i += 1) service.onAgentAck(jobId, false, 'Not on the start screen');
+    for (let i = 0; i < 8; i += 1) {
+      dispatch(store, jobId);
+      service.onAgentAck(jobId, false, 'Not on the start screen');
+    }
     expect(row(store, jobId)).toMatchObject({ status: 'failed', retries: 0, stall_reason: 'booth_busy_timeout' });
   });
 
   it('keeps other NAK reasons on the existing retry-charging path', () => {
     const { store, service, jobId } = setup();
+    dispatch(store, jobId);
     service.onAgentAck(jobId, false, 'trigger port unavailable');
     expect(row(store, jobId)).toMatchObject({ status: 'queued', retries: 1 });
   });

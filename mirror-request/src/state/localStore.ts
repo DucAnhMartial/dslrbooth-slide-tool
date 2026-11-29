@@ -1376,7 +1376,7 @@ export class LocalStore {
   // line (getNextQueuedJob() orders by queued_at ASC).
   requeueWithRetry(jobId: string): { retries: number } {
     this.db.prepare(
-      "UPDATE queue_job SET status = 'queued', retries = retries + 1 WHERE id = ?"
+      "UPDATE queue_job SET status = 'queued', retries = retries + 1 WHERE id = ? AND status IN ('dispatched','in_progress')"
     ).run(jobId);
     const row = this.db.prepare('SELECT retries FROM queue_job WHERE id = ?').get(jobId) as { retries: number } | undefined;
     return { retries: row?.retries ?? 0 };
@@ -1394,12 +1394,14 @@ export class LocalStore {
   // different at the call site is what keeps the D-01 contrast visible in
   // the code.
   requeueNoRetry(jobId: string): void {
-    this.db.prepare("UPDATE queue_job SET status = 'queued' WHERE id = ?").run(jobId);
+    this.db.prepare("UPDATE queue_job SET status = 'queued' WHERE id = ? AND status IN ('dispatched','in_progress')").run(jobId);
   }
 
   failJob(jobId: string, stallReason: string): void {
     this.db.prepare(
-      "UPDATE queue_job SET status = 'failed', stall_reason = ? WHERE id = ?"
+      // 'queued' too: handleStall() fails a job right after requeueWithRetry()
+      // has put it back to queued. Terminal rows are never moved.
+      "UPDATE queue_job SET status = 'failed', stall_reason = ? WHERE id = ? AND status IN ('queued','dispatched','in_progress')"
     ).run(stallReason, jobId);
   }
 

@@ -47,7 +47,10 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
     // job-b: already requeued twice before this test begins (retries=2),
     // then put back in flight — arrives at recover() already at the retry
     // ceiling for SESSION_MAX_RETRIES=2.
+    // requeueWithRetry only moves an in-flight row, so dispatch before each.
+    store.updateJobStatus('job-b', 'dispatched', 'dispatched_at', 2_500);
     store.requeueWithRetry('job-b');
+    store.updateJobStatus('job-b', 'dispatched', 'dispatched_at', 2_500);
     store.requeueWithRetry('job-b');
     store.updateJobStatus('job-b', 'dispatched', 'dispatched_at', 2_500);
 

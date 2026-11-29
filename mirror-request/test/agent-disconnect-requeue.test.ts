@@ -20,6 +20,7 @@ type MockJob = { id: string; status: string; retries: number; queued_at: number 
 
 function buildStore(jobs: MockJob[]) {
   let booth = 'IDLE';
+  let boundJobId: string | undefined;
   const requeueWithRetry = vi.fn((id: string) => {
     const job = jobs.find((j) => j.id === id);
     if (job) {
@@ -45,21 +46,24 @@ function buildStore(jobs: MockJob[]) {
     setBoothState: (s: string) => {
       booth = s;
     },
-    setBoothBusy: () => {
+    setBoothBusy: (jobId?: string | null) => {
       booth = 'BUSY';
+      boundJobId = jobId ?? undefined;
     },
     setBoothIdle: () => {
       booth = 'IDLE';
+      boundJobId = undefined;
     },
     setBoothTimeout: () => {
       booth = 'IDLE';
+      boundJobId = undefined;
     },
     updateJobStatus,
     getQueuedGuestSummaries: () =>
       jobs.filter((j) => j.status === 'queued').map((j, i) => ({ jobId: j.id, name: `Guest ${j.id}`, position: i + 1 })),
     getQueueLength: () => jobs.filter((j) => j.status === 'queued').length,
     completeJob: () => false,
-    getBoothCurrentJobId: () => undefined,
+    getBoothCurrentJobId: () => boundJobId,
     // No session_start in these fixtures: dispatch-time shape (attempt 0).
     getBoothAttempt: () => ({ attemptOpen: false, attemptNo: 0 }),
     setBoothCurrentJob: () => {},
@@ -102,7 +106,10 @@ describe('LocalStore.requeueNoRetry — real SQL proof (D-01, D-12, Phase 2 D-06
   it('a job at retries=2 in status dispatched becomes queued after requeueNoRetry(), with retries unchanged and queued_at byte-identical', () => {
     const id = 'job-real-1';
     store.enqueueJob({ id, queued_at: 5000 });
+    // requeueWithRetry only moves an in-flight row, so dispatch before each.
+    store.updateJobStatus(id, 'dispatched', 'dispatched_at', Date.now());
     store.requeueWithRetry(id); // retries -> 1
+    store.updateJobStatus(id, 'dispatched', 'dispatched_at', Date.now());
     store.requeueWithRetry(id); // retries -> 2
     store.updateJobStatus(id, 'dispatched', 'dispatched_at', Date.now());
 
@@ -221,7 +228,7 @@ describe('QueueService.onAgentDisconnected — mutual exclusion with the busyTim
   it('AGT-03 regression: a positive ack still moves the job to in_progress with the booth left BUSY, untouched by the disconnect path', () => {
     const ackJobs: MockJob[] = [{ id: 'job-ack', status: 'dispatched', retries: 0, queued_at: 1000 }];
     const ackHarness = buildStore(ackJobs);
-    ackHarness.store.setBoothBusy();
+    ackHarness.store.setBoothBusy('job-ack');
     const ackService = new QueueService(ackHarness.store, CONFIG);
 
     ackService.onAgentAck('job-ack', true);
@@ -238,7 +245,7 @@ describe('QueueService.onAgentDisconnected — mutual exclusion with the busyTim
     // Two separate harnesses, one per failure mode.
     const nakJobs: MockJob[] = [{ id: 'job-nak', status: 'dispatched', retries: 0, queued_at: 1000 }];
     const nakHarness = buildStore(nakJobs);
-    nakHarness.store.setBoothBusy();
+    nakHarness.store.setBoothBusy('job-nak');
     const nakService = new QueueService(nakHarness.store, CONFIG);
     nakService.bindIsAgentOnline(() => false); // isolates the assertion from tick()'s re-announce
 

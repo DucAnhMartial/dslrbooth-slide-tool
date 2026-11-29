@@ -858,6 +858,19 @@ export class QueueService {
   }
 
   onAgentAck(jobId: string, ok: boolean, errorMessage?: string): void {
+    // Same guard as onCommandWriteFailed(): the Agent replays acks after a
+    // reconnect, and one for a dispatch that has since been requeued,
+    // re-dispatched or finished must not release or bind the booth.
+    const job = this.store.getJob(jobId);
+    const boundJobId = this.store.getBoothCurrentJobId();
+    const applies = job !== undefined && boundJobId === jobId
+      && (job.status === 'dispatched' || (ok && job.status === 'in_progress'));
+    if (!applies) {
+      queueLogger.warn(
+        `Agent ${ok ? 'ack' : 'NAK'} for job ${jobId} arrived late and no longer applies (status=${job?.status ?? 'unknown'}, booth bound to ${boundJobId ?? 'nothing'})`,
+      );
+      return;
+    }
     if (ok) {
       this.sessionAcked(jobId);
     } else {
