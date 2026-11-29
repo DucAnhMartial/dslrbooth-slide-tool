@@ -293,7 +293,7 @@ Other webhook-related variables (optional, have working defaults):
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEBHOOK_TIMESTAMP_SKEW_MS` | `300000` (5 min) | Timestamp freshness window, symmetric (past and future) |
-| `REGISTRATION_DEDUP_WINDOW_MS` | `300000` (5 min) | Time window for the id/email/phone duplicate-registration check |
+| `REGISTRATION_DEDUP_WINDOW_MS` | `300000` (5 min) | Time window for the id duplicate-registration check on `POST /on-register` (email/phone no longer dedupe, audit 2026-11-29 K13) |
 
 Queue and booth timing variables added in Phase 2 (optional, have working
 defaults — none of them is required, and no production deploy needs to set

@@ -1078,22 +1078,12 @@ export class LocalStore {
     this.db.prepare('UPDATE registration SET raw_payload = ? WHERE id = ?').run(json, id);
   }
 
-  // dedup: same id, or same non-empty email/phone, seen inside the window
-  findDuplicateRegistration(args: { id: string; email: string; phone: string; windowStartMs: number }): { id: string } | undefined {
-    const byId = this.db
+  // dedup: same id seen inside the window. Never by email/phone: two tickets
+  // bought with one email are two guests (audit 2026-11-29 K13/D8).
+  findDuplicateRegistration(args: { id: string; windowStartMs: number }): { id: string } | undefined {
+    return this.db
       .prepare('SELECT id FROM registration WHERE id = ? AND received_at >= ?')
       .get(args.id, args.windowStartMs) as { id: string } | undefined;
-    if (byId) return byId;
-
-    return this.db
-      .prepare(
-        `SELECT id FROM registration
-         WHERE received_at >= ?
-           AND ((? <> '' AND email = ?)
-             OR (? <> '' AND phone = ?))
-         ORDER BY received_at ASC LIMIT 1`
-      )
-      .get(args.windowStartMs, args.email, args.email, args.phone, args.phone) as { id: string } | undefined;
   }
 
   // queue
