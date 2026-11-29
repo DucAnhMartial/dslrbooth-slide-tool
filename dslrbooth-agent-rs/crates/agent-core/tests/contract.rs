@@ -73,6 +73,6 @@ fn nak_strings_take_the_servers_no_retry_path_exactly_as_the_ts_agent_does() {
     assert!(re.is_match(NAK_BUSY));
     assert!(re.is_match(NAK_INACTIVE));
     assert!(re.is_match("Booth is NOT ON THE START SCREEN"));
-    // The local-session NAK is a stall on the server, as with the TS Agent.
-    assert!(!re.is_match(NAK_LOCAL_SESSION));
+    // A walk-up session is the booth's state, not the guest's: no retry charged (server K9).
+    assert!(re.is_match(NAK_LOCAL_SESSION));
 }
