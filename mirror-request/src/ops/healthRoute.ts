@@ -91,7 +91,9 @@ export interface HealthDeps {
     countFailedJobs(fromMs: number, toMs: number): number;
     countSessionsWithoutProcessingStart(fromMs: number, toMs: number): number;
   } & PhotoStreakStore;
-  agent: { isAgentOnline(): boolean };
+  // getRefusedConnections is optional only so hand-built fixtures without it
+  // still run; AgentServer always has it.
+  agent: { isAgentOnline(): boolean; getRefusedConnections?(): { count: number; lastAt: number | null } };
   // Every key arrives through here and never through getConfig(): this file has
   // never read configuration directly, which is what lets every test build a
   // complete one without touching a real .env.
@@ -269,6 +271,17 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     warnings.push(
       `The booth has held job ${inFlight.id} in "${inFlight.status}" for ${heldSec}s — ` +
         `far longer than a session takes. The queue is not advancing behind it.`,
+    );
+  }
+
+  // K6: a refused Agent connection means a second Agent on the same token (or
+  // a reconnect that raced a half-open socket). Reported while recent, so a
+  // one-off blip clears itself instead of keeping the page red until restart.
+  const refused = deps.agent.getRefusedConnections?.();
+  if (refused && refused.lastAt !== null && nowMs - refused.lastAt < 15 * 60_000) {
+    warnings.push(
+      `${refused.count} Agent connection(s) were refused since start because another Agent was live on the ` +
+        'same AGENT_WS_TOKEN (last one under 15 minutes ago). Two booths must not share one token.',
     );
   }
 

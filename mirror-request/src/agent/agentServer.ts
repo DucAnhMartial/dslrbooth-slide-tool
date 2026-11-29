@@ -59,6 +59,7 @@ export class AgentServer {
   private replayPurgeTimer: NodeJS.Timeout | null = null;
   private config = getConfig();
   private connSeq = 0;
+  private refused: { count: number; lastAt: number | null } = { count: 0, lastAt: null };
   private heartbeatIntervalMs: number;
   private heartbeatTimeoutMs: number;
   private replayPurgeIntervalMs: number;
@@ -156,6 +157,16 @@ export class AgentServer {
       // production. OPS-RUNBOOK.md §7 describes the old id format and needs
       // updating for this change — done by plan 05-05.
       const id = `agent-${Date.now()}-${++this.connSeq}`.replace(/(\d)(?=\d)/g, '$1x');
+      if (this.agentConn && Date.now() - this.agentConn.lastHeartbeat <= this.heartbeatTimeoutMs) {
+        // K6: the live Agent is still answering, so this is a second booth on
+        // the same token (or a reconnect racing a half-open socket, which the
+        // watchdog frees within heartbeatTimeoutMs). Last-wins made two Agents
+        // kick each other forever and pour both booths into one booth_state.
+        this.refused = { count: this.refused.count + 1, lastAt: Date.now() };
+        logger.warn(`Agent WS refused: ${id} while ${this.agentConn.id} is live (heartbeat fresh); a second Agent shares AGENT_WS_TOKEN?`);
+        ws.close(4009, 'another agent is connected');
+        return;
+      }
       if (this.agentConn) {
         const displacedId = this.agentConn.id;
         logger.warn(`Agent WS replaced: ${displacedId} displaced by ${id}`);
@@ -260,6 +271,11 @@ export class AgentServer {
 
   isAgentOnline(): boolean {
     return this.agentConn !== null && this.agentConn.online;
+  }
+
+  /** K6: connections refused because a live Agent held the slot (for /health). */
+  getRefusedConnections(): { count: number; lastAt: number | null } {
+    return { ...this.refused };
   }
 
   getAgentStatus(): { online: boolean; lastHeartbeat: number | null } {

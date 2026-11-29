@@ -530,3 +530,22 @@ describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
     expect(res.body.warnings).toHaveLength(3);
   });
 });
+
+describe('K6: refused second Agent connections on /health', () => {
+  const NOW = 1_800_000_000_000;
+  const agent = (count: number, lastAt: number | null) => ({
+    isAgentOnline: () => true,
+    getRefusedConnections: () => ({ count, lastAt }),
+  });
+
+  it('warns with the count while the last refusal is under 15 minutes old', () => {
+    const report = buildHealthReport(makeDeps({ now: () => NOW, agent: agent(3, NOW - 60_000) }));
+    expect(report.status).toBe('degraded');
+    expect(report.warnings).toEqual([expect.stringMatching(/^3 Agent connection\(s\) were refused/)]);
+  });
+
+  it('is quiet once the last refusal is older, or when nothing was refused', () => {
+    expect(buildHealthReport(makeDeps({ now: () => NOW, agent: agent(3, NOW - 16 * 60_000) })).warnings).toEqual([]);
+    expect(buildHealthReport(makeDeps({ now: () => NOW, agent: agent(0, null) })).warnings).toEqual([]);
+  });
+});
