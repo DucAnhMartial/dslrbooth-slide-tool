@@ -107,7 +107,7 @@ async fn dslrbooth_event(
     if let Some(event_type) = event_type.filter(|t| !t.is_empty()) {
         // Keys only: values carry share URLs, which are guest capabilities.
         let keys = Value::from(params.keys().cloned().collect::<Vec<_>>());
-        info!("Trigger received: {event_type} keys={keys}");
+        info!("Trigger received: {event_type} {keys}");
         (state.on_event)(event_type, params);
     }
     text(StatusCode::OK)
