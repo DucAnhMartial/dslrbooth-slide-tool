@@ -343,14 +343,17 @@ nên một cảnh báo đứng yên không báo lại mỗi 5 phút; trạng th�
 Thêm vào crontab của user chạy service (`crontab -e`), sửa đường dẫn cho đúng host:
 
 ```
+PATH=/usr/local/bin:/usr/bin:/bin
 */5 * * * * /opt/mirror_request_dslrobooth/mirror-request/scripts/healthAlert.sh >> /opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log 2>&1
 ```
 
 Script đọc `ALERT_WEBHOOK_URL`, `PORT` và `HEALTHCHECK_PING_URL` từ môi trường,
-không có thì từ `mirror-request/.env`. Cần `curl` và `node`.
+không có thì từ `mirror-request/.env`. Cần `curl` và `node`; script tự thêm
+`/usr/local/bin` vào `PATH` (cron chỉ có `/usr/bin:/bin`), không thấy `node` thì
+ghi lỗi ra stderr và thoát mã 2, **không** ping.
 
 `HEALTHCHECK_PING_URL` (tuỳ chọn, chỉ script này đọc): đặt thì mỗi lần `/health`
-trả lời, script `curl` URL này — một "dead-man's switch" ngoài máy (ví dụ
+trả lời bằng một báo cáo đọc được (`ok`/`degraded`; trả rác thì không), script `curl` URL này — một "dead-man's switch" ngoài máy (ví dụ
 healthchecks.io, lịch 5 phút) sẽ báo khi **ping ngừng**: host chết, cron hỏng,
 hay chính script hỏng, những thứ script không tự báo được. `health-alert.log`
 cũng nên thêm vào snippet logrotate dưới đây.
@@ -708,6 +711,11 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
    Câu lệnh chọn đúng tập mà cổng đang giữ (đã chạy thử trên store tạm), không xoá dòng nào;
    `changes()` phải bằng con số `/health` báo. Chạy khi **đã có sự kiện đang phát** — không có sự kiện
    thì câu lệnh không chạm dòng nào.
+6. **Sàn của lần đối soát 24 h** (D4): store seed trước khi có khoá `registrations_floor` thì
+   không có sàn. Không cần làm tay: lần start đầu sau khi deploy, poller tự đặt
+   `registrations_floor` = con trỏ hiện tại, nên lần đối soát đầu **không** nạp lại 24 h lịch sử
+   mà lần seed đã cố ý bỏ qua. Kiểm tra: `sqlite3 data/extension-service.sqlite "SELECT * FROM db_poll_cursor"`
+   phải có dòng `registrations_floor`.
 
 ---
 

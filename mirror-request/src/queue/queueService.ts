@@ -1588,8 +1588,13 @@ export class QueueService {
     const uploadPath = extractCompositePath('file_upload', payload);
     const uploadStem = /\\Prints\\/i.test(uploadPath) ? compositeStem(uploadPath) : undefined;
     if (uploadStem !== undefined && uploadStem !== compositeStem(pending?.compositePath ?? '')) {
-      const owner = this.store.findPendingPrintsByComposite(uploadStem)
-        .find((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
+      const owners = this.store.findPendingPrintsByComposite(uploadStem)
+        .filter((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
+      if (owners.length > 1) {
+        queueLogger.warn(`Print upload stamped ${jobId} refused: composite ${uploadPath} matches ${owners.length} slots (${owners.map((s) => s.jobId).join(', ')})`);
+        return;
+      }
+      const owner = owners[0];
       if (owner) {
         queueLogger.warn(`Print upload stamped ${jobId} belongs to ${owner.jobId} by composite ${uploadPath}; attributing it there`);
         this.onFileUpload(owner.jobId, payload);
@@ -1597,6 +1602,8 @@ export class QueueService {
       }
       if (pending?.compositePath) {
         queueLogger.warn(`Print upload for ${jobId} refused: composite ${uploadPath} is not this slot's ${pending.compositePath}`);
+        // Idle booth: a walk-up under a stale jobId. Keep it for the slideshow.
+        if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);
         return;
       }
     }
@@ -1625,7 +1632,11 @@ export class QueueService {
     // a photo_url already — a double delivery / replay of the upload the
     // finalize gate already sent, which closes today's silent fall-through
     // branch (WINDOWS-style) by logging instead of silently doing nothing.
-    const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl);
+    // A \Prints\ stem equal to this slot's composite proves the upload is this
+    // guest's own, so a seal (which only guards stemless uploads) yields.
+    const stemVerified = uploadStem !== undefined && pending.compositePath !== ''
+      && uploadStem === compositeStem(pending.compositePath);
+    const wrote = this.store.setPendingPrintPhotoUrl(jobId, photoUrl, stemVerified);
     if (!wrote && pending.approvedBy === 'sealed') {
       queueLogger.warn(`Print upload for ${jobId} refused: its late delivery was sealed when a walk-up session started under its jobId`);
       if (this.store.getBoothCurrentJobId() === undefined) this.recordWalkInPhoto(photoUrl);

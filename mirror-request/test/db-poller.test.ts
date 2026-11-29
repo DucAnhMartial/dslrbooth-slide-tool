@@ -435,6 +435,8 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
   const dbConfig = { host: 'h', port: 3306, database: 'd', user: 'u', password: 'pw' };
   const CURSOR = '2026-08-11 10:00:00.000000';
+  // Older than every window, so these cases test the windows alone.
+  const OLD_FLOOR = '2026-01-01 00:00:00.000000';
   const row = (id: string, registered_at: string) => ({ id, name: `Guest ${id}`, email: '', phone: '', mode: 'print', registered_at });
 
   beforeEach(() => {
@@ -458,6 +460,7 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
 
   it('a row that appears late, 5 minutes under the cursor, is ingested and the cursor does not move back', async () => {
     store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', OLD_FLOOR);
     const overlapParams: unknown[][] = [];
     queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
       if (/SELECT id, name/.test(sql) && /registered_at <= \?/.test(sql)) {
@@ -477,6 +480,7 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
 
   it('source rows of the last 24 h missing from processed_id are ingested, counted in getStatus() and logged', async () => {
     store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', OLD_FLOOR);
     store.markProcessed('seen-1');
     const reconcileParams: unknown[][] = [];
     queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
@@ -500,6 +504,7 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
   it('the reconciliation runs hourly, not daily', async () => {
     vi.useFakeTimers();
     store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', OLD_FLOOR);
     let reconciles = 0;
     queryMock.mockImplementation(async (_q: unknown, params: unknown[]) => {
       if (params[0] === '2026-08-10 10:00:00') reconciles += 1;
@@ -511,6 +516,30 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
     expect(reconciles).toBe(1);
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(reconciles).toBe(2);
+    poller.stop();
+    vi.useRealTimers();
+  });
+
+  it('a failing re-read does not stall forward ingest, and the 24 h query is not retried every cycle', async () => {
+    vi.useFakeTimers();
+    store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', OLD_FLOOR);
+    let reconciles = 0;
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/registered_at <= \?/.test(sql)) {
+        if (String(params[0]).startsWith('2026-08-10')) reconciles += 1;
+        throw new Error('Query inactivity timeout');
+      }
+      return [[row('new-1', '2026-08-11 10:01:00.000000')]];
+    });
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getRegistration('new-1')).toBeDefined();
+    expect(store.getCursor('registrations')).toBe('2026-08-11 10:01:00.000000');
+    expect(poller.getStatus().consecutiveFailures).toBe(0);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reconciles).toBe(1);
     poller.stop();
     vi.useRealTimers();
   });
@@ -528,6 +557,21 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
     poller.start();
     await vi.waitFor(() => expect(lowerBounds).toHaveLength(2));
     expect(lowerBounds).toEqual(['2026-08-11 09:58:00.000000', '2026-08-11 09:58:00.000000']);
+    poller.stop();
+  });
+
+  it('a DB with a cursor but no floor (deployed before the seed wrote one) gets floor = cursor on start, so the first reconcile ingests no old history', async () => {
+    store.setCursor('registrations', CURSOR);
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/registered_at <= \?/.test(sql) && params[0] !== CURSOR) return [[row('old-1', '2026-08-10 13:00:00.000000')]];
+      return [[]];
+    });
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    expect(store.getCursor('registrations_floor')).toBe(CURSOR);
+    await vi.waitFor(() => expect(poller.getStatus().lastSuccessAt).not.toBeNull());
+    expect(store.getRegistration('old-1')).toBeUndefined();
     poller.stop();
   });
 });

@@ -82,6 +82,16 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${A} refused`))).toBe(true);
     });
+
+    it('the seal does not refuse A\'s own late upload when its Prints stem is A\'s composite', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      service.onAgentEvent('session_start', A, {});
+
+      service.onAgentEvent('file_upload', A, { param1: `${PRINTS}20261129_100000_000_1x.jpg`, param2: URL_A, param3: 'print' });
+
+      expect(store.getJob(A)?.status).toBe('completed');
+      expect(sendPhotoLink).toHaveBeenCalledWith(A, URL_A);
+    });
   });
 
   describe('D7: the finalize gate is atomic outside the event transaction', () => {
@@ -145,6 +155,37 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(store.getPendingPrint(B)?.photoUrl).toBeUndefined();
       expect(sendPhotoLink).not.toHaveBeenCalled();
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
+    });
+
+    it('two other slots holding the same stem: refused with a warn, delivered to neither', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      const C = 'ATTRIB-C';
+      store.openOrOverwritePendingPrint({ jobId: C, compositePath: `${PRINTS}20261129_100000_000.jpg`, attemptNo: 1, openedAt: Date.now(), expiresAt: Date.now() + 60_000 });
+      dispatchBWithSlot();
+      const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+      upload(B, '20261129_100000_000', URL_A);
+      expect(sendPhotoLink).not.toHaveBeenCalled();
+      expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
+      expect(store.getPendingPrint(C)?.photoUrl).toBeUndefined();
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('matches 2 slots'))).toBe(true);
+    });
+
+    it('a slot opened more than an hour ago is not a stem owner', () => {
+      const old = Date.now() - 2 * 60 * 60_000;
+      store.openOrOverwritePendingPrint({ jobId: A, compositePath: `${PRINTS}20261129_080000_000.jpg`, attemptNo: 1, openedAt: old, expiresAt: old + 60_000 });
+      expect(store.findPendingPrintsByComposite('20261129_080000_000')).toEqual([]);
+    });
+
+    it('an unknown-stem upload on an idle booth is kept as a walk-in, never sent to a guest', () => {
+      store.setActiveEvent(store.createEvent({ name: 'Ev' }).id);
+      shootAndCloseNoPhoto(B, '20261129_100200_000');
+
+      upload(B, '20261129_090000_000', URL_STRANGER);
+      const photos = store.listEventPhotos(store.getActiveEventId() ?? '', { limit: 50, offset: 0 });
+      expect(photos.filter((p) => p.jobId.startsWith('WALKIN-'))).toHaveLength(1);
+      expect(sendPhotoLink).not.toHaveBeenCalled();
+      expect(store.getJob(B)?.status).toBe('no_photo');
     });
 
     it('X3: a retake\'s discarded-attempt upload does not land in the new attempt\'s slot', () => {
