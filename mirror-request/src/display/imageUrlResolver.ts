@@ -154,7 +154,7 @@ export async function resolveDirectImageUrl(
   opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<string | undefined> {
   if (!isFetchableShareUrl(shareUrl)) {
-    log.warn(`Refusing to resolve a share URL this service will not fetch: ${shareUrl}`);
+    log.warn(`Refusing to resolve a share URL this service will not fetch (host ${hostOf(shareUrl)})`);
     return undefined;
   }
 
@@ -172,7 +172,7 @@ export async function resolveDirectImageUrl(
       await res.body?.cancel().catch(() => undefined);
       const next = location ? safeUrl(location, target) : undefined;
       if (!next || hop >= MAX_REDIRECTS || !isFetchableShareUrl(next)) {
-        log.warn(`Share page for ${shareUrl} redirected somewhere this service will not follow`);
+        log.warn(`Share page on ${hostOf(shareUrl)} redirected somewhere this service will not follow`);
         return undefined;
       }
       target = next;
@@ -180,19 +180,19 @@ export async function resolveDirectImageUrl(
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      log.warn(`Share page for ${shareUrl} answered ${res.status}; no direct image URL`);
+      log.warn(`Share page on ${hostOf(shareUrl)} answered ${res.status}; no direct image URL`);
       return undefined;
     }
     const direct = extractDirectImageUrl(await readCapped(res));
     if (!direct) {
-      log.warn(`Share page for ${shareUrl} advertised no usable og:image`);
+      log.warn(`Share page on ${hostOf(shareUrl)} advertised no usable og:image`);
       return undefined;
     }
     return direct;
   } catch (err) {
     // An abort lands here too, which is the point: a slow third party must
     // cost this service one log line, never a hung capture path.
-    log.warn(`Could not resolve ${shareUrl}: ${(err as Error).message}`);
+    log.warn(`Could not resolve a share URL on ${hostOf(shareUrl)}: ${(err as Error).message}`);
     return undefined;
   } finally {
     clearTimeout(timer);
@@ -201,6 +201,15 @@ export async function resolveDirectImageUrl(
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
+
+/** Only the host goes in logs: a share path is a bearer token for one guest's photo. */
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return '<unparseable>';
+  }
+}
 
 function safeUrl(raw: string, base: string): string | undefined {
   try {

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import logger from '../src/logging/logger';
 import { extractDirectImageUrl, isFetchableShareUrl, resolveDirectImageUrl } from '../src/display/imageUrlResolver';
 
 // ---------------------------------------------------------------------------
@@ -196,5 +197,35 @@ describe('resolveDirectImageUrl — redirects and body size', () => {
     );
     // 256 KB cap plus at most a little stream read-ahead.
     expect(pulled).toBeLessThanOrEqual(512 * 1024);
+  });
+});
+
+describe('resolveDirectImageUrl — logs name the host, never the share path', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps the photo token out of every warning', async () => {
+    const warned: string[] = [];
+    // labelLogger() children resolve their level methods through this logger.
+    vi.spyOn(logger, 'warn').mockImplementation(((message: string) => {
+      warned.push(String(message));
+      return logger;
+    }) as never);
+    const url = 'https://share.example/i/SECRETTOKEN';
+    const answers: Array<() => Promise<Response>> = [
+      async () => new Response('nope', { status: 404 }),
+      async () => new Response('<html></html>', { status: 200 }),
+      async () => new Response(null, { status: 302, headers: { location: 'http://10.0.0.1/' } }),
+      async () => {
+        throw new Error('network down');
+      },
+    ];
+    for (const answer of answers) {
+      await resolveDirectImageUrl(url, { fetchImpl: answer as never });
+    }
+    await resolveDirectImageUrl('http://127.0.0.1/i/SECRETTOKEN');
+
+    expect(warned).toHaveLength(5);
+    for (const line of warned) expect(line).not.toContain('SECRETTOKEN');
+    expect(warned[0]).toContain('share.example');
   });
 });
