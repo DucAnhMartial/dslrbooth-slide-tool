@@ -887,6 +887,7 @@ export class QueueService {
       this.store.setBoothIdle();
       this.clearBusyTimer();
       if (/not on the start screen/i.test(reason)) {
+        this.captureCounts.delete(jobId); // requeued or failed: either way this dispatch's shots are void
         const count = (this.busyNakCounts.get(jobId) ?? 0) + 1;
         if (count >= 8) {
           this.store.failJob(jobId, 'booth_busy_timeout');
@@ -949,6 +950,7 @@ export class QueueService {
     this.clearReleaseGraceTimer();
     this.store.setBoothIdle();
     for (const job of this.store.getInFlightJobs()) {
+      this.captureCounts.delete(job.id);
       this.store.requeueNoRetry(job.id);
       queueLogger.warn(`Job ${job.id} requeued after Agent disconnect (no retry charged)`);
     }
@@ -1456,6 +1458,7 @@ export class QueueService {
     }
     this.clearBusyTimer();
     queueLogger.warn(`Dispatch for job ${jobId} failed: socket write error (${err.message}); requeued with no retry charged`);
+    this.captureCounts.delete(jobId);
     this.store.requeueNoRetry(jobId);
     this.store.setBoothIdle();
     this.tick();
