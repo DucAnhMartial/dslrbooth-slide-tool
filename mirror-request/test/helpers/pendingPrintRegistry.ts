@@ -71,6 +71,7 @@ export interface PendingPrintRegistry {
   getPendingPrint(jobId: string): PendingPrintRow | undefined;
   setPendingPrintPhotoUrl(jobId: string, photoUrl: string): boolean;
   sealPendingPrint(jobId: string): boolean;
+  inTransaction<T>(fn: () => T): T;
   markPendingPrintFinalized(jobId: string, approvedBy: ApprovalDoor, approvedAt: number): {
     matched: boolean; photoUrl: string | undefined; attemptNo: number | undefined;
   };
@@ -127,6 +128,9 @@ export function createPendingPrintRegistry(seed: PendingPrintRow[] = []): {
       row.photoUrl = photoUrl;
       return true;
     },
+    // finalizePendingPrint() wraps its writes in one; a mock has no rollback,
+    // so atomicity itself is pinned against a real store (queue-photo-attribution).
+    inTransaction: (fn) => fn(),
     sealPendingPrint(jobId) {
       const row = rows.get(jobId);
       if (!row || row.status !== 'resolved' || row.photoUrl !== undefined || row.approvedBy === 'sealed') return false;

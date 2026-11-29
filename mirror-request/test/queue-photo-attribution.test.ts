@@ -84,6 +84,23 @@ describe('photo attribution guards (real LocalStore)', () => {
     });
   });
 
+  describe('D7: the finalize gate is atomic outside the event transaction', () => {
+    it('a throw mid-finalize through the operator door leaves no partial write', () => {
+      store.enqueueJob({ id: A, queued_at: Date.now() });
+      store.setBoothBusy(A);
+      service.onAgentEvent('session_start', A, {});
+      service.onAgentEvent('processing_start', A, { param1: `${PRINTS}20261129_100000_000.jpg` });
+      service.onAgentEvent('file_upload', A, { param1: `${PRINTS}20261129_100000_000_1x.jpg`, param2: URL_A, param3: 'print' });
+      vi.spyOn(store, 'completeJob').mockImplementation(() => { throw new Error('disk full'); });
+
+      expect(() => service.releaseForOperator(A)).toThrow('disk full');
+
+      expect(store.getPendingPrint(A)?.status).toBe('awaiting');
+      expect(store.getPendingPrint(A)?.approvedBy).toBeUndefined();
+      expect(store.getJob(A)?.status).toBe('in_progress');
+    });
+  });
+
   describe('X2/X3: a print upload whose composite is not the slot\'s', () => {
     const upload = (jobId: string, stem: string, url: string) =>
       service.onAgentEvent('file_upload', jobId, { param1: `${PRINTS}${stem}_1x.jpg`, param2: url, param3: 'print', param4: 'Event' });

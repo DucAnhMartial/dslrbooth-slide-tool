@@ -830,7 +830,22 @@ export class QueueService {
     const attemptsForSummary = this.store.getBoothAttempt().attemptNo;
     const now = Date.now();
 
-    const result = this.store.markPendingPrintFinalized(jobId, door, now);
+    // D7 (audit 2026-11-29): one transaction, so the grace/operator doors (not
+    // inside the event path's transaction) can never leave a slot resolved
+    // with its job still open. Nested under the event path it is a savepoint.
+    const result = this.store.inTransaction(() => {
+      const marked = this.store.markPendingPrintFinalized(jobId, door, now);
+      if (!marked.matched) return marked;
+      if (marked.photoUrl) {
+        this.store.completeJob(jobId, now);
+        this.recordPhotoHistory(jobId, marked.photoUrl);
+        void this.sendNotification(jobId, marked.photoUrl);
+      } else {
+        this.store.closeJobNoPhoto(jobId, now);
+      }
+      this.store.setBoothIdle();
+      return marked;
+    });
     if (!result.matched) {
       queueLogger.info(`finalizePendingPrint ignored for ${jobId}: already finalized (door=${door})`);
       return false;
@@ -842,17 +857,8 @@ export class QueueService {
 
     const photoUrl = result.photoUrl;
     this.busyNakCounts.delete(jobId);
-    if (photoUrl) {
-      this.store.completeJob(jobId, now);
-      this.recordPhotoHistory(jobId, photoUrl);
-      void this.sendNotification(jobId, photoUrl);
-    } else {
-      this.store.closeJobNoPhoto(jobId, now);
-    }
-
     this.clearBusyTimer();
     this.clearReleaseGraceTimer();
-    this.store.setBoothIdle();
 
     this.logSessionSummary(jobId, photoUrl ? 'completed' : 'no_photo', Boolean(photoUrl), attemptsForSummary, door);
 
