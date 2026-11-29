@@ -157,6 +157,26 @@ describe('photo attribution guards (real LocalStore)', () => {
       expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(`Print upload for ${B} refused`))).toBe(true);
     });
 
+    it('two other slots holding the same stem: refused with a warn, delivered to neither', () => {
+      shootAndCloseNoPhoto(A, '20261129_100000_000');
+      const C = 'ATTRIB-C';
+      store.openOrOverwritePendingPrint({ jobId: C, compositePath: `${PRINTS}20261129_100000_000.jpg`, attemptNo: 1, openedAt: Date.now(), expiresAt: Date.now() + 60_000 });
+      dispatchBWithSlot();
+      const warnSpy = vi.spyOn(queueLogger, 'warn');
+
+      upload(B, '20261129_100000_000', URL_A);
+      expect(sendPhotoLink).not.toHaveBeenCalled();
+      expect(store.getPendingPrint(A)?.photoUrl).toBeUndefined();
+      expect(store.getPendingPrint(C)?.photoUrl).toBeUndefined();
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('matches 2 slots'))).toBe(true);
+    });
+
+    it('a slot opened more than an hour ago is not a stem owner', () => {
+      const old = Date.now() - 2 * 60 * 60_000;
+      store.openOrOverwritePendingPrint({ jobId: A, compositePath: `${PRINTS}20261129_080000_000.jpg`, attemptNo: 1, openedAt: old, expiresAt: old + 60_000 });
+      expect(store.findPendingPrintsByComposite('20261129_080000_000')).toEqual([]);
+    });
+
     it('an unknown-stem upload on an idle booth is kept as a walk-in, never sent to a guest', () => {
       store.setActiveEvent(store.createEvent({ name: 'Ev' }).id);
       shootAndCloseNoPhoto(B, '20261129_100200_000');

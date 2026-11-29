@@ -134,7 +134,7 @@ export function createPendingPrintRegistry(seed: PendingPrintRow[] = []): {
     inTransaction: (fn) => fn(),
     findPendingPrintsByComposite(stem) {
       return [...rows.values()]
-        .filter((row) => row.compositePath.includes(stem))
+        .filter((row) => row.compositePath.includes(stem) && row.openedAt >= Date.now() - 60 * 60_000)
         .map((row) => ({ jobId: row.jobId, compositePath: row.compositePath }));
     },
     sealPendingPrint(jobId) {

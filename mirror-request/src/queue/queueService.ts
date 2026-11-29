@@ -1588,8 +1588,13 @@ export class QueueService {
     const uploadPath = extractCompositePath('file_upload', payload);
     const uploadStem = /\\Prints\\/i.test(uploadPath) ? compositeStem(uploadPath) : undefined;
     if (uploadStem !== undefined && uploadStem !== compositeStem(pending?.compositePath ?? '')) {
-      const owner = this.store.findPendingPrintsByComposite(uploadStem)
-        .find((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
+      const owners = this.store.findPendingPrintsByComposite(uploadStem)
+        .filter((slot) => slot.jobId !== jobId && compositeStem(slot.compositePath) === uploadStem);
+      if (owners.length > 1) {
+        queueLogger.warn(`Print upload stamped ${jobId} refused: composite ${uploadPath} matches ${owners.length} slots (${owners.map((s) => s.jobId).join(', ')})`);
+        return;
+      }
+      const owner = owners[0];
       if (owner) {
         queueLogger.warn(`Print upload stamped ${jobId} belongs to ${owner.jobId} by composite ${uploadPath}; attributing it there`);
         this.onFileUpload(owner.jobId, payload);

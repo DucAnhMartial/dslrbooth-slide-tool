@@ -2251,11 +2251,13 @@ export class LocalStore {
 
   // Audit 2026-11-29 X2 (PHO-01): slots whose composite path contains a stem,
   // so an upload stamped with a stale jobId can find the job it belongs to.
-  // Substring match only; the caller compares stems exactly.
+  // Substring match only; the caller compares stems exactly. Only slots opened
+  // in the last hour: a late upload is minutes late, and old slots only add
+  // chances of an ambiguous match.
   findPendingPrintsByComposite(stem: string): Array<{ jobId: string; compositePath: string }> {
     return this.db.prepare(
-      'SELECT jobId, composite_path AS compositePath FROM pending_print WHERE instr(composite_path, ?) > 0'
-    ).all(stem) as Array<{ jobId: string; compositePath: string }>;
+      'SELECT jobId, composite_path AS compositePath FROM pending_print WHERE instr(composite_path, ?) > 0 AND opened_at >= ?'
+    ).all(stem, Date.now() - 60 * 60_000) as Array<{ jobId: string; compositePath: string }>;
   }
 
   // D11-05 (phase 11): the ONE finalize predicate — replacing the old
