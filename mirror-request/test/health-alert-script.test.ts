@@ -95,6 +95,32 @@ describe('scripts/healthAlert.sh', () => {
     expect(alerts).toHaveLength(1);
   });
 
+  it('runs under the bare cron PATH (node lives in /usr/local/bin)', async () => {
+    await once({ PATH: '/usr/bin:/bin' });
+    health = { status: 'degraded', warnings: ['x'] };
+    await once({ PATH: '/usr/bin:/bin' });
+    expect(alerts).toHaveLength(1);
+    expect(pings).toBe(2);
+  });
+
+  it('without node it fails loudly and does not ping the dead-man switch', async () => {
+    // A copy whose PATH prepend points nowhere, so node is not found.
+    fs.mkdirSync(path.join(dir, 'scripts'));
+    const copy = path.join(dir, 'scripts/healthAlert.sh');
+    fs.writeFileSync(copy, fs.readFileSync(SCRIPT, 'utf8').split('/usr/local/bin').join('/nonexistent'));
+    const r = run('bash', [copy], { env: { ...env, PATH: '/usr/bin:/bin' } });
+    await expect(r).rejects.toMatchObject({ code: 2 });
+    expect(pings).toBe(0);
+    expect(alerts).toEqual([]);
+  });
+
+  it('answering garbage is not a parsed report: no ping', async () => {
+    health = 'garbage';
+    await once();
+    expect(alerts).toHaveLength(1);
+    expect(pings).toBe(0);
+  });
+
   it('a failed alert POST keeps the old state, so the next run retries', async () => {
     health = { status: 'degraded', warnings: ['x'] };
     await expect(once({ ALERT_WEBHOOK_URL: 'http://127.0.0.1:1/' })).rejects.toThrow();

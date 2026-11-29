@@ -4,10 +4,14 @@
 # when the service turns degraded, stops answering, or recovers - only when
 # that state CHANGES, so a standing warning does not page every 5 minutes.
 # If HEALTHCHECK_PING_URL is set it is pinged on every run where /health
-# answered: an external dead-man's switch (e.g. healthchecks.io) then alerts
-# when the pings stop (host down, cron broken, this script broken).
+# answered with a real report: an external dead-man's switch (e.g.
+# healthchecks.io) then alerts when the pings stop (host down, cron broken,
+# this script broken).
 # Needs curl and node. Keys come from the environment, else from ../.env.
 set -u
+# cron runs with PATH=/usr/bin:/bin; node is installed in /usr/local/bin.
+export PATH="/usr/local/bin:$PATH"
+command -v node >/dev/null || { echo "health-alert: node not found in PATH=$PATH" >&2; exit 2; }
 
 dir="$(cd "$(dirname "$0")/.." && pwd)"
 envval() {
@@ -43,13 +47,16 @@ if body="$(curl -fsS --max-time 10 "$health_url" 2>&1)"; then
         console.log(`Extension Service /health is ${r.status}:\n` + w.map((x) => `- ${x}`).join("\n"));
       }
     });')"
-  if [ -n "$ping_url" ]; then curl -fsS --max-time 10 -o /dev/null "$ping_url" || true; fi
+  # Ping only on a parsed report, so a broken script/host stops the pings.
+  case "$report" in ok*|degraded*) parsed=1 ;; *) parsed= ;; esac
+  if [ -n "$parsed" ] && [ -n "$ping_url" ]; then curl -fsS --max-time 10 -o /dev/null "$ping_url" || true; fi
 else
   report="$(printf 'down\nExtension Service /health did not answer: %s' "$body")"
 fi
 
 key="$(printf '%s\n' "$report" | head -n 1)"
 message="$(printf '%s\n' "$report" | tail -n +2)"
+[ -n "$key" ] || { echo "health-alert: could not build a health report" >&2; exit 2; }
 last="$(cat "$state_file" 2>/dev/null || true)"
 
 [ "$key" = "$last" ] && exit 0
