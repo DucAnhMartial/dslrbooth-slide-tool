@@ -92,6 +92,11 @@ export class DBPoller {
       return;
     }
 
+    // A store seeded before registrations_floor existed has none, so the first
+    // 24 h reconcile would ingest the history the seed skipped on purpose.
+    const cursor = this.store.getCursor('registrations');
+    if (cursor && !this.store.getCursor('registrations_floor')) this.store.setCursor('registrations_floor', cursor);
+
     try {
       this.pool = mysql.createPool({
         host: this.dbConfig.host,

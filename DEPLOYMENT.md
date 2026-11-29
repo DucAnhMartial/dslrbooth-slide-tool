@@ -711,6 +711,11 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
    Câu lệnh chọn đúng tập mà cổng đang giữ (đã chạy thử trên store tạm), không xoá dòng nào;
    `changes()` phải bằng con số `/health` báo. Chạy khi **đã có sự kiện đang phát** — không có sự kiện
    thì câu lệnh không chạm dòng nào.
+6. **Sàn của lần đối soát 24 h** (D4): store seed trước khi có khoá `registrations_floor` thì
+   không có sàn. Không cần làm tay: lần start đầu sau khi deploy, poller tự đặt
+   `registrations_floor` = con trỏ hiện tại, nên lần đối soát đầu **không** nạp lại 24 h lịch sử
+   mà lần seed đã cố ý bỏ qua. Kiểm tra: `sqlite3 data/extension-service.sqlite "SELECT * FROM db_poll_cursor"`
+   phải có dòng `registrations_floor`.
 
 ---
 
