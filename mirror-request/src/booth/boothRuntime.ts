@@ -186,6 +186,7 @@ export class BoothRuntime {
       registerDisconnectHandler: (fn) => channel.registerDisconnectHandler(fn),
       registerConfigRequestHandler: (fn) => channel.registerConfigRequestHandler(fn),
       clearHandlers: () => channel.clearHandlers(),
+      disconnect: (code) => channel.disconnect(code),
     };
     const queue = createQueueService(queueChannel, this.deps.notifier, store);
     try {

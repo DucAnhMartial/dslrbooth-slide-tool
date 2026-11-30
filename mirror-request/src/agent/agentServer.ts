@@ -67,6 +67,8 @@ export interface AgentChannel {
   registerConfigRequestHandler(fn: AgentConfigRequestHandler): void;
   /** Drops the ack/event/disconnect handlers (not the config one); events are then left unacked for replay. */
   clearHandlers(): void;
+  /** Closes the live connection now (e.g. 4001 after its code was rotated), as a heartbeat timeout would. */
+  disconnect(code?: number): void;
 }
 
 class BoothChannel implements AgentChannel {
@@ -91,6 +93,17 @@ class BoothChannel implements AgentChannel {
 
   isAgentOnline(): boolean {
     return this.conn !== null && this.conn.online;
+  }
+
+  disconnect(code = 1000): void {
+    const conn = this.conn;
+    if (!conn) return;
+    // Freed now, not on the close handshake: otherwise its fresh heartbeat
+    // keeps refusing the Agent that should take the booth (4009).
+    this.conn = null;
+    logger.warn(`Agent WS: ${conn.id} disconnected by the server (code ${code})`);
+    try { conn.ws.close(code, 'disconnected by server'); } catch { /* ignore */ }
+    this.disconnectHandler?.();
   }
 
   /**
@@ -202,6 +215,7 @@ export class AgentServer implements AgentChannel {
   registerDisconnectHandler(fn: () => void): void { this.boothChannel(DEFAULT_BOOTH).registerDisconnectHandler(fn); }
   registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.boothChannel(DEFAULT_BOOTH).registerConfigRequestHandler(fn); }
   clearHandlers(): void { this.boothChannel(DEFAULT_BOOTH).clearHandlers(); }
+  disconnect(code?: number): void { this.boothChannel(DEFAULT_BOOTH).disconnect(code); }
 
   /**
    * The default booth resolver: compares the bearer token (already stripped

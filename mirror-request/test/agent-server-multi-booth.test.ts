@@ -111,6 +111,32 @@ describe('AgentServer: one live connection per booth', () => {
     expect(b.readyState).toBe(WebSocket.OPEN);
   });
 
+  it('disconnect() cuts the live agent off at once, fires the disconnect handler once, and frees the booth', async () => {
+    let disconnects = 0;
+    agentServer?.channel('A').registerDisconnectHandler(() => { disconnects += 1; });
+    const a1 = await connect('tok-a');
+    const b = await connect('tok-b');
+    await tick();
+
+    const closed = new Promise<number>((resolve) => a1.once('close', (c) => resolve(c)));
+    agentServer?.channel('A').disconnect(4001);
+    expect(agentServer?.channel('A').isAgentOnline()).toBe(false);
+    expect(disconnects).toBe(1);
+    expect(await closed).toBe(4001);
+
+    // A fresh heartbeat no longer holds the booth: the real Agent gets in at once.
+    const a2 = await connect('tok-a');
+    await tick();
+    expect(a2.readyState).toBe(WebSocket.OPEN);
+    expect(agentServer?.getRefusedConnections().count).toBe(0);
+    expect(disconnects).toBe(1);
+    expect(b.readyState).toBe(WebSocket.OPEN);
+    agentServer?.channel('B').disconnect(); // nobody else is touched; idempotent on A
+    agentServer?.channel('A').disconnect();
+    agentServer?.channel('A').disconnect();
+    expect(disconnects).toBe(2);
+  });
+
   it('isAgentOnline is per channel', async () => {
     expect(agentServer?.channel('A')).toBe(agentServer?.channel('A'));
     const a = await connect('tok-a');
