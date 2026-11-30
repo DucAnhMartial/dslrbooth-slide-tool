@@ -10,7 +10,7 @@ import { createCmsIpGate } from '../src/cms/cmsIpGate';
 import { createCmsRouter } from '../src/cms/cmsRouter';
 import { hashPassword } from '../src/cms/cmsAuth';
 import { cmsNotificationLogger } from '../src/cms/cmsNotificationRoutes';
-import { BOOTH_LINK } from './helpers/cmsBoothLink';
+import { BOOTH_LINK, NOOP_RUNTIME } from './helpers/cmsBoothLink';
 
 // ---------------------------------------------------------------------------
 // CMS-08 — an operator re-arms ONE `failed` notification from the CMS.
@@ -82,7 +82,7 @@ function build(): Harness {
     createCmsIpGate([WHITELISTED_IP]),
     express.urlencoded({ extended: false }),
     express.json(),
-    createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, BOOTH_LINK),
+    createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, BOOTH_LINK, NOOP_RUNTIME),
   );
 
   const login = async (): Promise<string> => {

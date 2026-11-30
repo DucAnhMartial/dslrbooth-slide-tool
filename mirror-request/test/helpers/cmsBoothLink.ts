@@ -1,4 +1,5 @@
 import type { CmsBoothLink } from '../../src/cms/cmsBoothRoutes';
+import type { BoothRuntime } from '../../src/booth/boothRuntime';
 
 /**
  * The stub every existing CMS test wants: the booth idle (no guest to show)
@@ -15,3 +16,6 @@ export const BOOTH_LINK: CmsBoothLink = {
   getBoothStallInfo: () => null,
   releaseForOperator: () => 'wrong_job',
 };
+
+/** The booth runtime stub for CMS routers: event open/close/link only needs refresh(). */
+export const NOOP_RUNTIME = { refresh: () => {} } as unknown as BoothRuntime;

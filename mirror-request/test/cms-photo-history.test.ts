@@ -19,7 +19,7 @@ import {
 } from '../src/cms/cmsPhotoPages';
 import { QueueService } from '../src/queue/queueService';
 import { mask } from '../src/logging/logger';
-import { BOOTH_LINK } from './helpers/cmsBoothLink';
+import { BOOTH_LINK, NOOP_RUNTIME } from './helpers/cmsBoothLink';
 
 // ---------------------------------------------------------------------------
 // Plan 08-05 — the CMS photo-history surface (CMS-03, CMS-04, D-10, D-11).
@@ -345,7 +345,7 @@ describe('CMS photo history — unreachable without BOTH the IP layer and a sess
     });
     // The REAL router, mounted exactly as index.ts mounts it. This is also what
     // proves the photo routes are wired into the CMS at all.
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, BOOTH_LINK));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, BOOTH_LINK, NOOP_RUNTIME));
     return app;
   }
 

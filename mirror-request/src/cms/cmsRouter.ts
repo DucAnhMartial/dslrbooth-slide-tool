@@ -22,6 +22,7 @@ import { createCmsEventRoutes, type CmsEventStore } from './cmsEventRoutes';
 import { createCmsAgentRoutes, type CmsAgentStore, type CmsAgentLink } from './cmsAgentRoutes';
 import { createCmsBoothRoutes, type CmsBoothLink } from './cmsBoothRoutes';
 import { createCmsPhotoRoutes, type CmsPhotoStore } from './cmsPhotoRoutes';
+import type { BoothRuntime } from '../booth/boothRuntime';
 import { createCmsNotificationRoutes, type CmsNotificationStore } from './cmsNotificationRoutes';
 
 const log = labelLogger('cms');
@@ -79,7 +80,7 @@ const LOGIN_ERROR = 'Sai tên đăng nhập hoặc mật khẩu. Vui lòng thử
  * Route order inside this router is load-bearing:
  *   1. GET/POST /login and POST /logout  — reachable WITHOUT a session
  *   2. requireSession()                  — everything below needs one
- *   3. createCmsEventRoutes(store)       — the dashboard and mutations
+ *   3. createCmsEventRoutes(store,runtime) — the dashboard and mutations
  *   4. createCmsAgentRoutes(store,agent) — UI-02's Agent configuration
  *   5. createCmsBoothRoutes(boothLink)   — D11-08's operator release door,
  *                                          the phase 11 CMS mutation
@@ -135,6 +136,7 @@ export function createCmsRouter(
   cfg: CmsConfig,
   agent: CmsAgentLink,
   boothLink: CmsBoothLink,
+  runtime: BoothRuntime,
   opts: { now?: () => number } = {},
 ): ReturnType<typeof Router> {
   const router = Router();
@@ -248,7 +250,7 @@ export function createCmsRouter(
   });
 
   router.use(createRequireSession(sessions, cookieName));
-  router.use(createCmsEventRoutes(store));
+  router.use(createCmsEventRoutes(store, runtime));
   router.use(createCmsAgentRoutes(store, agent));
   router.use(createCmsBoothRoutes(boothLink));
   router.use(createCmsPhotoRoutes(store));

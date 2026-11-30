@@ -1,3 +1,4 @@
+import { NOOP_RUNTIME } from './helpers/cmsBoothLink';
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -104,7 +105,7 @@ async function build(boothLink: ReturnType<typeof makeBoothLink> = makeBoothLink
     Object.defineProperty(req, 'ip', { value: WHITELISTED_IP, configurable: true });
     next();
   });
-  app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, boothLink));
+  app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, boothLink, NOOP_RUNTIME));
 
   const res = await request(app)
     .post('/cms/login')
@@ -146,7 +147,7 @@ describe('POST /cms/api/booth/release — both existing gates, unmodified', () =
       Object.defineProperty(req, 'ip', { value: WHITELISTED_IP, configurable: true });
       next();
     });
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink()));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink(), NOOP_RUNTIME));
 
     const res = await request(app).post('/cms/api/booth/release').send({ jobId: BOUND_JOB });
     expect(res.status).toBe(401);
@@ -159,7 +160,7 @@ describe('POST /cms/api/booth/release — both existing gates, unmodified', () =
       Object.defineProperty(req, 'ip', { value: BLOCKED_IP, configurable: true });
       next();
     });
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink()));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink(), NOOP_RUNTIME));
 
     // No cookie at all — if the IP gate were not mounted first, this would
     // still be refused (by the session layer instead), and the case would

@@ -380,7 +380,7 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     expect(dashboard.status).toBe(200);
   });
 
-  it('creates an event, uploads a logo, attaches it and activates it — and the connected screen just changes (CMS-01, CMS-02, D-12)', async () => {
+  it('creates an event, uploads a logo, attaches it and opens it — and the connected screen just changes (CMS-01, CMS-02, D-12)', async () => {
     const created = await request(baseUrl)
       .post('/cms/api/events')
       .set('Cookie', sessionCookie)
@@ -406,11 +406,13 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
       .send({ logo_url: logoUrl });
     expect(saved.status).toBe(200);
 
-    const activated = await request(baseUrl)
-      .post(`/cms/api/events/${eventId}/activate`)
+    const opened = await request(baseUrl)
+      .post(`/cms/api/events/${eventId}/open`)
       .set('Cookie', sessionCookie)
-      .send({});
-    expect(activated.status).toBe(200);
+      .send({ confirmed: true });
+    expect(opened.status).toBe(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    store.setActiveEvent(eventId);
 
     // The screen was connected before any of the above and was never told to
     // reload. This is the assertion the whole cutover rests on.
