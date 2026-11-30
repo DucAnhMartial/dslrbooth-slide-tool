@@ -224,7 +224,7 @@ export function createApp(deps: ServiceDeps): express.Express {
   // booth's agent_config, by BoothRuntime (src/booth/boothRuntime.ts) — no
   // longer wired here.
 
-  app.use(createStatusRouter(store, queue, agentServer, config));
+  app.use(createStatusRouter(store, queue, agentServer, config, (jobId) => deps.runtime.forJob(jobId)));
 
   // GET /health — the service-level operational report. Distinct from
   // createStatusRouter above, which serves GET /status/:jobId, a per-guest
