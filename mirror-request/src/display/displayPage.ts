@@ -1,3 +1,5 @@
+import { escapeHtml } from '../cms/cmsPages';
+
 /**
  * The room screen (D-05/D-12): every TV opens this same URL and renders
  * whatever event is currently active. Screens carry no identity of their own,
@@ -505,7 +507,9 @@ export function renderDisplayPage(): string {
   var RETRY_MIN_MS=1000,RETRY_MAX_MS=15000,retryDelay=RETRY_MIN_MS;
   function connect(){
     var protocol=location.protocol==='https:'?'wss':'ws';
-    var ws=new WebSocket(protocol+'://'+location.host+'/display');
+    // Multi-event: the screen follows the event named in its own address.
+    var ev=new URLSearchParams(location.search).get('event');
+    var ws=new WebSocket(protocol+'://'+location.host+'/display'+(ev?'?event='+encodeURIComponent(ev):''));
     ws.onopen=function(){
       retryDelay=RETRY_MIN_MS;
       banner.classList.remove('show');
@@ -524,4 +528,42 @@ export function renderDisplayPage(): string {
   connect();
 </script>
 </body></html>`;
+}
+
+/**
+ * Multi-event §5.5: `/display-screen` without `event` when screens must follow
+ * one. Lists open events by name only (no guest data), each linking to the
+ * same screen with `event` set; `keep` is the rest of the query (view, safe).
+ */
+export function renderDisplayChooserPage(events: Array<{ id: string; name: string }>, keep = ''): string {
+  const items = events
+    .map((e) => `<li><a href="/display-screen?event=${encodeURIComponent(e.id)}${escapeHtml(keep)}">${escapeHtml(e.name)}</a></li>`)
+    .join('');
+  return `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Chọn sự kiện</title>
+  <style>
+    @font-face{font-family:"Be Vietnam Pro";font-style:normal;font-weight:700;font-display:swap;
+      src:url("/assets/fonts/be-vietnam-pro-700.woff2") format("woff2")}
+    :root{--paper:#0a0a0f;--surface:#13131a;--accent:#6c8fff;--ink:#f5f5f7;--muted:#9a9aa8;--line:rgba(245,245,247,.16)}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink);font-family:"Be Vietnam Pro",system-ui,sans-serif;line-height:1.4;padding:4.5vw}
+    h1{font-size:clamp(1.25rem,2vw,1.8rem);margin:0 0 .5rem}
+    p{color:var(--muted);font-size:clamp(1rem,1.6vw,1.5rem);margin:0 0 2rem}
+    ul{list-style:none;margin:0;padding:0;display:grid;gap:1rem;max-width:48rem}
+    a{display:block;min-height:44px;padding:1.25rem 1.5rem;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);text-decoration:none;font-weight:700;font-size:clamp(1.25rem,2.4vw,2.2rem);overflow-wrap:anywhere}
+    a:hover,a:focus-visible{border-color:var(--accent);outline:3px solid var(--accent);outline-offset:2px}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chọn sự kiện cho màn hình này</h1>
+    <p>${events.length ? 'Màn hình sẽ chỉ hiển thị sự kiện được chọn.' : 'Chưa có sự kiện nào đang mở. Mở sự kiện trong CMS rồi tải lại trang.'}</p>
+    <ul>${items}</ul>
+  </main>
+</body>
+</html>`;
 }

@@ -42,9 +42,27 @@ export function toGivenName(fullName: string): string {
   return parts[parts.length - 1] ?? fullName;
 }
 
+type ScreenQueue = Pick<QueueService, 'getBoothFault' | 'getAnnouncement' | 'getQueueLength'>;
+
+/** One event's running booth, as BoothRuntime.forEvent() returns it. */
+export interface DisplayEventSource {
+  eventId: string;
+  queue: ScreenQueue;
+  channel: { isAgentOnline(): boolean };
+  /** The booth-scoped store: its queue reads and getActiveEventId() are that event's. */
+  store: LocalStore;
+}
+
+/** What one snapshot is built from; no queue means no booth runs the event yet (idle screen). */
+interface SnapshotSource {
+  store: LocalStore;
+  queue?: ScreenQueue;
+  agentOnline(): boolean;
+}
+
 export class DisplayServer {
   private clients: Set<WSType> = new Set();
-  private queue: QueueService;
+  private queue: ScreenQueue;
   private agent: AgentServer;
   private store: LocalStore;
   private displayWhitelist: string[];
@@ -55,13 +73,29 @@ export class DisplayServer {
   // The last snapshot message actually sent to clients, serialised. Change
   // detection (D-13) compares against this on every poll tick; a send only
   // happens, and this is only updated, when the serialised form differs.
-  private lastSent: string | null = null;
+  //
+  // Kept per client (multi-event): screens of different events see different
+  // snapshots, and a newcomer's first send must not mask a change from the
+  // screens already connected.
+  private lastSent = new WeakMap<WSType, string>();
+  // The event a screen follows; absent = the legacy single-event snapshot.
+  private eventOf = new WeakMap<WSType, string>();
+  private resolveEvent?: (eventId: string) => DisplayEventSource | undefined;
+  private requireEvent: boolean;
 
   constructor(
-    queue: QueueService,
+    queue: Pick<QueueService, 'getBoothFault' | 'getAnnouncement' | 'getQueueLength'>,
     agent: AgentServer,
     store: LocalStore = getStore(),
-    opts: { displayWhitelist?: string[]; pollIntervalMs?: number; heroMomentDurationMs?: number } = {},
+    opts: {
+      displayWhitelist?: string[];
+      pollIntervalMs?: number;
+      heroMomentDurationMs?: number;
+      /** Multi-event: `/display?event=<id>` follows that event's booth. */
+      resolveEvent?: (eventId: string) => DisplayEventSource | undefined;
+      /** Production: a screen without a known `event` is closed 4404 before any snapshot. */
+      requireEvent?: boolean;
+    } = {},
   ) {
     this.queue = queue;
     this.agent = agent;
@@ -69,6 +103,8 @@ export class DisplayServer {
     this.displayWhitelist = opts.displayWhitelist ?? getConfig().DISPLAY_IP_WHITELIST;
     this.pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.heroMomentDurationMs = opts.heroMomentDurationMs ?? DEFAULT_HERO_MOMENT_MS;
+    this.resolveEvent = opts.resolveEvent;
+    this.requireEvent = opts.requireEvent ?? false;
   }
 
   start(httpServer: http.Server): void {
@@ -107,14 +143,22 @@ export class DisplayServer {
       });
     });
 
-    wss.on('connection', (ws: WSType) => {
-      this.clients.add(ws);
+    wss.on('connection', (ws: WSType, req: http.IncomingMessage) => {
+      const eventId = this.resolveEvent
+        ? new URL(req.url ?? '/', 'http://localhost').searchParams.get('event') || undefined
+        : undefined;
+      if (eventId !== undefined) this.eventOf.set(ws, eventId);
       // A newly-connected client always gets an immediate snapshot,
-      // unconditionally, and that send seeds `lastSent` so the next poll
+      // unconditionally, and that send seeds its `lastSent` so the next poll
       // tick's change detection has a correct baseline.
-      const msg = JSON.stringify({ type: 'snapshot', data: this.buildSnapshot() });
+      const msg = this.snapshotMessage(eventId);
+      if (msg === null) {
+        ws.close(4404, 'unknown event');
+        return;
+      }
+      this.clients.add(ws);
       if (ws.readyState === WebSocket.OPEN) ws.send(msg);
-      this.lastSent = msg;
+      this.lastSent.set(ws, msg);
 
       ws.on('close', () => this.clients.delete(ws));
       ws.on('error', () => this.clients.delete(ws));
@@ -149,14 +193,36 @@ export class DisplayServer {
    * projection (D-14) is applied to the `upNext` array. Projecting first
    * would silently truncate the hero name to a single token as well.
    */
-  private buildSnapshot(): DisplaySnapshot {
-    const upNextRaw = this.store.getQueuedGuestSummaries();
+  /** The serialised snapshot a screen of `eventId` gets, or null when it may not get one (close 4404). */
+  private snapshotMessage(eventId: string | undefined): string | null {
+    let source: SnapshotSource | undefined;
+    if (eventId === undefined) {
+      if (!this.requireEvent) source = this.legacySource();
+    } else {
+      const booth = this.resolveEvent?.(eventId);
+      if (booth) {
+        source = { store: booth.store, queue: booth.queue, agentOnline: () => booth.channel.isAgentOnline() };
+      } else if (this.store.getEventConfig(eventId)) {
+        // An event no booth runs yet: its own idle screen, never another event's queue.
+        // The booth id is never read: there is no queue, so no booth state.
+        source = { store: this.store.forBooth('', eventId), agentOnline: () => false };
+      }
+    }
+    return source ? JSON.stringify({ type: 'snapshot', data: this.buildSnapshot(source) }) : null;
+  }
+
+  private legacySource(): SnapshotSource {
+    return { store: this.store, queue: this.queue, agentOnline: () => this.agent.isAgentOnline() };
+  }
+
+  private buildSnapshot({ store, queue, agentOnline }: SnapshotSource = this.legacySource()): DisplaySnapshot {
+    const upNextRaw = queue ? store.getQueuedGuestSummaries() : [];
     // Audit N3: held on a booth fault, the queue probes with a real
     // announcement once a minute; the screen shows one steady paused state
     // instead of a countdown per probe. A boolean only: the reason stays off
     // this public wire.
-    const boothPaused = this.queue.getBoothFault() !== undefined;
-    const announcement = boothPaused ? null : this.queue.getAnnouncement();
+    const boothPaused = queue !== undefined && queue.getBoothFault() !== undefined;
+    const announcement = boothPaused || !queue ? null : queue.getAnnouncement();
     const announcedGuest = announcement ? upNextRaw.find((guest) => guest.jobId === announcement.jobId) : undefined;
 
     // Hero name: full name, computed before projection (see ordering-trap
@@ -189,14 +255,14 @@ export class DisplayServer {
     // `getMostRecentEventPhoto()` and `listEventPhotos()` are purpose-built
     // narrow projections, in keeping with this method's header note: no
     // `event_photo` row reaches the wire.
-    const storedEventConfig = this.store.getActiveEventConfig();
+    const storedEventConfig = store.getActiveEventConfig();
     // D999.2-15/D999.2-16: the raw caption list never reaches the wire.
     // Inheritance is resolved here, once, and a disabled caption is absent
     // rather than flagged — this page is published publicly, so "switched
     // off" has to mean "not delivered", not "not displayed".
     const eventConfig = { ...storedEventConfig, captionItems: resolveCaptions(storedEventConfig) };
-    const activeEventId = this.store.getActiveEventId();
-    const recentPhoto = activeEventId ? this.store.getMostRecentEventPhoto(activeEventId) : undefined;
+    const activeEventId = store.getActiveEventId();
+    const recentPhoto = activeEventId ? store.getMostRecentEventPhoto(activeEventId) : undefined;
     const justCaptured =
       recentPhoto && Date.now() - recentPhoto.capturedAt < this.heroMomentDurationMs
         ? { photoUrl: recentPhoto.photoUrl, name: recentPhoto.guestName }
@@ -206,16 +272,16 @@ export class DisplayServer {
     // automatic expiry at the table level. History grows for the whole event;
     // what reaches a browser does not.
     const photos = activeEventId
-      ? this.store
+      ? store
           .listEventPhotos(activeEventId, { limit: Math.max(0, eventConfig.photoCount), offset: 0 })
           .map((photo) => ({ photoUrl: photo.photoUrl, name: photo.guestName }))
       : [];
 
     return {
       queuePosition: upNextRaw[0]?.position ?? 0,
-      queueLength: this.queue.getQueueLength(),
-      boothState: this.store.getBoothState(),
-      agentOnline: this.agent.isAgentOnline(),
+      queueLength: queue?.getQueueLength() ?? 0,
+      boothState: queue ? store.getBoothState() : 'IDLE',
+      agentOnline: agentOnline(),
       boothPaused,
       guestName,
       countdownSeconds: announcement?.remainingSeconds ?? null,
@@ -263,10 +329,20 @@ export class DisplayServer {
     // stop() and the connection/close handlers would all have to agree on.
     if (this.clients.size === 0) return;
 
-    const msg = JSON.stringify({ type: 'snapshot', data: this.buildSnapshot() });
-    if (msg === this.lastSent) return;
-    this.lastSent = msg;
+    // One build per event per tick, however many screens follow it.
+    const built = new Map<string | undefined, string | null>();
     for (const ws of this.clients) {
+      const eventId = this.eventOf.get(ws);
+      if (!built.has(eventId)) built.set(eventId, this.snapshotMessage(eventId));
+      const msg = built.get(eventId) ?? null;
+      if (msg === null) {
+        // The event was deleted under a connected screen.
+        this.clients.delete(ws);
+        ws.close(4404, 'unknown event');
+        continue;
+      }
+      if (msg === this.lastSent.get(ws)) continue;
+      this.lastSent.set(ws, msg);
       if (ws.readyState === WebSocket.OPEN) ws.send(msg);
     }
   }

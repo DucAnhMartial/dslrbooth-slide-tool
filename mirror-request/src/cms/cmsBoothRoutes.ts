@@ -1,7 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { labelLogger } from '../logging/logger';
+import type { AgentChannel } from '../agent/agentServer';
+import type { BoothRuntime } from '../booth/boothRuntime';
+import type { LocalStore } from '../state/localStore';
 import {
   renderCmsBoothPage,
+  renderCmsBoothListPage,
+  BOOTH_NAME_INVALID,
+  BOOTH_EVENT_TAKEN,
   BOOTH_RELEASE_SUCCESS,
   BOOTH_RELEASE_INVALID,
   BOOTH_RELEASE_WRONG_JOB,
@@ -38,20 +44,116 @@ export interface CmsBoothLink {
 }
 
 /**
- * The CMS booth-release surface (D11-08, BTH-01, BTH-02).
+ * The registry calls the booth page needs. `forBooth` is used only for the
+ * booth's own state and agent_config; nothing here reaches a queue row.
+ */
+export type CmsBoothStore = Pick<
+  LocalStore,
+  'createBooth' | 'rotateBoothToken' | 'attachBooth' | 'listBooths' | 'forBooth' | 'listEvents'
+>;
+
+export interface CmsBoothAgents {
+  channel(boothId: string): Pick<AgentChannel, 'isAgentOnline' | 'disconnect'>;
+}
+
+const NAME_MAX = 100;
+
+/**
+ * The CMS booth surface (multi-event §5.2, D11-08, BTH-01, BTH-02).
  *
  * Mounted by `createCmsRouter` after `requireSession()`, exactly like
  * `createCmsAgentRoutes` beside it — nothing here re-checks authentication or
  * the CMS IP allow-list, and nothing here adds a CSRF token: the session
  * cookie's `SameSite=Lax` attribute is the recorded CSRF control for every
- * mutating CMS route (`cmsAuth.ts`), and this route inherits it rather than
- * growing a second mechanism for one route.
+ * mutating CMS route (`cmsAuth.ts`), and these routes inherit it.
+ *
+ * A booth's connect code is returned in the create/rotate response and
+ * nowhere else: only its hash is stored, and it is never logged.
  */
-export function createCmsBoothRoutes(link: CmsBoothLink): ReturnType<typeof Router> {
+export function createCmsBoothRoutes(
+  store: CmsBoothStore,
+  agents: CmsBoothAgents,
+  runtime: BoothRuntime,
+): ReturnType<typeof Router> {
   const router = Router();
+  const booth = (id: string) => store.listBooths().find((b) => b.id === id);
+  const entryOf = (id: string) => runtime.all().find((e) => e.boothId === id);
+  // D11-08's narrow interface, per booth: only that booth's own runtime queue.
+  const linkOf = (id: string): CmsBoothLink | undefined => entryOf(id)?.queue;
 
-  router.get('/booth', (_req: Request, res: Response) => {
-    res.type('html').send(renderCmsBoothPage(link.getBoothStallInfo()));
+  router.get('/booths', (_req: Request, res: Response) => {
+    const booths = store.listBooths().map((b) => {
+      const entry = entryOf(b.id);
+      return {
+        id: b.id,
+        name: b.name,
+        eventId: b.eventId,
+        online: agents.channel(b.id).isAgentOnline(),
+        state: (entry?.store ?? store.forBooth(b.id, b.eventId)).getBoothState(),
+        queued: entry?.queue.getQueueLength() ?? 0,
+        fault: entry?.queue.getBoothFault()?.reason ?? null,
+      };
+    });
+    const events = store.listEvents().map((e) => ({ id: e.id, name: e.name }));
+    res.type('html').send(renderCmsBoothListPage({ booths, events }));
+  });
+
+  router.post('/api/booths', (req: Request, res: Response) => {
+    const name = ((req.body ?? {}) as Record<string, unknown>).name;
+    if (typeof name !== 'string' || name.trim() === '' || name.trim().length > NAME_MAX) {
+      res.status(400).json({ error: BOOTH_NAME_INVALID });
+      return;
+    }
+    const created = store.createBooth(name.trim());
+    log.info(`Created booth ${created.id}`);
+    res.status(201).json(created);
+  });
+
+  router.post('/api/booths/:boothId/rotate', (req: Request, res: Response) => {
+    const { boothId } = req.params;
+    if (!booth(boothId)) {
+      res.status(404).json({ error: 'Booth not found' });
+      return;
+    }
+    const token = store.rotateBoothToken(boothId);
+    // An Agent still on the old code (possibly a leaked one) would otherwise keep the booth
+    // and, with its fresh heartbeat, lock the real Agent out.
+    agents.channel(boothId).disconnect(4001);
+    log.info(`Rotated the connect code of booth ${boothId}`);
+    res.status(200).json({ id: boothId, token });
+  });
+
+  router.post('/api/booths/:boothId/attach', (req: Request, res: Response) => {
+    const { boothId } = req.params;
+    const eventId = ((req.body ?? {}) as Record<string, unknown>).eventId;
+    if (!booth(boothId)) {
+      res.status(404).json({ error: 'Booth not found' });
+      return;
+    }
+    if (eventId !== null && (typeof eventId !== 'string' || !store.listEvents().some((e) => e.id === eventId))) {
+      res.status(400).json({ error: BOOTH_RELEASE_INVALID });
+      return;
+    }
+    try {
+      store.attachBooth(boothId, eventId);
+    } catch {
+      // The booth exists (checked above), so the only refusal left is event_id UNIQUE.
+      res.status(409).json({ error: BOOTH_EVENT_TAKEN });
+      return;
+    }
+    // A busy booth leaving its event drains inside the runtime; nothing to do here.
+    runtime.refresh();
+    log.info(`Booth ${boothId} ${eventId ? `attached to event ${eventId}` : 'detached'}`);
+    res.status(200).json({ id: boothId, eventId });
+  });
+
+  router.get('/booths/:boothId/release', (req: Request, res: Response) => {
+    const b = booth(req.params.boothId);
+    if (!b) {
+      res.status(404).type('text').send('Booth not found');
+      return;
+    }
+    res.type('html').send(renderCmsBoothPage(linkOf(b.id)?.getBoothStallInfo() ?? null, { id: b.id, name: b.name }));
   });
 
   /**
@@ -60,7 +162,7 @@ export function createCmsBoothRoutes(link: CmsBoothLink): ReturnType<typeof Rout
    * refuses the WHOLE request rather than being silently dropped — silently
    * ignoring an unexpected field is how an allow-list rots.
    */
-  router.post('/api/booth/release', (req: Request, res: Response) => {
+  router.post('/api/booths/:boothId/release', (req: Request, res: Response) => {
     const raw = (req.body ?? {}) as Record<string, unknown>;
     const keys = Object.keys(raw);
     const jobId = raw.jobId;
@@ -71,6 +173,12 @@ export function createCmsBoothRoutes(link: CmsBoothLink): ReturnType<typeof Rout
       return;
     }
 
+    // Only this booth's own queue: another booth's job reads as wrong_job here.
+    const link = linkOf(req.params.boothId);
+    if (!link) {
+      res.status(404).json({ error: 'Booth not found' });
+      return;
+    }
     const outcome = link.releaseForOperator(jobId);
 
     if (outcome === 'wrong_job') {

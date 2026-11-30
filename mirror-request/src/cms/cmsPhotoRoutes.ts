@@ -31,7 +31,7 @@ export const cmsPhotoLogger = labelLogger('cms');
  */
 export interface CmsPhotoStore {
   listEvents(): EventSummary[];
-  getActiveEventId(): string | undefined;
+  getOpenEvents(): Array<{ id: string }>;
   listEventPhotos(
     eventId: string,
     opts: { limit: number; offset: number },
@@ -106,18 +106,18 @@ export function createCmsPhotoRoutes(
 
   /**
    * Resolves which event's history is being asked for: the explicit `?event=`,
-   * otherwise whichever event is live. Falling back to the active event is what
+   * otherwise the first open event. Falling back to an open event is what
    * makes the bare `/cms/photos` link usable mid-event, when the operator's
    * question is about the wedding happening in front of them.
    */
   function resolveEvent(req: Request): { event?: EventSummary; missing: boolean } {
     const events = store.listEvents();
     const requested = typeof req.query.event === 'string' ? req.query.event : undefined;
-    const targetId = requested ?? store.getActiveEventId();
+    const targetId = requested ?? store.getOpenEvents()[0]?.id;
     if (!targetId) return { missing: false };
     const event = events.find((candidate) => candidate.id === targetId);
     // An id that was ASKED for and does not exist is a stale bookmark and is
-    // reported as such; a dangling ACTIVE pointer is not the operator's fault
+    // reported as such; the open-event fallback is not the operator's fault
     // and simply resolves to no selection.
     return { event, missing: event === undefined && requested !== undefined };
   }

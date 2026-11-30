@@ -41,6 +41,7 @@ import { getStore, type LocalStore } from '../src/state/localStore';
 import { AgentServer } from '../src/agent/agentServer';
 import { DisplayServer } from '../src/display/displayServer';
 import { createQueueService, type QueueService } from '../src/queue/queueService';
+import { BoothRuntime } from '../src/booth/boothRuntime';
 import { createNotificationService } from '../src/notifications/notificationService';
 import { FORWARDED_EVENT_TYPES_FIELD, SAFE_AGENT_CONFIG_FIELDS } from '../src/agent/agentConfigContract';
 import { STORED_ASSET_URL_RE } from '../src/cms/uploadHandler';
@@ -131,7 +132,7 @@ const PRE_PHASE_8_QUEUE_JOB_SQL = `CREATE TABLE queue_job (
         ack_error_message TEXT,
         stall_reason TEXT,
         retries INTEGER NOT NULL DEFAULT 0
-      )`;
+      , event_id TEXT)`; // event_id: the multi-event migration (2026-11-30), not Phase 8
 
 // `current_job_id` is NOT a Phase 8 column. It is added by an `ALTER TABLE` in
 // `migrate()` that predates this phase — the same four ALTERs exist verbatim at
@@ -157,17 +158,23 @@ const PRE_PHASE_8_QUEUE_JOB_SQL = `CREATE TABLE queue_job (
 // claim false. What would make it false is an UNEXPECTED column appearing here
 // that this file does not already know about and name, which is exactly what
 // the character-for-character comparison below still catches.
+// The multi-event migration (2026-11-30) rekeyed booth_state by booth_id; a
+// fresh store now creates that shape directly, with the same five data columns.
 const CURRENT_BOOTH_STATE_SQL = `CREATE TABLE booth_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        state TEXT NOT NULL DEFAULT 'IDLE',
-        updated_at TEXT NOT NULL DEFAULT 'now'
-      , current_job_id TEXT, attempt_open INTEGER NOT NULL DEFAULT 0, attempt_no INTEGER NOT NULL DEFAULT 0)`;
+        booth_id       TEXT PRIMARY KEY,
+        state          TEXT NOT NULL DEFAULT 'IDLE',
+        updated_at     TEXT NOT NULL DEFAULT 'now',
+        current_job_id TEXT,
+        attempt_open   INTEGER NOT NULL DEFAULT 0,
+        attempt_no     INTEGER NOT NULL DEFAULT 0
+      )`;
 
 // --- the one service under test -------------------------------------------
 
 let config: EnvConfig;
 let store: LocalStore;
 let queue: QueueService;
+let runtime: BoothRuntime;
 let agentServer: AgentServer;
 let displayServer: DisplayServer;
 let server: http.Server;
@@ -237,10 +244,16 @@ beforeAll(async () => {
   config = getConfig();
   store = getStore();
   agentServer = new AgentServer();
-  queue = createQueueService(agentServer, createNotificationService());
+  // Multi-event: as index.ts, the legacy token becomes booth 'default' and the
+  // runtime answers its config_request. No event is attached yet, so the
+  // runtime builds no queue and this probe keeps its own legacy one below.
+  store.ensureDefaultBooth(config.AGENT_WS_TOKEN);
+  runtime = new BoothRuntime({ store, agentServer });
+  runtime.start();
+  queue = createQueueService(agentServer, createNotificationService(), store);
   displayServer = new DisplayServer(queue, agentServer);
 
-  server = http.createServer(createApp({ config, store, queue, agentServer }));
+  server = http.createServer(createApp({ config, store, runtime, queue, agentServer }));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('no server address');
@@ -268,6 +281,7 @@ afterAll(async () => {
   try { agentSocket?.terminate(); } catch { /* already closed */ }
   displayServer?.stop();
   agentServer?.stop();
+  runtime?.stop();
   if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
   try { store?.close(); } catch { /* already closed */ }
   try { fs.rmSync(path.resolve(PATHS.uploadDir), { recursive: true, force: true }); } catch { /* best effort */ }
@@ -366,7 +380,7 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     expect(dashboard.status).toBe(200);
   });
 
-  it('creates an event, uploads a logo, attaches it and activates it — and the connected screen just changes (CMS-01, CMS-02, D-12)', async () => {
+  it('creates an event, uploads a logo, attaches it and opens it — and the connected screen just changes (CMS-01, CMS-02, D-12)', async () => {
     const created = await request(baseUrl)
       .post('/cms/api/events')
       .set('Cookie', sessionCookie)
@@ -391,12 +405,19 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
       .set('Cookie', sessionCookie)
       .send({ logo_url: logoUrl });
     expect(saved.status).toBe(200);
-
-    const activated = await request(baseUrl)
-      .post(`/cms/api/events/${eventId}/activate`)
+    await request(baseUrl)
+      .post(`/cms/api/events/${eventId}/ets-code`)
       .set('Cookie', sessionCookie)
-      .send({});
-    expect(activated.status).toBe(200);
+      .send({ etsEventCode: 'EVT1' })
+      .expect(200);
+
+    const opened = await request(baseUrl)
+      .post(`/cms/api/events/${eventId}/open`)
+      .set('Cookie', sessionCookie)
+      .send({ confirmed: true });
+    expect(opened.status).toBe(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    store.setActiveEvent(eventId);
 
     // The screen was connected before any of the above and was never told to
     // reload. This is the assertion the whole cutover rests on.
@@ -542,7 +563,7 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // ...and once an operator sets one in the CMS, all four travel. This is
     // the "four allow-listed fields" claim, measured where it is true.
     const saved = await request(baseUrl)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', sessionCookie)
       .send({ dslrBoothPassword: 'booth-local-secret' });
     expect(saved.status).toBe(200);

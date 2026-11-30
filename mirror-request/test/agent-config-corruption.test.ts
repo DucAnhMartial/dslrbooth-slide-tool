@@ -66,13 +66,13 @@ function makeStore(): { store: LocalStore; dbPath: string } {
 /** Writes a blob no code path in this repository can produce. */
 function corrupt(dbPath: string, column: 'current_json' | 'previous_json'): void {
   const raw = new Database(dbPath);
-  raw.prepare(`UPDATE agent_config SET ${column} = ? WHERE id = 1`).run(CORRUPT);
+  raw.prepare(`UPDATE agent_config SET ${column} = ? WHERE booth_id = 'default'`).run(CORRUPT);
   raw.close();
 }
 
 function readRaw(dbPath: string): { current_json: string; previous_json: string | null } {
   const raw = new Database(dbPath);
-  const row = raw.prepare('SELECT current_json, previous_json FROM agent_config WHERE id = 1').get() as {
+  const row = raw.prepare("SELECT current_json, previous_json FROM agent_config WHERE booth_id = 'default'").get() as {
     current_json: string;
     previous_json: string | null;
   };

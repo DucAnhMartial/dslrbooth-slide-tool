@@ -915,7 +915,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const boothColumns = (
         new Database(dbPath, { readonly: true }).prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>
       ).map((c) => c.name);
-      expect(boothColumns).toEqual(['id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no']);
+      expect(boothColumns).toEqual(['booth_id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no']);
 
       const pendingColumns = (
         new Database(dbPath, { readonly: true }).prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>
@@ -964,7 +964,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const pendingColumns = (
         new Database(dbPath, { readonly: true }).prepare('PRAGMA table_info(pending_print)').all() as Array<{ name: string }>
       ).map((c) => c.name);
-      expect(boothColumns).toEqual(['id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no']);
+      expect(boothColumns).toEqual(['booth_id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no']);
       expect(pendingColumns).toHaveLength(11);
 
       // The pre-existing row is still there, unharmed by the no-op re-migration.
@@ -1164,15 +1164,17 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       // column on one of these five, this case fails and names the table.
       // booth_state/pending_print's arrays were updated for Phase 11
       // (D11-01/D11-04/D11-05, both additive — see the migration idempotency
-      // block below for the same two tables proven against a real database).
+      // block below for the same two tables proven against a real database),
+      // and again for multi-event (queue_job.event_id, booth_state keyed by booth_id).
       const baseline: Record<string, string[]> = {
-        registration: ['id', 'name', 'email', 'phone', 'mode', 'registered_at', 'raw_payload', 'received_at'],
+        // Multi-event (additive): ets_event_id, ets_event_code.
+        registration: ['id', 'name', 'email', 'phone', 'mode', 'registered_at', 'raw_payload', 'received_at', 'ets_event_id', 'ets_event_code'],
         queue_job: [
           'id', 'registration_id', 'status', 'queued_at', 'dispatched_at', 'acknowledged_at',
           'session_started_at', 'session_ended_at', 'completed_at', 'ack_error_message',
-          'stall_reason', 'retries',
+          'stall_reason', 'retries', 'event_id',
         ],
-        booth_state: ['id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no'],
+        booth_state: ['booth_id', 'state', 'updated_at', 'current_job_id', 'attempt_open', 'attempt_no'],
         notification_record: ['jobId', 'status', 'attempts', 'lastError', 'photoUrl', 'dueAt', 'updatedAt'],
         pending_print: [
           'jobId', 'composite_path', 'status', 'opened_at', 'expires_at', 'resolved_at', 'updated_at',
@@ -1331,7 +1333,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       expect(store.getAgentConfig()).toEqual({ logLevel: 'info' });
     });
 
-    it('agent_config is a single row — a second insert is refused by CHECK (id = 1)', () => {
+    it('agent_config is one row per booth — a second insert for the same booth is refused by its primary key', () => {
       store = new LocalStore(dbPath);
       store.saveAgentConfig({ logLevel: 'info' });
       store.saveAgentConfig({ logLevel: 'warn' });
@@ -1342,7 +1344,7 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       const count = raw.prepare('SELECT COUNT(*) AS n FROM agent_config').get() as { n: number };
       expect(count.n).toBe(1);
       expect(() =>
-        raw.prepare('INSERT INTO agent_config (id, current_json) VALUES (2, ?)').run('{}'),
+        raw.prepare("INSERT INTO agent_config (booth_id, current_json) VALUES ('default', ?)").run('{}'),
       ).toThrow();
       raw.close();
     });

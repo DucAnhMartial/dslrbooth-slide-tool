@@ -8,7 +8,8 @@ import {
   renderCmsEventListPage,
   renderCmsEventCreatePage,
   renderCmsEventFormPage,
-  renderCmsActivateConfirmPage,
+  renderCmsOpenCloseConfirmPage,
+  renderCmsRejectWaitingConfirmPage,
   renderCmsDeleteConfirmPage,
   FONT_CHOICES,
   LAYOUT_STYLES,
@@ -22,9 +23,14 @@ import {
   CAPTION_FONTS,
   CAPTION_POSITIONS,
   SAVE_ERROR,
+  ETS_CODE_TAKEN,
+  EVENT_IN_USE,
+  NO_ETS_CODE,
+  ETS_CODE_MAX,
 } from './cmsEventPages';
 import type { EventConfig, CaptionItem } from '../types';
 import type { EventSummary, EventUpdatePatch } from '../state/localStore';
+import type { BoothRuntime } from '../booth/boothRuntime';
 
 const log = labelLogger('cms');
 
@@ -41,12 +47,10 @@ const log = labelLogger('cms');
  * cannot enqueue, requeue, complete or fail a job because it was never handed
  * a way to.
  *
- * `getQueueLength()` is the one queue-shaped member, and it is a READ. D-02
- * requires the CMS to tell the operator how many guests are still waiting
- * before it switches the live event, which cannot be done without asking. The
- * boundary this interface enforces is "the CMS never writes to the queue", and
- * a count satisfies it: there is no method here that could change a queue row
- * even by accident.
+ * Opening or closing an event changes intake and dispatch only through the
+ * event row and `runtime.refresh()`. The one queue write is
+ * `rejectQueuedJobs`, which can only fail an event's still-`queued` jobs
+ * (spec §5.2) — never dispatch, requeue or touch a job already in flight.
  */
 export interface CmsEventStore {
   createEvent(input: { name: string }): EventSummary;
@@ -55,12 +59,14 @@ export interface CmsEventStore {
   // only a COUNT, while the files on disk are named after the job ids (PHO-03).
   listEventPhotoJobIds(eventId: string): string[];
   deleteEvent(id: string): { deleted: boolean; photosDeleted: number; wasActive: boolean };
+  eventInUse(eventId: string): 'open' | 'booth' | 'jobs' | null;
   listEvents(): EventSummary[];
   getEventConfig(id: string): EventConfig | undefined;
-  getActiveEventId(): string | undefined;
-  setActiveEvent(eventId: string | null): void;
+  linkEventToEts(eventId: string, rawCode: string | null): void;
+  openEvent(eventId: string): void;
+  closeEvent(eventId: string): void;
   countEventPhotos(eventId: string): number;
-  getQueueLength(): number;
+  rejectQueuedJobs(eventId: string): number;
 }
 
 /**
@@ -351,6 +357,7 @@ export function validateEventPatch(
  */
 export function createCmsEventRoutes(
   store: CmsEventStore,
+  runtime: Pick<BoothRuntime, 'refresh'>,
   opts: CmsEventRouteOptions = {},
 ): ReturnType<typeof Router> {
   const router = Router();
@@ -360,10 +367,7 @@ export function createCmsEventRoutes(
 
   function renderList(res: Response): void {
     res.type('html').send(
-      renderCmsEventListPage({
-        events: store.listEvents(),
-        activeEventId: store.getActiveEventId(),
-      }),
+      renderCmsEventListPage({ events: store.listEvents() }),
     );
   }
 
@@ -380,13 +384,14 @@ export function createCmsEventRoutes(
 
   router.get('/events/:id', (req: Request, res: Response) => {
     const event = store.getEventConfig(req.params.id);
-    if (!event) {
+    const summary = store.listEvents().find((candidate) => candidate.id === req.params.id);
+    if (!event || !summary) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
     const notice =
       req.query.saved !== undefined ? 'saved' : req.query.error !== undefined ? 'error' : undefined;
-    res.type('html').send(renderCmsEventFormPage({ event, notice }));
+    res.type('html').send(renderCmsEventFormPage({ event, summary, notice }));
   });
 
   router.post('/api/events', (req: Request, res: Response) => {
@@ -436,24 +441,88 @@ export function createCmsEventRoutes(
     res.status(200).json({ id, saved: true });
   });
 
-  /**
-   * D-02's confirmation view. Reads the LIVE queue length so the operator is
-   * told how many guests are still waiting before the screens change under
-   * them — the compensating control that replaces a block (T-08-18).
-   */
-  router.get('/events/:id/activate', (req: Request, res: Response) => {
+  // Open/close confirmations: the copy says what the operator is about to change.
+  for (const action of ['open', 'close'] as const) {
+    router.get(`/events/:id/${action}`, (req: Request, res: Response) => {
+      const event = store.listEvents().find((candidate) => candidate.id === req.params.id);
+      if (!event) {
+        res.status(404).json({ error: 'Event not found' });
+        return;
+      }
+      res.type('html').send(renderCmsOpenCloseConfirmPage({ event, action }));
+    });
+
+    router.post(`/api/events/:id/${action}`, (req: Request, res: Response) => {
+      const id = req.params.id;
+      if (!store.getEventConfig(id)) {
+        res.status(404).json({ error: 'Event not found' });
+        return;
+      }
+      // Carried in the request, not a dialog: a restored tab or bookmark must not open intake silently.
+      if (((req.body ?? {}) as { confirmed?: unknown }).confirmed !== true) {
+        res.status(409).json({ error: 'Confirmation required' });
+        return;
+      }
+      if (action === 'open' && !store.listEvents().find((e) => e.id === id)?.etsEventCode) {
+        res.status(409).json({ error: NO_ETS_CODE });
+        return;
+      }
+      if (action === 'open') store.openEvent(id);
+      else store.closeEvent(id);
+      runtime.refresh();
+      log.info(`${action === 'open' ? 'Opened' : 'Closed'} event ${id}`);
+      res.status(200).json({ id, isOpen: action === 'open' });
+    });
+  }
+
+  router.get('/events/:id/reject-waiting', (req: Request, res: Response) => {
     const event = store.listEvents().find((candidate) => candidate.id === req.params.id);
     if (!event) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
-    res.type('html').send(
-      renderCmsActivateConfirmPage({
-        event,
-        queueLength: store.getQueueLength(),
-        alreadyActive: store.getActiveEventId() === event.id,
-      }),
-    );
+    res.type('html').send(renderCmsRejectWaitingConfirmPage({ event }));
+  });
+
+  router.post('/api/events/:id/reject-waiting', (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!store.getEventConfig(id)) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+    if (((req.body ?? {}) as { confirmed?: unknown }).confirmed !== true) {
+      res.status(409).json({ error: 'Confirmation required' });
+      return;
+    }
+    const rejected = store.rejectQueuedJobs(id);
+    log.info(`Rejected ${rejected} waiting guest(s) of event ${id}`);
+    res.status(200).json({ rejected });
+  });
+
+  /** Link (or unlink with an empty value) the ets_web event code whose guests this event takes. */
+  router.post('/api/events/:id/ets-code', (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!store.getEventConfig(id)) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+    const raw = ((req.body ?? {}) as { etsEventCode?: unknown }).etsEventCode;
+    if (raw !== null && (typeof raw !== 'string' || raw.trim().length > ETS_CODE_MAX)) {
+      res.status(400).json({ error: SAVE_ERROR });
+      return;
+    }
+    try {
+      store.linkEventToEts(id, raw);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ets_event_code already linked') {
+        res.status(409).json({ error: ETS_CODE_TAKEN });
+        return;
+      }
+      throw err;
+    }
+    runtime.refresh();
+    log.info(`Linked event ${id} to ets event code ${raw?.trim() || '(none)'}`);
+    res.status(200).json({ id, etsEventCode: raw?.trim() || null });
   });
 
   router.get('/events/:id/delete', (req: Request, res: Response) => {
@@ -466,50 +535,8 @@ export function createCmsEventRoutes(
       renderCmsDeleteConfirmPage({
         event,
         photoCount: store.countEventPhotos(event.id),
-        isActive: store.getActiveEventId() === event.id,
       }),
     );
-  });
-
-  router.post('/api/events/:id/activate', (req: Request, res: Response) => {
-    const id = req.params.id;
-    if (!store.getEventConfig(id)) {
-      res.status(404).json({ error: 'Event not found' });
-      return;
-    }
-
-    /**
-     * D-02, enforced HERE and not in a dialog.
-     *
-     * With guests still queued the switch needs an explicit confirmation, and
-     * the confirmation has to be carried in the request — a browser dialog is
-     * a suggestion, and the mid-event operator this protects is exactly the
-     * person most likely to be driving a second tab, a bookmarked URL, or a
-     * page restored from history.
-     *
-     * What it is NOT is a block. The refusal below is conditional on the
-     * caller not having confirmed, never on the queue being non-empty:
-     * `confirmed: true` always proceeds. Blocking until the queue drained was
-     * rejected on measured evidence — a ticket once sat queued with nobody to
-     * shoot it, and a CMS that refuses to switch until that clears is a CMS
-     * that is unusable exactly when the room is busiest.
-     */
-    const waitingGuests = store.getQueueLength();
-    const confirmed = ((req.body ?? {}) as { confirmed?: unknown }).confirmed === true;
-    if (waitingGuests > 0 && !confirmed) {
-      log.info(`Active-event switch to ${id} needs confirmation — ${waitingGuests} guests still waiting`);
-      res.status(409).json({ error: 'Confirmation required', waitingGuests });
-      return;
-    }
-
-    // D-01: replaces the pointer; never appends. Nothing below this line reads
-    // or writes queue_job or booth_state, but switching to a DIFFERENT event moves
-    // the dispatch gate's cut-off, so guests received before it are held (counted in /health).
-    store.setActiveEvent(id);
-    // One masked line per switch is the audit trail T-08-18 accepts in place
-    // of a block.
-    log.info(`Activated event ${id} with ${waitingGuests} guests still waiting`);
-    res.status(200).json({ activeEventId: id });
   });
 
   /**
@@ -534,6 +561,14 @@ export function createCmsEventRoutes(
       return;
     }
 
+    // Deleting an event in use would leave its booth pointing nowhere and its
+    // waiting guests in a queue nothing serves.
+    const inUse = store.eventInUse(id);
+    if (inUse) {
+      res.status(409).json({ error: EVENT_IN_USE[inUse] });
+      return;
+    }
+
     // Read BEFORE the delete: `deleteEvent` is one SQL transaction that removes
     // the photo rows and returns only a count (PHO-03 / H7).
     const jobIds = store.listEventPhotoJobIds(id);
@@ -548,7 +583,6 @@ export function createCmsEventRoutes(
       : { removed: 0, failed: 0 };
     log.info(
       `Deleted event ${id} and ${result.photosDeleted} photo history rows` +
-        (result.wasActive ? ' — it was the active event, screens return to the shipped defaults' : '') +
         ` (files removed: ${files.removed}, not removed: ${files.failed})`,
     );
     if (files.failed > 0) {

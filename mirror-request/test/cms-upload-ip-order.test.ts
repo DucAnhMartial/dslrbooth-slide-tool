@@ -57,7 +57,7 @@ beforeAll(() => {
   const config = getConfig();
   store = getStore();
   agentServer = new AgentServer();
-  queue = createQueueService(agentServer);
+  queue = createQueueService(agentServer, undefined, store);
   app = createApp({ config, store, queue, agentServer });
 
   const limit = Math.ceil(config.CMS_UPLOAD_MAX_BYTES * (4 / 3)) + 65_536;

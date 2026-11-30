@@ -128,8 +128,22 @@ export function validateAgentConfigSubmission(raw: Record<string, unknown>): Val
  * re-checks authentication — the ordering in the parent router is the control,
  * exactly as it is for the event routes.
  */
-export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink): ReturnType<typeof Router> {
+export function createCmsAgentRoutes(
+  resolve: (boothId: string) => { name: string; store: CmsAgentStore; agent: CmsAgentLink } | undefined,
+): ReturnType<typeof Router> {
   const router = Router();
+
+  // Multi-event §5.3: agent_config is per booth; an unknown booth is a 404, never booth 'default'.
+  router.use(['/booths/:boothId/agent', '/api/booths/:boothId/agent'], (req: Request, res: Response, next) => {
+    const booth = resolve(req.params.boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Booth not found' });
+      return;
+    }
+    res.locals.booth = booth;
+    next();
+  });
+  const boothOf = (res: Response) => res.locals.booth as { name: string; store: CmsAgentStore; agent: CmsAgentLink };
 
   /**
    * One reload command per successful mutation, carrying nothing.
@@ -141,11 +155,12 @@ export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink):
    * live socket to answer on. Returns whether it was delivered — which is a
    * report, not a verdict on the save.
    */
-  function askAgentToReload(): boolean {
+  function askAgentToReload(agent: CmsAgentLink): boolean {
     return agent.sendEvent({ type: 'reload_config' });
   }
 
-  router.get('/agent', (_req: Request, res: Response) => {
+  router.get('/booths/:boothId/agent', (req: Request, res: Response) => {
+    const { name, store, agent } = boothOf(res);
     const stored = pickSafeAgentConfig(store.getAgentConfig() ?? DEFAULT_AGENT_CONFIG);
     res.type('html').send(
       renderCmsAgentConfigPage({
@@ -155,11 +170,14 @@ export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink):
         // The value never leaves the database; only the fact that there is one.
         passwordSet: typeof stored.dslrBoothPassword === 'string' && stored.dslrBoothPassword.length > 0,
         agentOnline: agent.isAgentOnline(),
+        boothId: req.params.boothId,
+        boothName: name,
       }),
     );
   });
 
-  router.post('/api/agent', (req: Request, res: Response) => {
+  router.post('/api/booths/:boothId/agent', (req: Request, res: Response) => {
+    const { store, agent } = boothOf(res);
     const result = validateAgentConfigSubmission((req.body ?? {}) as Record<string, unknown>);
     if (!result.ok) {
       res.status(400).json({ error: AGENT_SAVE_ERROR });
@@ -172,7 +190,7 @@ export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink):
     const next = { ...current, ...result.patch };
     store.saveAgentConfig(next);
 
-    const delivered = askAgentToReload();
+    const delivered = askAgentToReload(agent);
     // Field NAMES only. `dslrBoothPassword`'s value is treated exactly like the
     // Agent bearer token: it never appears in a log line (T-08-22).
     log.info(
@@ -195,14 +213,15 @@ export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink):
    * has just rejected — the same button doing the opposite thing on the second
    * press, with no indication that it had. The second press is refused, plainly.
    */
-  router.post('/api/agent/restore', (_req: Request, res: Response) => {
+  router.post('/api/booths/:boothId/agent/restore', (_req: Request, res: Response) => {
+    const { store, agent } = boothOf(res);
     const restored = store.restorePreviousAgentConfig();
     if (!restored) {
       res.status(409).json({ error: AGENT_NO_PREVIOUS });
       return;
     }
 
-    const delivered = askAgentToReload();
+    const delivered = askAgentToReload(agent);
     log.info(
       'Restored the previous Agent configuration' +
         (delivered ? ' and asked the Agent to reload' : ' — Agent offline, it will pull on reconnect'),
@@ -220,8 +239,8 @@ export function createCmsAgentRoutes(store: CmsAgentStore, agent: CmsAgentLink):
    * and inventing a second liveness mechanism here would give the operator two
    * answers that can disagree.
    */
-  router.post('/api/agent/test', (_req: Request, res: Response) => {
-    const online = agent.isAgentOnline();
+  router.post('/api/booths/:boothId/agent/test', (_req: Request, res: Response) => {
+    const online = boothOf(res).agent.isAgentOnline();
     res.status(200).json({ online, message: online ? AGENT_TEST_SUCCESS : AGENT_TEST_FAILURE });
   });
 

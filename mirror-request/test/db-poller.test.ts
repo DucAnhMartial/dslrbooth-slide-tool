@@ -345,6 +345,7 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
       phone: '',
       mode: 'print',
       registered_at: registeredAt,
+      ets_event_code: 'EVT-BIND',
     };
   }
 
@@ -415,6 +416,10 @@ describe('registered_at bind type across the mysql2 -> better-sqlite3 boundary (
   it('the DATE_FORMAT string form the projection actually emits binds cleanly: registration stored, one job enqueued, cursor advances to that exact string', async () => {
     const row = makeRow('2026-08-11 10:00:00.000000');
     queryMock.mockResolvedValue([[row]]);
+    // Multi-event intake: only a ticket of an open, linked event gets a job.
+    const ev = store.createEvent({ name: 'Bind' });
+    store.linkEventToEts(ev.id, 'EVT-BIND');
+    store.openEvent(ev.id, 0);
 
     const poller = new DBPoller(3000, 50, store, dbConfig);
     poller.start();

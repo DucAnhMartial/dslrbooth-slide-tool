@@ -52,6 +52,23 @@ describe('loadConfig() — production-strict validation and Phase 1 defaults', (
     expect(() => loadConfig()).not.toThrow();
   });
 
+  it('starts in production without AGENT_WS_TOKEN (booths bring their own codes) but refuses its placeholder', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DB_PASSWORD = 'real-db-password';
+    process.env.WEBHOOK_HMAC_SECRET = 'real-webhook-secret';
+    process.env.PROXY_IP_WHITELIST = '10.0.0.5';
+    process.env.DISPLAY_IP_WHITELIST = '10.0.0.20';
+    process.env.CMS_IP_WHITELIST = '10.0.0.30';
+    process.env.PHOTO_URL_ALLOWED_HOSTS = 'photos.example';
+
+    delete process.env.AGENT_WS_TOKEN;
+    expect(loadConfig().AGENT_WS_TOKEN).toBe('');
+    process.env.AGENT_WS_TOKEN = 'real-agent-token';
+    expect(loadConfig().AGENT_WS_TOKEN).toBe('real-agent-token');
+    process.env.AGENT_WS_TOKEN = 'replace-with-agent-token';
+    expect(() => loadConfig()).toThrowError(/AGENT_WS_TOKEN/);
+  });
+
   it('throws naming DISPLAY_IP_WHITELIST when NODE_ENV=production and it is unset (D-09, Assumption A4)', () => {
     process.env.NODE_ENV = 'production';
     process.env.AGENT_WS_TOKEN = 'real-agent-token';

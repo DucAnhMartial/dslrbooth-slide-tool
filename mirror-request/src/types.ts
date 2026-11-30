@@ -8,6 +8,9 @@ export interface Registration {
   mode: string;
   qr_token?: string;
   registered_at: string;
+  /** ets_web ticketing_ticket.event_id and its event_code, from the VIEW (multi-event). */
+  ets_event_id?: number | null;
+  ets_event_code?: string | null;
 }
 
 export interface QueueJob {
@@ -30,6 +33,8 @@ export interface QueueJob {
   ack_error_message?: string;
   stall_reason?: string;
   retries: number;
+  /** The CMS event this job belongs to (multi-event); NULL for jobs from before it. */
+  event_id?: string | null;
 }
 
 export interface AgentMessage {

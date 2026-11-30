@@ -51,12 +51,31 @@ export type StatusConfig = Pick<
   | 'STATUS_RATE_LIMIT_MAX_KEYS'
 >;
 
+/** The booth a job belongs to: its queue, its Agent link and its scoped store. */
+export interface StatusBooth {
+  queue: StatusQueue;
+  channel: StatusAgent;
+  store: LocalStore;
+}
+
+/**
+ * `forJob` (multi-event): read each job from its own booth. A job whose event
+ * has no booth reads as an empty, offline booth, so the guest sees "waiting"
+ * with no estimate. Without it, the single `queue`/`agent` serve every job.
+ */
 export function createStatusRouter(
   store: LocalStore,
   queue: StatusQueue,
   agent: StatusAgent,
   cfg: StatusConfig,
+  forJob?: (jobId: string) => StatusBooth | undefined,
 ): ReturnType<typeof Router> {
+  const noBooth: StatusBooth = {
+    queue: { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null },
+    channel: { isAgentOnline: () => false },
+    store,
+  };
+
   const router = Router();
 
   // D-10: built inside the factory, not at module scope, so each router
@@ -123,8 +142,9 @@ export function createStatusRouter(
   });
 
   function respond(job: { status: string }, jobId: string, res: Response): Response {
-    const queuePosition = queue.getQueuePosition(jobId) ?? null;
-    const queueLength = queue.getQueueLength();
+    const booth = forJob ? (forJob(jobId) ?? noBooth) : { queue, channel: agent, store };
+    const queuePosition = booth.queue.getQueuePosition(jobId) ?? null;
+    const queueLength = booth.queue.getQueueLength();
 
     // The live-bug fix. index.ts read `job.registration?.name` off the bare
     // `SELECT * FROM queue_job` row returned by getJob() — a row that has no
@@ -141,11 +161,11 @@ export function createStatusRouter(
     // toPhotoDelivery and is commented there, because D-11 depends on it.
     const photoDelivery = toPhotoDelivery(store.getNotification(jobId)?.status, job.status);
 
-    const boothState = store.getBoothState();
+    const boothState = booth.store.getBoothState();
     // D-05: when nothing can be dispatched, say so and suppress the estimate.
-    const boothPaused = !agent.isAgentOnline();
+    const boothPaused = !booth.channel.isAgentOnline();
 
-    const announced = queue.getAnnouncement()?.jobId === jobId;
+    const announced = booth.queue.getAnnouncement()?.jobId === jobId;
     const status = toGuestStatus({ jobStatus: job.status, announced, photoDelivery });
 
     /**
@@ -176,7 +196,7 @@ export function createStatusRouter(
       status,
       photoDelivery,
       boothPaused,
-      ...(canServe ? { waitEstimate: computeEstimate(queuePosition, boothState) } : {}),
+      ...(canServe ? { waitEstimate: computeEstimate(queuePosition, boothState, booth.store) } : {}),
     };
 
     // No booth-state string, agent-online boolean, stall reason, retry count
@@ -189,7 +209,7 @@ export function createStatusRouter(
   // non-null assumption about queuePosition sound: `status === 'waiting'`
   // implies `job.status === 'queued'`, and getQueuePosition() returns a
   // position for exactly the queued set.
-  function computeEstimate(queuePosition: number | null, boothState: BoothState): WaitRange {
+  function computeEstimate(queuePosition: number | null, boothState: BoothState, boothStore: LocalStore): WaitRange {
     const ahead = Math.max(0, (queuePosition ?? 1) - 1);
     // The +1 covers the session currently running or about to be dispatched.
     // That guest is NOT in the queued set that getQueuePosition() and
@@ -198,7 +218,7 @@ export function createStatusRouter(
     const inFlight = boothState === 'BUSY' || boothState === 'ANNOUNCING' ? 1 : 0;
 
     return estimateWaitMs(
-      store.getRecentSessionDurationsMs(cfg.WAIT_ESTIMATE_SAMPLE_SIZE),
+      boothStore.getRecentSessionDurationsMs(cfg.WAIT_ESTIMATE_SAMPLE_SIZE),
       ahead + inFlight,
       {
         minSamples: cfg.WAIT_ESTIMATE_MIN_SAMPLES,

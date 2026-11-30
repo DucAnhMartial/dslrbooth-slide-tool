@@ -19,8 +19,10 @@ import {
 } from './cmsAuth';
 import { renderCmsLoginPage } from './cmsPages';
 import { createCmsEventRoutes, type CmsEventStore } from './cmsEventRoutes';
-import { createCmsAgentRoutes, type CmsAgentStore, type CmsAgentLink } from './cmsAgentRoutes';
-import { createCmsBoothRoutes, type CmsBoothLink } from './cmsBoothRoutes';
+import { createCmsAgentRoutes, type CmsAgentLink } from './cmsAgentRoutes';
+import { createCmsBoothRoutes, type CmsBoothStore } from './cmsBoothRoutes';
+import type { BoothRuntime } from '../booth/boothRuntime';
+import type { AgentChannel } from '../agent/agentServer';
 import { createCmsPhotoRoutes, type CmsPhotoStore } from './cmsPhotoRoutes';
 import { createCmsNotificationRoutes, type CmsNotificationStore } from './cmsNotificationRoutes';
 
@@ -79,9 +81,10 @@ const LOGIN_ERROR = 'Sai tên đăng nhập hoặc mật khẩu. Vui lòng thử
  * Route order inside this router is load-bearing:
  *   1. GET/POST /login and POST /logout  — reachable WITHOUT a session
  *   2. requireSession()                  — everything below needs one
- *   3. createCmsEventRoutes(store)       — the dashboard and mutations
- *   4. createCmsAgentRoutes(store,agent) — UI-02's Agent configuration
- *   5. createCmsBoothRoutes(boothLink)   — D11-08's operator release door,
+ *   3. createCmsEventRoutes(store,runtime) — the dashboard and mutations
+ *   4. createCmsAgentRoutes(resolve)    — UI-02's Agent configuration, per booth
+ *   5. createCmsBoothRoutes(store, agentServer, runtime) — booths (§5.2) and
+ *                                          D11-08's per-booth operator release door,
  *                                          the phase 11 CMS mutation
  *   6. createCmsPhotoRoutes(store)       — CMS-03's photo history, and the
  *                                          system's only deletion path for it
@@ -131,10 +134,10 @@ export function safeNextTarget(raw: unknown): string {
 }
 
 export function createCmsRouter(
-  store: CmsEventStore & CmsAgentStore & CmsPhotoStore & CmsNotificationStore,
+  store: CmsEventStore & CmsBoothStore & CmsPhotoStore & CmsNotificationStore,
   cfg: CmsConfig,
-  agent: CmsAgentLink,
-  boothLink: CmsBoothLink,
+  agentServer: { channel(boothId: string): CmsAgentLink & Pick<AgentChannel, 'disconnect'> },
+  runtime: BoothRuntime,
   opts: { now?: () => number } = {},
 ): ReturnType<typeof Router> {
   const router = Router();
@@ -248,9 +251,12 @@ export function createCmsRouter(
   });
 
   router.use(createRequireSession(sessions, cookieName));
-  router.use(createCmsEventRoutes(store));
-  router.use(createCmsAgentRoutes(store, agent));
-  router.use(createCmsBoothRoutes(boothLink));
+  router.use(createCmsEventRoutes(store, runtime));
+  router.use(createCmsAgentRoutes((boothId) => {
+    const booth = store.listBooths().find((b) => b.id === boothId);
+    return booth && { name: booth.name, store: store.forBooth(booth.id, booth.eventId), agent: agentServer.channel(booth.id) };
+  }));
+  router.use(createCmsBoothRoutes(store, agentServer, runtime));
   router.use(createCmsPhotoRoutes(store));
   router.use(createCmsNotificationRoutes(store));
 

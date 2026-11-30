@@ -3,13 +3,12 @@ import path from 'path';
 import fs from 'fs';
 import type { EnvConfig } from './types';
 import type { LocalStore } from './state/localStore';
-import type { QueueService } from './queue/queueService';
+import type { BoothRuntime, DefaultBoothQueue } from './booth/boothRuntime';
 import type { AgentServer } from './agent/agentServer';
 import { labelLogger } from './logging/logger';
 import { createMirrorReceiver } from './ingestion/mirrorReceiver';
 import { jsonWithRawBody } from './ingestion/webhookAuth';
-import { readAgentConfigForAgent } from './agent/agentConfigContract';
-import { renderDisplayPage } from './display/displayPage';
+import { renderDisplayChooserPage, renderDisplayPage } from './display/displayPage';
 import { renderSlidesPage, safeInsetFromQuery } from './display/slidesPage';
 import { createStatusRouter } from './status/statusRoute';
 import { createHealthRouter, type IngestionStatusSource } from './ops/healthRoute';
@@ -23,18 +22,27 @@ const log = labelLogger('server');
 export interface ServiceDeps {
   config: EnvConfig;
   store: LocalStore;
-  queue: QueueService;
+  /**
+   * Multi-event: one queue per booth. Not read by any route yet; Tasks 8-12
+   * switch status, display, CMS and /health from `queue`/`agentServer` to it.
+   */
+  runtime: BoothRuntime;
+  /** Interim: booth 'default''s queue (defaultBoothQueue(runtime) in production). */
+  queue: DefaultBoothQueue;
+  /** Its single-booth methods (isAgentOnline, sendEvent) are booth 'default''s channel. */
   agentServer: AgentServer;
   // OBS-04: REQUIRED, so `tsc` (which covers src/**, not test/) refuses an
   // index.ts that builds the app without the DB poller - the one wiring step no
   // unit test of buildHealthReport() can see go missing.
   poller: IngestionStatusSource;
+  /** Multi-event §5.5: `/display-screen` without `event` shows the event chooser (production). */
+  requireDisplayEvent?: boolean;
 }
 
 /**
  * Every HTTP route and middleware this service serves, in the ONE order that
- * makes them correct, plus the one non-HTTP wiring step (the Agent's
- * configuration answer) that used to sit inline beside them.
+ * makes them correct. (The Agent's configuration answer that used to sit
+ * here is now per booth, in BoothRuntime.)
  *
  * WHY THIS IS A FUNCTION AND NOT THE TOP OF `index.ts` (plan 08-06):
  * `index.ts` builds its world at module load and calls `app.listen()` there,
@@ -167,6 +175,15 @@ export function createApp(deps: ServiceDeps): express.Express {
     // revalidates, which leaves a stale copy on disk for an offline moment to
     // resurrect.
     res.set('Cache-Control', 'no-store');
+    // Multi-event: a screen follows one event; without one it picks, and the
+    // WS refuses it anyway (4404). Only the selected view and safe inset are carried over.
+    if (deps.requireDisplayEvent && (typeof req.query.event !== 'string' || !req.query.event)) {
+      const slides = req.query.view === 'slides';
+      const safe = safeInsetFromQuery(req.query.safe);
+      const keep = `${slides ? '&view=slides' : ''}${slides && safe ? `&safe=${safe}` : ''}`;
+      res.type('html').send(renderDisplayChooserPage(store.getOpenEvents(), keep));
+      return;
+    }
     // D9-01/D9-03/T-09-02: the ONLY variant selection mechanism, and it lives
     // INSIDE this second handler, below the allow-list gate above — a
     // variant mounted as its own route would be a display surface with no
@@ -214,20 +231,11 @@ export function createApp(deps: ServiceDeps): express.Express {
     }),
   );
 
-  // UI-02 / D-17: the Agent PULLS its configuration. This is the whole of the
-  // service's side of that round trip — the Agent asks on connect (and again
-  // whenever a CMS save sends it a `reload_config`), and this callback answers
-  // from `agent_config`, projected onto D-16's allow-list. It takes no argument
-  // because there is nothing about the request worth reading: configuration
-  // travels one way.
-  //
-  // Not an HTTP route, and deliberately here anyway: it is wiring, it lives at
-  // the same seam as the routes below, and a service whose Agent link is
-  // unwired looks exactly like a healthy one until a booth asks for its
-  // configuration mid-event.
-  agentServer.registerConfigRequestHandler(() => readAgentConfigForAgent(store));
+  // UI-02 / D-17: the Agent's config_request is answered per booth, from that
+  // booth's agent_config, by BoothRuntime (src/booth/boothRuntime.ts) — no
+  // longer wired here.
 
-  app.use(createStatusRouter(store, queue, agentServer, config));
+  app.use(createStatusRouter(store, queue, agentServer, config, (jobId) => deps.runtime.forJob(jobId)));
 
   // GET /health — the service-level operational report. Distinct from
   // createStatusRouter above, which serves GET /status/:jobId, a per-guest
@@ -248,8 +256,21 @@ export function createApp(deps: ServiceDeps): express.Express {
   };
   app.use(createHealthRouter({
     store, agent: agentServer, config, ingestion, disk,
-    boothFault: () => queue.getBoothFault() !== undefined,
-    queuedBlockedByEventGate: () => store.countQueuedJobsBlockedByEventGate(),
+    booths: () => store.listBooths().map((b) => {
+      const entry = deps.runtime.all().find((e) => e.boothId === b.id);
+      const scoped = store.forBooth(b.id, b.eventId);
+      const fault = entry?.queue.getBoothFault();
+      return {
+        boothId: b.id, name: b.name, eventId: b.eventId,
+        agentOnline: agentServer.channel(b.id).isAgentOnline(),
+        boothState: scoped.getBoothState(),
+        // A fixed label: the Agent's reason can carry the Local API URL with its password.
+        ...(fault ? { fault: /Incorrect password/i.test(fault.reason) ? 'wrong Local API password' : 'Local API unreachable' } : {}),
+        queued: b.eventId ? scoped.getQueueLength() : 0,
+      };
+    }),
+    openEvents: () => store.getOpenEvents(),
+    unlinkedEtsEvents: () => store.countUnlinkedEtsEventTickets(Date.now() - 86_400_000),
   }));
 
   // D-13's two layers, in the ONE order that makes them two layers: the IP
@@ -263,7 +284,7 @@ export function createApp(deps: ServiceDeps): express.Express {
   // config.CMS_IP_WHITELIST, never config.DISPLAY_IP_WHITELIST: the operator's
   // laptop and the room's TVs are different audiences on different network
   // paths (RESEARCH Pitfall 2).
-  app.use('/cms', createCmsIpGate(config.CMS_IP_WHITELIST), createCmsRouter(store, config, agentServer, queue));
+  app.use('/cms', createCmsIpGate(config.CMS_IP_WHITELIST), createCmsRouter(store, config, agentServer, deps.runtime));
 
   // D-15: uploaded branding assets. Gated by the UNION of the two allow-lists,
   // not by either alone — the room's TV has to fetch the event's logo and

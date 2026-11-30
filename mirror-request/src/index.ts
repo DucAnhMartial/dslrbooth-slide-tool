@@ -5,13 +5,14 @@ import { labelLogger } from './logging/logger';
 import { registerLogLevelSignalHandler } from './ops/logLevelControl';
 import { DBPoller } from './ingestion/dbPoller';
 import { createViewHealthProbe } from './ops/viewHealthProbe';
-import { createQueueService } from './queue/queueService';
+import { BoothRuntime, defaultBoothQueue, legacyTokenDrifted } from './booth/boothRuntime';
 import { AgentServer } from './agent/agentServer';
 import { createNotificationService } from './notifications/notificationService';
 import { DisplayServer } from './display/displayServer';
 import { createPhotoImageSweeper, PHOTO_SWEEP_RESOLVE_TIMEOUT_MS } from './photos/photoImageSweeper';
 import { PHOTO_ROUTE_PREFIX } from './photos/photoAssetStore';
 import { createApp } from './app';
+import { createQueueService } from './queue/queueService';
 
 const config = getConfig();
 const log = labelLogger('server');
@@ -22,19 +23,41 @@ const log = labelLogger('server');
 registerLogLevelSignalHandler();
 
 const store = getStore();
-const agentServer = new AgentServer({ store });
+// Multi-event: the Agent's token names its booth. The existing install keeps
+// connecting with AGENT_WS_TOKEN as booth 'default', created here before the
+// AgentServer can accept a connection.
+store.ensureDefaultBooth(config.AGENT_WS_TOKEN);
+if (legacyTokenDrifted(store, config.AGENT_WS_TOKEN)) {
+  log.warn("AGENT_WS_TOKEN changed but booth 'default' still uses its first token; rotate it in CMS → Booth");
+}
+const agentServer = new AgentServer({
+  store,
+  resolveBooth: (token) => store.findBoothByToken(token)?.id,
+  onBoothSeen: (boothId, now) => store.touchBooth(boothId, now),
+});
 const notifier = createNotificationService();
-const queue = createQueueService(agentServer, notifier);
-const displayServer = new DisplayServer(queue, agentServer);
+// One QueueService per booth attached to an event (src/booth/boothRuntime.ts).
+const runtime = new BoothRuntime({ store, agentServer, notifier });
+// Interim, until Tasks 8-12: the single-queue readers see booth 'default'.
+const queue = defaultBoothQueue(runtime);
+// Multi-event §5.5: each screen follows the event in its `?event=`; none or unknown is refused.
+const displayServer = new DisplayServer(queue, agentServer, store, {
+  requireEvent: true,
+  resolveEvent: (eventId) => runtime.forEvent(eventId),
+});
 
 // PHO-04: retries the image resolution that lost its first 4 s race. It is
 // handed QueueService.resolveAndStorePhotoImage, the method the capture path
 // itself calls, so the sweep and the first attempt cannot drift apart; and it
 // is handed the route prefix by parameter rather than re-spelling it, so the
 // "is this image_url already local?" test cannot drift from the route either.
+// resolveAndStorePhotoImage is jobId-keyed and scope-free, so a QueueService on
+// the root store resolves a job of any event, booth or not. Used ONLY for this:
+// never started and bound to no channel, so it dispatches nothing.
+const photoResolver = createQueueService(undefined, undefined, store);
 const photoSweeper = createPhotoImageSweeper({
   store,
-  resolveAndStore: (jobId, shareUrl, opts) => queue.resolveAndStorePhotoImage(jobId, shareUrl, opts),
+  resolveAndStore: (jobId, shareUrl, opts) => photoResolver.resolveAndStorePhotoImage(jobId, shareUrl, opts),
   localPrefix: PHOTO_ROUTE_PREFIX,
   intervalMs: config.PHOTO_SWEEP_INTERVAL_MS,
   limit: config.PHOTO_SWEEP_LIMIT,
@@ -67,7 +90,7 @@ const poller = new DBPoller(
 // This call is unconditional, exactly as the inline construction was: there is
 // no `require.main` guard and no branch that could leave a started process
 // serving nothing.
-const app = createApp({ config, store, queue, agentServer, poller });
+const app = createApp({ config, store, runtime, queue, agentServer, poller, requireDisplayEvent: true });
 
 // D-09: a broken registrations VIEW never blocks startup or the process —
 // probe.start() runs its first cycle detached, inside the app.listen
@@ -81,12 +104,9 @@ const server = app.listen(config.PORT, config.HOST, () => {
   );
   poller.start();
   probe.start();
-  try {
-    queue.recover();
-  } catch (err) {
-    log.warn(err instanceof Error ? err.message : String(err));
-  }
-  queue.start();
+  // Recovers and starts every booth's queue, and registers its channel
+  // handlers, before agentServer.start() below lets any Agent in.
+  runtime.start();
   notifier.start();
   photoSweeper.start();
   agentServer.start(server);
@@ -97,7 +117,7 @@ function shutdown(code: number): void {
   log.info('Shutting down');
   poller.stop();
   probe.stop();
-  queue.stop();
+  runtime.stop();
   notifier.stop();
   photoSweeper.stop();
   agentServer.stop();

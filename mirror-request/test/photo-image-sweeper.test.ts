@@ -39,7 +39,9 @@ function makeStore(): { store: LocalStore; dbPath: string; eventId: string } {
   openStores.push(store);
   store.createEvent({ name: 'E' });
   const eventId = store.listEvents()[0].id;
-  store.setActiveEvent(eventId);
+  // Multi-event: an event is swept because it is open, not through the legacy
+  // active_event pointer that nothing sets any more.
+  store.openEvent(eventId);
   return { store, dbPath, eventId };
 }
 
@@ -117,6 +119,27 @@ describe('Test 1 — the vertical slice: a NULL row inside the window is filled 
   });
 });
 
+describe('multi-event — every event is swept, with no active_event pointer', () => {
+  it('fills photos of open events and of a just-closed one (its last session may still be racing)', async () => {
+    const { store, dbPath, eventId } = makeStore();
+    store.createEvent({ name: 'F' });
+    const second = store.listEvents().find((e) => e.id !== eventId)!.id;
+    store.openEvent(second);
+    store.createEvent({ name: 'G' });
+    const closed = store.listEvents().find((e) => e.id !== eventId && e.id !== second)!.id;
+    addPhoto(store, eventId, 'A1', INSIDE);
+    addPhoto(store, second, 'B1', INSIDE);
+    addPhoto(store, closed, 'C1', INSIDE);
+    expect(store.getActiveEventId()).toBeUndefined();
+
+    await sweeperFor(store, async (jobId) => store.setEventPhotoImageUrl(jobId, '/photos/x.jpg')).sweep();
+
+    expect(rawImageUrl(dbPath, 'A1')).toBe('/photos/x.jpg');
+    expect(rawImageUrl(dbPath, 'B1')).toBe('/photos/x.jpg');
+    expect(rawImageUrl(dbPath, 'C1')).toBe('/photos/x.jpg');
+  });
+});
+
 describe('Test 2 — the sweeper is registered in the process lifecycle', () => {
   it('index.ts starts it with the startup block and stops it in shutdown', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8');
@@ -130,6 +153,14 @@ describe('Test 2 — the sweeper is registered in the process lifecycle', () => 
     // the registration is in the same two blocks, not a stray third place.
     expect(code.indexOf('photoSweeper.start()')).toBeGreaterThan(code.indexOf('notifier.start()'));
     expect(code.indexOf('photoSweeper.stop()')).toBeGreaterThan(code.indexOf('notifier.stop()'));
+  });
+
+  it('index.ts resolves swept photos without a booth runtime, so a job of an event with no booth is retried', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8');
+    const block = src.slice(src.indexOf('createPhotoImageSweeper({'), src.indexOf('localPrefix:'));
+    expect(block).not.toMatch(/runtime\./);
+    expect(block).toMatch(/photoResolver\.resolveAndStorePhotoImage\(/);
+    expect(src).toMatch(/const photoResolver = createQueueService\(undefined, undefined, store\);/);
   });
 
   it('start() twice makes one timer, stop() clears it, stop() twice does not throw', () => {
@@ -156,6 +187,9 @@ describe('Test 2 — the sweeper is registered in the process lifecycle', () => 
 describe('Test 3 — one shared function, not two copies of resolve -> download -> write', () => {
   it('the capture path and the sweep path both go through QueueService.resolveAndStorePhotoImage', async () => {
     const { store, eventId } = makeStore();
+    // The walk-in capture path below files under the store's event (a booth
+    // scope in production); on this root store that is the legacy pointer.
+    store.setActiveEvent(eventId);
     const qs = new QueueService(store);
     openServices.push(qs);
     qs.bindImageUrlResolver(async () => undefined);
@@ -201,6 +235,9 @@ describe('Test 4 — the predicate is "NULL or not local", not only NULL', () =>
 describe('Test 5 — the sweep path waits longer than the capture path', () => {
   it('hands a timeoutMs larger than RESOLVE_TIMEOUT_MS down to the resolver seam', async () => {
     const { store, eventId } = makeStore();
+    // The walk-in capture path below files under the store's event (a booth
+    // scope in production); on this root store that is the legacy pointer.
+    store.setActiveEvent(eventId);
     const qs = new QueueService(store);
     openServices.push(qs);
     const seen: Array<{ timeoutMs?: number } | undefined> = [];

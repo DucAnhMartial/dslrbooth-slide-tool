@@ -1,3 +1,4 @@
+import { NOOP_RUNTIME } from './helpers/cmsBoothLink';
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -46,7 +47,7 @@ function build() {
     express.urlencoded({ extended: false }),
     express.json(),
     createRequireSession(sessions, 'cms_session'),
-    createCmsEventRoutes(store, { uploadDir: makeTmpDir('gsd-caption-val-up-'), maxBytes: 5_242_880 }),
+    createCmsEventRoutes(store, NOOP_RUNTIME, { uploadDir: makeTmpDir('gsd-caption-val-up-'), maxBytes: 5_242_880 }),
   );
   return { app, cookie: `cms_session=${token}`, store };
 }

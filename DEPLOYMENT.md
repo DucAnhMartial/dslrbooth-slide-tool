@@ -156,15 +156,21 @@ dành ghi ở cột bên phải.
 
 | Khoá | Giá trị chỗ dành |
 |---|---|
-| `AGENT_WS_TOKEN` | `replace-with-agent-token` |
 | `DB_PASSWORD` | `replace-with-readonly-password` |
 | `CMS_USERNAME` | `replace-with-cms-username` |
 | `CMS_PASSWORD_HASH` | `replace-with-cms-password-hash` |
 
 Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
 thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
-`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
-Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
+`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` (nhiều sự kiện)
+nay **tuỳ chọn**: mỗi booth có mã kết nối riêng tạo trong CMS; nếu đặt, mã này
+được nhận làm "Booth mặc định" để Agent đã cài vẫn kết nối. Để trống thì được,
+còn để nguyên `replace-with-agent-token` thì service không khởi động. Đây là khoá
+**cũ, chỉ cho booth `default`**, và chỉ được đọc ở lần khởi động đầu sau nâng cấp
+(lúc tạo booth `default`): **đổi nó trong `.env` không thu hồi mã cũ** — muốn đổi
+mã thì vào CMS → Booth → "Đổi mã kết nối". Nếu `.env` lệch với mã booth `default`
+đang dùng, lúc khởi động log có dòng warn
+`AGENT_WS_TOKEN changed but booth 'default' still uses its first token; rotate it in CMS → Booth`. `CMS_USERNAME` và
 `CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
 không bao giờ là mật khẩu thô.
 
@@ -398,7 +404,10 @@ shell history. Dán kết quả vào `CMS_PASSWORD_HASH`, đặt `CMS_USERNAME`,
 Vào `http://<máy-chủ>:3002/cms` từ một IP nằm trong `CMS_IP_WHITELIST`. Hai
 lớp bảo vệ theo đúng thứ tự: chặn IP trước, đòi session sau.
 
-Trong CMS, tạo sự kiện và đặt nó thành sự kiện đang phát. Chi tiết: **OPS-RUNBOOK §12**.
+Trong CMS: tạo sự kiện, gắn mã sự kiện `ets_web` (`ets_event_code`), tạo booth
+(CMS → Booth) và gắn booth vào sự kiện, rồi **Mở** sự kiện. Không còn khái niệm
+"sự kiện đang phát": nhiều sự kiện có thể mở cùng lúc, mỗi sự kiện một booth.
+Chi tiết: **OPS-RUNBOOK §12 và §15**.
 
 Dashboard có dải `/health` ở đầu trang — dùng nó thay vì `curl` khi cần xem
 nhanh trạng thái.
@@ -444,7 +453,7 @@ Cấu hình lần đầu qua form trong ứng dụng, cần bốn giá trị:
 | Trường | Giá trị |
 |---|---|
 | `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` — chỉ khi booth và máy chủ chung LAN tin cậy; khác LAN thì `wss://<tên-miền>/agent` qua proxy TLS (`SECURITY.md`, mục giả định vận chuyển) |
-| `EXTENSION_SERVICE_WS_TOKEN` | đúng `AGENT_WS_TOKEN` ở §3 |
+| `EXTENSION_SERVICE_WS_TOKEN` | mã kết nối của booth này, lấy ở CMS → Booth (hiện **một lần** lúc tạo/đổi mã). Booth cài từ trước nâng cấp nhiều sự kiện dùng tiếp mã cũ (`AGENT_WS_TOKEN`, nay là "Booth mặc định") |
 | `DSLRBOOTH_API_PORT` | `1500` (mặc định của dslrBooth) |
 | `DSLRBOOTH_PASSWORD` | mật khẩu Local API của dslrBooth |
 
@@ -505,8 +514,16 @@ mới: **OPS-RUNBOOK §14**.
 Mỗi máy chạy màn hình mở trình duyệt full-screen tới:
 
 ```
-http://<máy-chủ>:3002/display-screen
+http://<máy-chủ>:3002/display-screen?event=<eventId>
+http://<máy-chủ>:3002/display-screen?event=<eventId>&view=slides   # chỉ slide
 ```
+
+Mỗi màn hình theo **một** sự kiện (nhiều sự kiện). Mở `/display-screen` không
+tham số thì trang liệt kê các sự kiện đang mở để chọn (không có dữ liệu khách);
+`WS /display` đóng kết nối mã `4404` nếu `event` thiếu hoặc không phải sự kiện
+CMS nào; sự kiện chưa gắn booth thì hiện màn chờ của chính nó (không hàng chờ).
+**Sau nâng cấp nhiều sự kiện, mọi TV đang mở `/display-screen` trần phải trỏ lại**
+sang URL có `?event=` (§11b).
 
 IP của máy đó **phải** nằm trong `DISPLAY_IP_WHITELIST`. Danh sách được kiểm
 **trước** khi nâng cấp lên WebSocket, nên IP sai sẽ nhận 403 chứ không phải
@@ -531,7 +548,8 @@ curl -s localhost:3002/health
 # 2. Poller có thật đang đọc DB
 grep "DB poller connected" mirror-request/logs/*.log | tail -1
 
-# 3. Agent đã kết nối
+# 3. Agent đã kết nối — trong "booths" của /health (bước 1), mỗi booth
+#    của sự kiện đang mở phải có "agentOnline": true
 grep -i "agent" mirror-request/logs/*.log | tail -5
 
 # 4. Đổi mức log không cần restart
@@ -571,7 +589,7 @@ có **nêu job id** để tra được ở `/status/:jobId`.
      booth không bị ảnh hưởng.
 
    Operator còn có một cửa thứ ba, chủ động: nút "Kết thúc khách này" trên
-   CMS (`POST /cms/api/booth/release`) — chốt ngay lập tức, không cần chờ ân
+   CMS (`POST /cms/api/booths/:boothId/release`) — chốt ngay lập tức, không cần chờ ân
    hạn, ghi `approved_by=operator`. Mô hình attempt đầy đủ, ba cửa duyệt, năm
    token log mới và cách trả lời khiếu nại của khách: **OPS-RUNBOOK §14**.
 
@@ -638,9 +656,10 @@ bị từ chối mọi request tới hết cửa sổ, kể cả mã đúng (đ�
 | Lùi cái gì | Cách |
 |---|---|
 | Máy chủ | `pm2 stop mirror-service`. Dữ liệu nằm trong SQLite tại `LOCAL_STORE_PATH`, không mất |
-| VIEW MySQL | `docs/migrations/06-rollback-registrations-table.sql` — có ghi cả baseline quyền trước cutover |
+| VIEW MySQL | `docs/migrations/06-rollback-registrations-table.sql` — có ghi cả baseline quyền trước cutover. Sau nâng cấp nhiều sự kiện thì **không** dùng: nó bỏ hai cột sự kiện và máy chủ mới ngừng nạp (§11b) |
 | Agent | Runbook Agent **§8** |
 | Job kẹt | **OPS-RUNBOOK §6** |
+| Bản nhiều sự kiện | §11b mục "Lùi lại" — dừng service rồi khôi phục bản backup; code cũ **không** chạy được trên DB đã migrate |
 
 Đổi mức log **không cần redeploy**: **OPS-RUNBOOK §11**.
 
@@ -693,7 +712,9 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
    Nên đặt `HEALTHCHECK_PING_URL` (healthchecks.io hoặc tương đương) để có người canh từ ngoài host.
 4. **Backup ra khỏi đĩa này** (D9): trỏ `BACKUP_DEST_DIR` sang đĩa/host khác (hoặc rsync sau mỗi
    `BACKUP_OK`), thêm một bản mỗi ngày giữ 14 ngày, và rsync cả `PHOTO_STORE_DIR` (ảnh không nằm trong DB backup).
-5. **Job cũ bị cổng sự kiện giữ** (136 job tháng 10, hoặc khách còn chờ khi chuyển sang sự kiện khác):
+5. *(Chỉ áp dụng cho bản trước nhiều sự kiện. Sau §11b, booth chỉ lấy job có `event_id`
+   của sự kiện mình, cổng `active_event` không còn dùng và migration 27 đã đóng job mở cũ
+   thành `pre_multi_event`.)* **Job cũ bị cổng sự kiện giữ** (136 job tháng 10, hoặc khách còn chờ khi chuyển sang sự kiện khác):
    `/health` báo `N queued job(s) predate the latest event activation`. Họ không bao giờ được gọi. Để đóng họ
    lại mà **giữ nguyên dữ liệu**, sau khi `npm run db:backup` thành công:
    ```bash
@@ -719,11 +740,89 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
 
 ---
 
+## 11b. Nâng cấp lên nhiều sự kiện
+
+Bản nhiều sự kiện (spec `docs/superpowers/specs/2026-11-30-multi-event-design.md`)
+cho một máy chủ chạy nhiều sự kiện song song, mỗi sự kiện một booth. Lần khởi
+động đầu chạy migration 21–29 trên SQLite: tạo lại `booth_state` và
+`agent_config` theo `booth_id` (25, 26), đóng mọi job còn mở (27), thêm cột sự
+kiện cho `event`, `queue_job`, `registration`. **Làm đúng thứ tự sau.**
+
+1. **Không có sự kiện nào đang chạy, mọi booth IDLE.** Kiểm `curl -s localhost:3002/health`
+   (`boothState` = `IDLE`) và không còn khách đứng ở booth. Lý do: migration 27 đánh
+   `failed` + `stall_reason = 'pre_multi_event'` mọi job `queued`/`dispatched`/`in_progress`
+   (không xoá dòng nào; log `Multi-event upgrade: failed <n> open job(s) with stall_reason pre_multi_event`).
+   Một booth đang trong cửa sổ retake/chờ in (`RETAKE_GRACE_MS`) lúc nâng cấp có thể bị đánh
+   `failed` `pre_multi_event` trong khi ô ảnh của khách vẫn còn mở — khách đó không nhận ảnh.
+2. **Backup ngay trước khi deploy:**
+   ```bash
+   cd mirror-request && npm run db:backup
+   ```
+   Chờ dòng `BACKUP_OK`. Đây là đường lùi duy nhất (xem "Lùi lại" bên dưới).
+3. **Chủ DB chạy VIEW mới TRƯỚC**: `mirror-request/docs/migrations/07-registrations-event.sql`
+   (pipe file, đừng dán — OPS-RUNBOOK §10 "Applying DDL with a non-ASCII literal"):
+   ```bash
+   mysql -u <chủ-DB> -p < mirror-request/docs/migrations/07-registrations-event.sql
+   ```
+   ```sql
+   SHOW COLUMNS FROM photobooth.registrations;
+   -- phải có thêm hai dòng: ets_event_id, ets_event_code
+   ```
+   VIEW mới chỉ thêm cột nên máy chủ cũ vẫn chạy được trên nó. Ngược lại thì không:
+   **máy chủ mới trên VIEW cũ không nạp gì** — poller lỗi ở mọi nhịp
+   (`DB poller cycle failed: … Unknown column …`) và `/health` cảnh báo
+   `Database ingestion is stopped: the registrations VIEW lacks the columns this version reads. Run docs/migrations/07-registrations-event.sql …`.
+4. **Deploy và restart:**
+   ```bash
+   cd mirror-request && npm ci && npm run build
+   pm2 restart mirror-service
+   ```
+5. **CMS** (`/cms`):
+   - Mỗi sự kiện: mở trang sự kiện, điền **mã sự kiện ets** (`ets_event_code` của `ets_web`), lưu.
+   - CMS → **Booth** (`/cms/booths`): booth đang cài từ trước đã thành **"Booth mặc định"**
+     (nếu `AGENT_WS_TOKEN` có đặt) và dùng tiếp mã cũ, Agent không phải sửa gì. Booth mới:
+     "Tạo booth" → mã kết nối hiện **một lần** → nhập vào ô mã kết nối của Agent trên máy booth đó.
+     Gắn mỗi booth vào đúng một sự kiện.
+   - **Mở** sự kiện. Booth mặc định tự nhận lại sự kiện đang phát cũ (nếu có), **nhưng sự kiện
+     đó khởi đầu ở trạng thái ĐÓNG** (`is_open = 0`): chưa ai được gọi cho tới khi bấm Mở. Thứ tự
+     cho sự kiện của booth mặc định: **gắn mã ets trước, rồi mới Mở** — sự kiện chưa có
+     `ets_event_code` thì CMS từ chối Mở (`409`). Chỉ khách check-in **sau** lần Mở đầu tiên mới
+     vào hàng.
+   - Đổi mã kết nối một booth (CMS → Booth → "Đổi mã kết nối") ngắt luôn Agent đang kết nối bằng
+     mã cũ; Agent chỉ nối lại khi nhập mã mới.
+   - **Trỏ lại mọi TV/màn hình phòng** sang `/display-screen?event=<eventId>` (màn chỉ slide:
+     `/display-screen?event=<eventId>&view=slides`; URL có sẵn trên trang sự kiện). TV còn mở
+     `/display-screen` trần sẽ chỉ thấy trang chọn sự kiện, và `WS /display` thiếu `event` bị
+     đóng `4404`.
+6. **Kiểm `/health`:**
+   ```bash
+   curl -s localhost:3002/health
+   ```
+   Đọc mảng `booths` (mỗi booth: `agentOnline`, `boothState`, `eventId`, `queued`, `fault`),
+   `warnings` (booth offline của sự kiện đang mở, sự kiện mở chưa có booth, VIEW thiếu cột) và
+   `notices` (vé check-in 24 h qua của mã sự kiện ets chưa gắn sự kiện CMS nào).
+
+**Cảnh báo — công cụ VIEW 06:** DDL sinh từ `src/ops/registrationsViewSql.ts`
+(`verifyRegistrationsView.ts --emit-sql`, `06-registrations-view.sql`, `06-cutover.sql`)
+dựng lại VIEW **6 cột** và âm thầm bỏ `ets_event_id`/`ets_event_code`;
+`06-rollback-registrations-table.sql` quay về bảng cũ cũng không có hai cột đó. Chạy
+lại bất kỳ cái nào thì máy chủ mới lập tức ngừng nạp (như bước 3). Sau nâng cấp, định nghĩa VIEW đang hiệu lực là
+`07-registrations-event.sql`.
+
+**Lùi lại:** `pm2 stop mirror-service`, khôi phục file SQLite từ bản backup ở bước 2,
+deploy lại code cũ, rồi start. Không có đường lùi nào khác: migration 25/26 tạo lại
+`booth_state`/`agent_config` theo `booth_id`, nên **code cũ không chạy được trên DB đã
+migrate**. Mọi thứ ghi sau lúc backup (khách, job, ảnh) mất khỏi SQLite khi khôi phục.
+VIEW 07 không cần lùi (máy chủ cũ chạy được trên nó).
+
+---
+
 ## 12. Checklist một trang
 
 ```
 MySQL
   [ ] chạy 06-cutover.sql, hai VIEW tạo xong
+  [ ] chạy 07-registrations-event.sql; SHOW COLUMNS có ets_event_id, ets_event_code (§11b)
   [ ] SHOW GRANTS — chỉ SELECT trên photobooth, không quyền nào trên ets_web
   [ ] verifyRegistrationsView.ts --source=view  → khớp
 
@@ -742,7 +841,7 @@ Máy chủ
 CMS
   [ ] cms:hash-password, đặt CMS_USERNAME + CMS_PASSWORD_HASH
   [ ] vào /cms được từ IP trong CMS_IP_WHITELIST
-  [ ] tạo sự kiện và đặt đang phát
+  [ ] tạo sự kiện, gắn ets_event_code, tạo/gắn booth, Mở sự kiện (§11b)
 
 Agent
   [ ] cài từ artifact chuyển qua kênh tin cậy, digest đã đối chiếu
@@ -754,7 +853,7 @@ Agent
 
 Màn hình
   [ ] mỗi IP màn hình có trong DISPLAY_IP_WHITELIST
-  [ ] /display-screen vẽ được ở chế độ full-screen
+  [ ] /display-screen?event=<id> vẽ được ở chế độ full-screen
 
 Trước khi mở cửa
   [ ] curl /health — đọc nội dung, không chỉ xem 200

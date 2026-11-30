@@ -114,18 +114,16 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
       }
       offWarned = false;
 
-      const eventId = deps.store.getActiveEventId();
-      if (!eventId) return;
-
-      let rows: Array<{ jobId: string; photoUrl: string }>;
+      // Every event, not the legacy active_event pointer (nothing sets it with
+      // several events running) and not only open ones (a just-closed event's
+      // last photo may still be racing). The lookback window bounds the work.
+      const rows: Array<{ jobId: string; photoUrl: string }> = [];
       try {
-        rows = deps.store.getEventPhotosNeedingImageUrl(
-          eventId,
-          window.fromMs,
-          window.toMs,
-          deps.limit,
-          deps.localPrefix,
-        );
+        for (const event of deps.store.listEvents()) {
+          rows.push(
+            ...deps.store.getEventPhotosNeedingImageUrl(event.id, window.fromMs, window.toMs, deps.limit, deps.localPrefix),
+          );
+        }
       } catch (err) {
         photoSweepLogger.warn(`Photo image sweep: could not read candidates, skipping this cycle: ${(err as Error).message}`);
         return;
@@ -177,7 +175,7 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
 
 /** The part of LocalStore the sweeper reads, so a test can hand it anything with this shape. */
 export interface PhotoSweepStore {
-  getActiveEventId(): string | undefined;
+  listEvents(): Array<{ id: string }>;
   getEventPhotosNeedingImageUrl(
     eventId: string,
     fromMs: number,

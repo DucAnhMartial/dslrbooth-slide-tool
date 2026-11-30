@@ -1,3 +1,4 @@
+import { NOOP_RUNTIME } from './helpers/cmsBoothLink';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -76,7 +77,7 @@ function build(store: LocalStore, photoDir: string, photoAssets: PhotoAssetStore
     express.json(),
     createRequireSession(sessions, 'cms_session'),
     createCmsPhotoRoutes(store, { photoAssets }),
-    createCmsEventRoutes(store, {
+    createCmsEventRoutes(store, NOOP_RUNTIME, {
       uploadDir: makeTmpDir('gsd-photo-del-uploads-'),
       maxBytes: 5_242_880,
       photoAssets,

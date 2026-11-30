@@ -38,7 +38,9 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
       }
     }
 
-    const { id, name, email, phone, mode, qr_token, registered_at } = req.body ?? {};
+    const { id, name, email, phone, mode, qr_token, registered_at, event_code } = req.body ?? {};
+    // Multi-event intake: the job goes to the open CMS event linked to this code.
+    const etsEventCode = typeof event_code === 'string' && event_code.trim() !== '' ? event_code.trim() : null;
 
     if (!id || !name) {
       return res.status(400).json({ error: 'id and name are required' });
@@ -48,7 +50,8 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
     // before: an id seen at any point in the past (even outside the dedup
     // window) always echoes its own jobId.
     if (store.isProcessed(id)) {
-      return res.status(200).json({ duplicate: true, jobId: id });
+      // Multi-event: an id stored without a job (202) has no job to echo.
+      return res.status(200).json(store.getJob(id) ? { duplicate: true, jobId: id } : { duplicate: true });
     }
 
     // D-01/D-03 time-windowed dedup by id only. D-02's email/phone fallback is
@@ -75,6 +78,7 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
       qr_token: qr_token ?? null,
       registered_at: registered_at ?? new Date().toISOString(),
       received_at: now,
+      ets_event_code: etsEventCode,
     };
 
     // STO-03 (audit H2): registration, raw_payload, processed_id and queue_job
@@ -83,12 +87,21 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
     // is the registration's own data and rides in the same INSERT; D-13
     // (SQLite retention) is unchanged.
     const rawPayload = JSON.stringify(req.body);
-    store.ingestRegistration({ ...registration, raw_payload: rawPayload, queued_at: Date.now() });
+    const { eventId } = store.ingestRegistration(
+      { ...registration, raw_payload: rawPayload, queued_at: Date.now() },
+      { etsEventCode }
+    );
     // The additive, gated development-only echo D-16 permits: a log line, so
     // it stays OUTSIDE the transaction. It returns immediately outside
     // NODE_ENV!=='production' + DEBUG=set, so it never fires in production and
     // never reaches the duplicate/403/400 paths.
     debugRawPayload('on-register', rawPayload);
+
+    if (!eventId) {
+      // 202 with no jobId, so the sender never assumes a job exists. Id only, no PII.
+      logger.warn(`Registration ${id} from ${ip} stored with no job: event_code is missing or not an open linked event`);
+      return res.status(202).json({ accepted: true });
+    }
     options.onEnqueue?.(id);
 
     logger.info(`Ingested registration ${id} from ${ip}`);

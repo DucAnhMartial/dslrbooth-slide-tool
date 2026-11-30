@@ -58,7 +58,7 @@ beforeAll(() => {
   const config = getConfig();
   store = getStore();
   agentServer = new AgentServer();
-  queue = createQueueService(agentServer);
+  queue = createQueueService(agentServer, undefined, store);
   app = createApp({ config, store, queue, agentServer });
 
   // Computed from the same expression app.ts uses rather than hard-coded — a

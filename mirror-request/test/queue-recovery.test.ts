@@ -70,7 +70,7 @@ describe('QueueService.recover() — end-to-end restart recovery (D-01, D-02, Pi
     // better-sqlite3 connection to the same temp path and backdate directly.
     const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
     const raw = new Database(dbPath);
-    raw.prepare('UPDATE booth_state SET updated_at = ? WHERE id = 1').run(sixHoursAgo);
+    raw.prepare("UPDATE booth_state SET updated_at = ? WHERE booth_id = 'default'").run(sixHoursAgo);
     raw.close();
 
     const queue = new QueueService(store, {

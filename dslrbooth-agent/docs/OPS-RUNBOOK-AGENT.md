@@ -131,6 +131,17 @@ currently-running Agent already holds. Do these in order:
    the current working directory, and in this application's own user-data
    directory — see §5). Click **Import** if offered; the form should then
    show both secrets as set, without ever displaying their values.
+   **The connection code (server multi-event version).** The value of the
+   Extension Service token field (`EXTENSION_SERVICE_WS_TOKEN`; labelled
+   "Extension Service token" in this build) is now a **per-booth connection
+   code** issued in the server's CMS → Booth (`/cms/booths`): create a booth
+   there, copy the code it shows **once**, and type it here. Each booth PC
+   gets its own code; two PCs on one code refuse each other. A booth that was
+   already running before the server upgrade **keeps working with its current
+   code** — on the server it became booth "Booth mặc định" — so nothing on the
+   booth PC changes and **no Agent reinstall is needed**. If the code is
+   rotated in the CMS, the connected Agent is disconnected and connects again
+   only once the new code is typed in and saved.
 4. **Start.** Click the **Start** button in the status panel.
 5. **Trigger URL.** dslrBooth's trigger URL must be
    `http://127.0.0.1:<port>/dslrbooth-event` or `http://localhost:<port>/…`.
@@ -375,6 +386,9 @@ Do this with no guest in the booth.
    unwrapped with the Electron build's own key (`Local State`, DPAPI, same
    Windows user) and re-wrapped with DPAPI. The Electron `config.json` is not
    modified.
+   - The **Mã kết nối (token)** field is the same per-booth connection code as
+     in §4 step 3: it comes from the server's CMS → Booth, and a booth
+     upgraded from the Electron build keeps its current code.
    - If the window shows a yellow box **"Chưa có … mật khẩu dslrBooth / mã kết
      nối máy chủ"**, that secret could not be read (different Windows user, or
      a newer Electron key format). Open **Cài đặt**, type it once, **Lưu cài
