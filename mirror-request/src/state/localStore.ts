@@ -1259,10 +1259,10 @@ export class LocalStore {
   // ingestRegistration() reaches it through `this.` on purpose, so a test can
   // spy on the instance property and inject a fault between markProcessed()
   // and this INSERT.
-  private enqueueJobRow(id: string, queuedAt: number): number {
+  private enqueueJobRow(id: string, queuedAt: number, eventId: string | null = null): number {
     return this.db.prepare(
-      `INSERT OR IGNORE INTO queue_job (id, registration_id, status, queued_at) VALUES (@id, @id, 'queued', @queued_at)`
-    ).run({ id, queued_at: queuedAt }).changes;
+      `INSERT OR IGNORE INTO queue_job (id, registration_id, status, queued_at, event_id) VALUES (@id, @id, 'queued', @queued_at, @event_id)`
+    ).run({ id, queued_at: queuedAt, event_id: eventId }).changes;
   }
 
   // The log half of enqueueJob(), unchanged in wording and in which branch
@@ -1314,17 +1314,26 @@ export class LocalStore {
    */
   ingestRegistration(
     input: Registration & { raw_payload?: string; received_at?: number; queued_at: number },
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- routing is applied by the event-intake change
+    // With routing, a job is created only for a ticket of an open, linked event
+    // received after its cut-off (multi-event intake). Without it: legacy path,
+    // job with a NULL event (tests and the old single-event flow only).
     routing?: { etsEventCode: string | null }
-  ): { enqueued: boolean } {
+  ): { enqueued: boolean; eventId?: string } {
+    const receivedAt = input.received_at ?? Date.now();
     const txn = this.db.transaction(() => {
-      this.upsertRegistration({ ...input });
+      this.upsertRegistration({ ...input, received_at: receivedAt });
       this.markProcessed(input.id);
-      return this.enqueueJobRow(input.id, input.queued_at);
+      if (!routing) return { changes: this.enqueueJobRow(input.id, input.queued_at), eventId: undefined };
+      const eventId = this.resolveIntakeEvent(routing.etsEventCode, receivedAt);
+      return { changes: eventId ? this.enqueueJobRow(input.id, input.queued_at, eventId) : 0, eventId };
     });
-    const changes = txn();
+    const { changes, eventId } = txn();
+    if (routing && !eventId) {
+      logger.info(`Registration ${input.id} stored with no job: event code ${routing.etsEventCode ?? '(none)'} is not an open linked event`);
+      return { enqueued: false };
+    }
     this.logEnqueued(input.id, changes);
-    return { enqueued: changes === 1 };
+    return eventId ? { enqueued: changes === 1, eventId } : { enqueued: changes === 1 };
   }
 
   updateJobStatus(id: string, status: QueueJob['status'], tsField: keyof QueueJob, tsValue: number): void {
@@ -2617,6 +2626,46 @@ export class LocalStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
+  }
+
+  /** Link (or unlink, with null) a CMS event to an ets_web event_code; one code maps to at most one event. */
+  linkEventToEts(eventId: string, etsEventCode: string | null): void {
+    if (etsEventCode !== null) {
+      const other = this.db
+        .prepare('SELECT id FROM event WHERE ets_event_code = ? AND id <> ?')
+        .get(etsEventCode, eventId);
+      if (other) throw new Error('ets_event_code already linked');
+    }
+    this.db
+      .prepare('UPDATE event SET ets_event_code = ?, updated_at = ? WHERE id = ?')
+      .run(etsEventCode, Date.now(), eventId);
+  }
+
+  /** opened_at is the intake cut-off: set on the first opening only, kept on reopen. */
+  openEvent(eventId: string, now = Date.now()): void {
+    this.db
+      .prepare('UPDATE event SET is_open = 1, opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE id = ?')
+      .run(now, now, eventId);
+  }
+
+  closeEvent(eventId: string): void {
+    this.db.prepare('UPDATE event SET is_open = 0, updated_at = ? WHERE id = ?').run(Date.now(), eventId);
+  }
+
+  /** The CMS event that takes this ticket now, or undefined (no code, unlinked, closed, or before the cut-off). */
+  resolveIntakeEvent(etsEventCode: string | null, receivedAt: number): string | undefined {
+    if (etsEventCode === null) return undefined;
+    const row = this.db
+      .prepare('SELECT id FROM event WHERE ets_event_code = ? AND is_open = 1 AND opened_at <= ?')
+      .get(etsEventCode, receivedAt) as { id: string } | undefined;
+    return row?.id;
+  }
+
+  getOpenEvents(): Array<{ id: string; name: string; etsEventCode: string | null }> {
+    const rows = this.db
+      .prepare('SELECT id, name, ets_event_code FROM event WHERE is_open = 1 ORDER BY created_at ASC')
+      .all() as Array<{ id: string; name: string; ets_event_code: string | null }>;
+    return rows.map((row) => ({ id: row.id, name: row.name, etsEventCode: row.ets_event_code }));
   }
 
   getActiveEventId(): string | undefined {

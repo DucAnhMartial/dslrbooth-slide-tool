@@ -179,12 +179,17 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
       phone: '',
       mode: 'print',
       registered_at: REGISTERED_AT,
+      ets_event_code: 'EVT-ATOMIC',
     };
     let queryMock: ReturnType<typeof vi.fn>;
     let warnSpy: ReturnType<typeof vi.spyOn>;
 
     beforeEach(() => {
       queryMock = vi.fn().mockResolvedValue([[row]]);
+      // Multi-event intake: only a ticket of an open, linked event gets a job.
+      const ev = store.createEvent({ name: 'Atomic' });
+      store.linkEventToEts(ev.id, 'EVT-ATOMIC');
+      store.openEvent(ev.id, 0);
       vi.spyOn(mysql2Promise, 'createPool').mockReturnValue({
         getConnection: vi.fn().mockResolvedValue({ query: queryMock, release: vi.fn() }),
         end: vi.fn().mockResolvedValue(undefined),
