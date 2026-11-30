@@ -72,7 +72,20 @@ export interface IngestionStatusSource {
     intervalMs: number;
     /** D4: a count of rows the hourly reconciliation had to ingest, never the ids. */
     reconcileRecovered?: number;
+    /** Multi-event §6: the last cycle failed on a column the VIEW lacks (a flag, never the error text). */
+    viewMissingColumns?: boolean;
   };
+}
+
+/** One booth as /health shows it. `fault` is a fixed label, never the Agent's error text (it can carry the Local API URL). */
+export interface HealthBooth {
+  boothId: string;
+  name: string;
+  eventId: string | null;
+  agentOnline: boolean;
+  boothState: string;
+  fault?: string;
+  queued: number;
 }
 
 export interface HealthDeps {
@@ -152,10 +165,12 @@ export interface HealthDeps {
    * hand-built fixtures without it stay quiet; app.ts always passes it.
    */
   disk?: { freeRatio(): number; minFreePct: number };
-  /** Queue held because dslrBooth refused on a config fault (Lane Q getter; absent = not wired). */
-  boothFault?: () => boolean;
-  /** Queued jobs older than the latest event activation, held by the dispatch gate (Lane Q getter). */
-  queuedBlockedByEventGate?: () => number;
+  /** Multi-event §5.6: every booth (absent = not wired, as in hand-built fixtures; app.ts always passes it). */
+  booths?: () => HealthBooth[];
+  /** CMS events with is_open = 1. */
+  openEvents?: () => Array<{ id: string; name: string }>;
+  /** Tickets of the last 24 h with no job whose ets_web event code no CMS event carries (null = no code). */
+  unlinkedEtsEvents?: () => Array<{ etsEventCode: string | null; tickets24h: number }>;
 }
 
 const DEFAULT_INFLIGHT_WARN_MS = 150_000;
@@ -208,7 +223,10 @@ export interface HealthReport {
    * cursor moved, which is old by design outside event hours.
    */
   ingestion?: { state: string; ageMs: number | null; consecutiveFailures: number };
+  booths: HealthBooth[];
   warnings: string[];
+  /** Worth knowing, never degraded. */
+  notices: string[];
 }
 
 export function buildHealthReport(deps: HealthDeps): HealthReport {
@@ -284,19 +302,35 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     );
   }
 
-  if (deps.boothFault?.()) {
-    warnings.push(
-      'The queue is held on a dslrBooth configuration fault (app closed, wrong Local API password or port): ' +
-        'no guest is dispatched until the booth is fixed.',
-    );
+  // Multi-event §5.6, one line per booth/event so healthAlert.sh keys each one.
+  // Booth and event names are operator-set labels, not guest data.
+  const booths = deps.booths?.() ?? [];
+  const openEvents = deps.openEvents?.() ?? [];
+  for (const b of booths) {
+    const ev = openEvents.find((e) => e.id === b.eventId);
+    if (ev && !b.agentOnline) {
+      warnings.push(
+        `Booth "${b.name}" serves open event "${ev.name}" but its Agent is offline: that event's guests are queued ` +
+          'and nobody is called.',
+      );
+    }
+    if (b.fault) {
+      warnings.push(
+        `Booth "${b.name}": the queue is held on a dslrBooth configuration fault (${b.fault}): ` +
+          'no guest is dispatched until the booth is fixed.',
+      );
+    }
   }
-  const gated = deps.queuedBlockedByEventGate?.() ?? 0;
-  if (gated > 0) {
-    warnings.push(
-      `${gated} queued job(s) predate the latest event activation and are held back by the dispatch gate: they will not be ` +
-        'called. Clean them up, or switch to the event they belong to.',
-    );
+  for (const ev of openEvents) {
+    if (!booths.some((b) => b.eventId === ev.id)) {
+      warnings.push(`Event "${ev.name}" is open but has no booth attached: its guests are queued and nobody is called.`);
+    }
   }
+  // Notices, not warnings: a forgotten link is worth knowing but must not page (healthAlert.sh reads warnings only).
+  const notices = (deps.unlinkedEtsEvents?.() ?? []).map(({ etsEventCode, tickets24h }) =>
+    `${tickets24h} ticket(s) checked in over the last 24 h ` +
+      (etsEventCode === null ? 'with no ets event code' : `for ets event ${etsEventCode} are not linked to any CMS event`) +
+      ': they got no job.');
 
   if (deps.disk) {
     let freePct: number | null;
@@ -487,7 +521,12 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     ingestionReport = { state: ing.state, ageMs, consecutiveFailures: ing.consecutiveFailures };
     const staleAfterMs = (deps.ingestionStaleCycles ?? DEFAULT_INGESTION_STALE_CYCLES) * ing.intervalMs;
     const effectiveAgeMs = ageMs ?? uptimeMs;
-    if (ing.state === 'unavailable') {
+    if (ing.viewMissingColumns) {
+      warnings.push(
+        'Database ingestion is stopped: the registrations VIEW lacks the columns this version reads. Run ' +
+          'docs/migrations/07-registrations-event.sql on the backend database; nothing is ingested until then.',
+      );
+    } else if (ing.state === 'unavailable') {
       warnings.push(
         `Database ingestion is unavailable: the poller could not start (${ing.consecutiveFailures} failed cycle(s)). ` +
           'New registrations from the backend database are NOT entering the queue.',
@@ -543,7 +582,9 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
     queue,
     notifications,
     ...(ingestionReport ? { ingestion: ingestionReport } : {}),
+    booths,
     warnings,
+    notices,
   };
 }
 

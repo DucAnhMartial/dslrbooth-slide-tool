@@ -245,8 +245,21 @@ export function createApp(deps: ServiceDeps): express.Express {
   };
   app.use(createHealthRouter({
     store, agent: agentServer, config, ingestion, disk,
-    boothFault: () => queue.getBoothFault() !== undefined,
-    queuedBlockedByEventGate: () => store.countQueuedJobsBlockedByEventGate(),
+    booths: () => store.listBooths().map((b) => {
+      const entry = deps.runtime.all().find((e) => e.boothId === b.id);
+      const scoped = store.forBooth(b.id, b.eventId);
+      const fault = entry?.queue.getBoothFault();
+      return {
+        boothId: b.id, name: b.name, eventId: b.eventId,
+        agentOnline: agentServer.channel(b.id).isAgentOnline(),
+        boothState: scoped.getBoothState(),
+        // A fixed label: the Agent's reason can carry the Local API URL with its password.
+        ...(fault ? { fault: /Incorrect password/i.test(fault.reason) ? 'wrong Local API password' : 'Local API unreachable' } : {}),
+        queued: b.eventId ? scoped.getQueueLength() : 0,
+      };
+    }),
+    openEvents: () => store.getOpenEvents(),
+    unlinkedEtsEvents: () => store.countUnlinkedEtsEventTickets(Date.now() - 86_400_000),
   }));
 
   // D-13's two layers, in the ONE order that makes them two layers: the IP

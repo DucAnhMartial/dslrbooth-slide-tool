@@ -26,6 +26,8 @@ export interface DBPollerStatus {
   intervalMs: number;
   /** D4: rows the last hourly reconciliation had to ingest (the overlap missed them). */
   reconcileRecovered: number;
+  /** Multi-event §6: the last cycle failed because the VIEW lacks a column (07-registrations-event.sql not run). */
+  viewMissingColumns: boolean;
 }
 
 type SourceRow = {
@@ -65,6 +67,7 @@ export class DBPoller {
   // completes - rows or no rows - and is the only thing /health reads.
   private lastSuccessAt: number | null = null;
   private consecutiveFailures = 0;
+  private viewMissingColumns = false;
   private pollerState: DBPollerState = 'running';
   private lastOverlapAt = 0;
   private lastReconcileAt = 0;
@@ -167,12 +170,14 @@ export class DBPoller {
       consecutiveFailures: this.consecutiveFailures,
       intervalMs: this.intervalMs,
       reconcileRecovered: this.reconcileRecovered,
+      viewMissingColumns: this.viewMissingColumns,
     };
   }
 
   private recordPollOk(): void {
     this.lastSuccessAt = Date.now();
     this.consecutiveFailures = 0;
+    this.viewMissingColumns = false;
   }
 
   private async doPoll(): Promise<void> {
@@ -223,6 +228,7 @@ export class DBPoller {
     } catch (err) {
       // A failed cycle is counted and never stamped as a success.
       this.consecutiveFailures += 1;
+      this.viewMissingColumns = (err as { code?: unknown } | null)?.code === 'ER_BAD_FIELD_ERROR';
       // D-05: warn and retry on the next scheduled cycle; never crash the
       // process. Only err.message is logged — never the caught error object,
       // this.dbConfig, or a connection string — so credentials never reach

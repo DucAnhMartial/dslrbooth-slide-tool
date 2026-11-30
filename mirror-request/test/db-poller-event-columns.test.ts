@@ -90,6 +90,8 @@ describe('DBPoller event columns (multi-event §5.1)', () => {
     // Existing failure path: counted, never stamped as success, nothing ingested.
     expect(p.getStatus().consecutiveFailures).toBe(1);
     expect(p.getStatus().lastSuccessAt).toBeNull();
+    // /health reads this flag, never the error text.
+    expect(p.getStatus().viewMissingColumns).toBe(true);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ets_event_id'));
     expect(store.getCursor('registrations')).toBeFalsy();
   });
