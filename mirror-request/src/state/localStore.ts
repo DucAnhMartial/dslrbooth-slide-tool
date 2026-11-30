@@ -759,6 +759,8 @@ export class LocalStore {
   private db: Database.Database;
   // The booth whose booth_state/agent_config row this store reads and writes.
   private readonly boothId: string = 'default';
+  // The event whose queue_job rows this store reads; null (root store) reads every job.
+  private readonly eventId: string | null = null;
 
   constructor(dbPath?: string) {
     const resolved = path.resolve(dbPath ?? CONFIG.LOCAL_STORE_PATH);
@@ -1334,8 +1336,28 @@ export class LocalStore {
     this.db.prepare(`UPDATE queue_job SET status = ?, ${field} = ? WHERE id = ?`).run(status, tsValue, id);
   }
 
+  /**
+   * A view of this store for one booth: booth_state/agent_config rows of
+   * `boothId`, and queue reads limited to jobs of `eventId`. Shares the same
+   * database handle; nothing is copied.
+   */
+  forBooth(boothId: string, eventId: string | null): LocalStore {
+    return Object.assign(Object.create(this) as LocalStore, { boothId, eventId });
+  }
+
+  // '' on the root store; on a scoped store, `AND <col> = ?` bound by jobScopeArgs().
+  private jobScope(col: string): string {
+    return this.eventId === null ? '' : ` AND ${col} = ?`;
+  }
+
+  private jobScopeArgs(): string[] {
+    return this.eventId === null ? [] : [this.eventId];
+  }
+
   getQueuedJobs(): QueueJob[] {
-    return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC").all() as QueueJob[];
+    return this.db.prepare(
+      `SELECT * FROM queue_job WHERE status = 'queued'${this.jobScope('event_id')} ORDER BY queued_at ASC`
+    ).all(...this.jobScopeArgs()) as QueueJob[];
   }
 
   getJob(id: string): QueueJob | undefined {
@@ -1344,7 +1366,13 @@ export class LocalStore {
 
   // Audit 2026-11-29 K4: the VIEW is not event-scoped, so once any event has
   // been activated only guests received since the latest activation are dispatched.
+  // A scoped store skips the K4 floor: its jobs were gated by event at intake.
   getNextQueuedJob(): QueueJob | undefined {
+    if (this.eventId !== null) {
+      return this.db.prepare(
+        "SELECT * FROM queue_job WHERE status = 'queued' AND event_id = ? ORDER BY queued_at ASC LIMIT 1"
+      ).get(this.eventId) as QueueJob | undefined;
+    }
     const floor = this.eventGateFloor();
     if (floor === undefined) {
       return this.db.prepare("SELECT * FROM queue_job WHERE status = 'queued' ORDER BY queued_at ASC LIMIT 1").get() as QueueJob | undefined;
@@ -1380,10 +1408,10 @@ export class LocalStore {
       SELECT q.id AS jobId, r.name AS name
       FROM queue_job q
       JOIN registration r ON r.id = q.registration_id
-      WHERE q.status = 'queued'
+      WHERE q.status = 'queued'${this.jobScope('q.event_id')}
       ORDER BY q.queued_at ASC
       LIMIT ?
-    `).all(limit) as Array<{ jobId: string; name: string }>;
+    `).all(...this.jobScopeArgs(), limit) as Array<{ jobId: string; name: string }>;
     return rows.map((row, index) => ({ ...row, position: index + 1 }));
   }
 
@@ -1530,16 +1558,16 @@ export class LocalStore {
         AND acknowledged_at IS NOT NULL
         AND acknowledged_at <= ?
         AND (? IS NULL OR id <> ?)
-        AND id NOT IN (SELECT jobId FROM pending_print)
+        AND id NOT IN (SELECT jobId FROM pending_print)${this.jobScope('event_id')}
       ORDER BY acknowledged_at ASC
-    `).all(cutoff, currentJobId ?? null, currentJobId ?? null) as Array<{ id: string }>;
+    `).all(cutoff, currentJobId ?? null, currentJobId ?? null, ...this.jobScopeArgs()) as Array<{ id: string }>;
     return rows.map((row) => row.id);
   }
 
   getInFlightJobs(): QueueJob[] {
     return this.db.prepare(
-      "SELECT * FROM queue_job WHERE status IN ('dispatched','in_progress') ORDER BY dispatched_at DESC"
-    ).all() as QueueJob[];
+      `SELECT * FROM queue_job WHERE status IN ('dispatched','in_progress')${this.jobScope('event_id')} ORDER BY dispatched_at DESC`
+    ).all(...this.jobScopeArgs()) as QueueJob[];
   }
 
   // queued_at is deliberately absent from the SET list below — this omission
@@ -1869,8 +1897,8 @@ export class LocalStore {
    */
   getQueueLength(): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM queue_job WHERE status = 'queued'")
-      .get() as { n: number };
+      .prepare(`SELECT COUNT(*) AS n FROM queue_job WHERE status = 'queued'${this.jobScope('event_id')}`)
+      .get(...this.jobScopeArgs()) as { n: number };
     return row.n;
   }
 
@@ -2409,8 +2437,8 @@ export class LocalStore {
   // chances of an ambiguous match.
   findPendingPrintsByComposite(stem: string): Array<{ jobId: string; compositePath: string }> {
     return this.db.prepare(
-      'SELECT jobId, composite_path AS compositePath FROM pending_print WHERE instr(composite_path, ?) > 0 AND opened_at >= ?'
-    ).all(stem, Date.now() - 60 * 60_000) as Array<{ jobId: string; compositePath: string }>;
+      `SELECT jobId, composite_path AS compositePath FROM pending_print WHERE instr(composite_path, ?) > 0 AND opened_at >= ?${this.jobScope('(SELECT event_id FROM queue_job WHERE id = pending_print.jobId)')}`
+    ).all(stem, Date.now() - 60 * 60_000, ...this.jobScopeArgs()) as Array<{ jobId: string; compositePath: string }>;
   }
 
   // D11-05 (phase 11): the ONE finalize predicate — replacing the old
@@ -2484,8 +2512,8 @@ export class LocalStore {
   // 0 here means expirePendingPrints(now) would match nothing.
   countExpiredAwaitingPendingPrints(now: number): number {
     const row = this.db.prepare(
-      "SELECT COUNT(*) AS n FROM pending_print WHERE status = 'awaiting' AND expires_at <= ?"
-    ).get(now) as { n: number };
+      `SELECT COUNT(*) AS n FROM pending_print WHERE status = 'awaiting' AND expires_at <= ?${this.jobScope('(SELECT event_id FROM queue_job WHERE id = pending_print.jobId)')}`
+    ).get(now, ...this.jobScopeArgs()) as { n: number };
     return row.n;
   }
 
@@ -2497,15 +2525,16 @@ export class LocalStore {
   //
   // Expired rows are marked, never deleted — see the table declaration.
   expirePendingPrints(now: number): Array<{ jobId: string; compositePath: string }> {
+    const scope = this.jobScope('(SELECT event_id FROM queue_job WHERE id = pending_print.jobId)');
     const select = this.db.prepare(
-      "SELECT jobId, composite_path FROM pending_print WHERE status = 'awaiting' AND expires_at <= ?"
+      `SELECT jobId, composite_path FROM pending_print WHERE status = 'awaiting' AND expires_at <= ?${scope}`
     );
     const mark = this.db.prepare(
-      "UPDATE pending_print SET status = 'expired', updated_at = ? WHERE status = 'awaiting' AND expires_at <= ?"
+      `UPDATE pending_print SET status = 'expired', updated_at = ? WHERE status = 'awaiting' AND expires_at <= ?${scope}`
     );
     const sweep = this.db.transaction((cutoff: number) => {
-      const rows = select.all(cutoff) as Array<{ jobId: string; composite_path: string | null }>;
-      mark.run(new Date().toISOString(), cutoff);
+      const rows = select.all(cutoff, ...this.jobScopeArgs()) as Array<{ jobId: string; composite_path: string | null }>;
+      mark.run(new Date().toISOString(), cutoff, ...this.jobScopeArgs());
       return rows.map((row) => ({ jobId: row.jobId, compositePath: row.composite_path ?? '' }));
     });
     return sweep(now);
