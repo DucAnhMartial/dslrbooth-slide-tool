@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import Database from 'better-sqlite3';
 import { LocalStore, getStore } from '../src/state/localStore';
 import { createMirrorReceiver } from '../src/ingestion/mirrorReceiver';
 import { jsonWithRawBody } from '../src/ingestion/webhookAuth';
+import { openWebhookEvent } from './helpers/webhookEvent';
 
 const SECRET = 'test-webhook-secret';
 
@@ -134,6 +135,11 @@ describe('LocalStore dedup window', () => {
 });
 
 describe('POST /on-register dedup', () => {
+  let eventCode: string;
+  beforeAll(() => {
+    eventCode = openWebhookEvent(getStore());
+  });
+
   function buildApp(dedupWindowMs: number, onEnqueue?: (jobId: string) => void): express.Express {
     const app = express();
     app.use(jsonWithRawBody());
@@ -155,6 +161,7 @@ describe('POST /on-register dedup', () => {
       email: overrides.email ?? '',
       phone: overrides.phone ?? '',
       mode: 'standard',
+      event_code: eventCode,
     });
   }
 

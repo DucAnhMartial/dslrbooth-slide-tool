@@ -1,12 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID, createHmac } from 'crypto';
 import express from 'express';
 import request from 'supertest';
 import { createMirrorReceiver } from '../src/ingestion/mirrorReceiver';
 import { jsonWithRawBody, isTimestampFresh } from '../src/ingestion/webhookAuth';
 import { getStore } from '../src/state/localStore';
+import { openWebhookEvent } from './helpers/webhookEvent';
 
 const SECRET = 'test-webhook-secret';
+
+let eventCode: string;
+beforeAll(() => {
+  eventCode = openWebhookEvent(getStore());
+});
 
 function buildApp(hmacSecret: string, whitelist: string[] = []): express.Express {
   const app = express();
@@ -37,6 +43,7 @@ function makeBody(id: string): string {
     email: `${id}@example.com`,
     phone: '',
     mode: 'standard',
+    event_code: eventCode,
   });
 }
 

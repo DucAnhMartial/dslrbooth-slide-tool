@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID, createHmac } from 'crypto';
 import express from 'express';
 import request from 'supertest';
@@ -11,6 +11,7 @@ import { mask, debugRawPayload, logger, labelLogger } from '../src/logging/logge
 import { createMirrorReceiver } from '../src/ingestion/mirrorReceiver';
 import { jsonWithRawBody } from '../src/ingestion/webhookAuth';
 import { getStore, LocalStore } from '../src/state/localStore';
+import { openWebhookEvent } from './helpers/webhookEvent';
 import { AgentServer } from '../src/agent/agentServer';
 import { QueueService, queueLogger } from '../src/queue/queueService';
 import { NotificationService, notifyLogger } from '../src/notifications/notificationService';
@@ -93,6 +94,10 @@ describe('debugRawPayload gating (D-16)', () => {
 
 describe('/on-register log surface', () => {
   const SECRET = 'test-webhook-secret';
+  let eventCode: string;
+  beforeAll(() => {
+    eventCode = openWebhookEvent(getStore());
+  });
 
   // A raw randomUUID() occasionally contains a run of 7+ consecutive digits
   // by chance, which PHONE_RE (`\+?\d{7,}`, pre-existing, out of scope to
@@ -151,6 +156,7 @@ describe('/on-register log surface', () => {
       email: `${id}@example.com`,
       phone,
       mode: 'standard',
+      event_code: eventCode,
     });
   }
 

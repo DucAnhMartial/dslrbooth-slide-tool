@@ -76,6 +76,25 @@ function buildCanonicalString(timestamp: string, webhookId: string, rawBody: Buf
 }
 ```
 
+### Body fields and the response (multi-event)
+
+The JSON body carries `id` and `name` (required), `email`, `phone`, `mode`,
+`qr_token`, `registered_at`, and **`event_code`**: the `ets_web` event code
+of the ticket (string, trimmed). The registration is always stored, but a
+job is created only when `event_code` matches a CMS event that is linked to
+that code (CMS → event → ets event code) and currently **open**, and the
+delivery arrives after that event was first opened.
+
+| Outcome | Status | Body |
+|---|---|---|
+| Job created | `200` | `{"accepted":true,"jobId":"<id>"}` |
+| `event_code` missing/empty, unlinked, event closed or not yet opened | `202` | `{"accepted":true}` — **no `jobId`**; the service logs a warn line with the registration id only |
+| `id` already seen (processed, or inside the dedup window) | `200` | `{"duplicate":true,"jobId":"<id>"}` (unchanged) |
+
+A `202` id is processed: re-sending it later with a corrected
+`event_code` returns the duplicate answer and still creates no job. Fix the
+CMS link/open state before the guests check in.
+
 ## 2. What happens to your data (retention)
 
 **As of 7c674fb.** Every behavioural statement in this section is a claim about
