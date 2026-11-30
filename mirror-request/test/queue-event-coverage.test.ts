@@ -306,6 +306,24 @@ describe('QueueService.onAgentEvent — one info line per event, unconditionally
     service.stop();
   });
 
+  it('file_upload logs whether it named a \\Prints\\ composite and its timestamp stem, so MEA-02 is measurable from logs (audit N5)', () => {
+    const { store } = buildStore();
+    const service = new QueueService(store, CONFIG);
+    const infoSpy = vi.spyOn(queueLogger, 'info');
+
+    service.onAgentEvent('file_upload', 'job-x', {
+      param1: 'C:\\dslrBooth\\Test_event\\Prints\\20260812_143526_970.jpg', param2: 'https://fotoshare.co/i/abc', param3: 'print',
+    });
+    service.onAgentEvent('file_upload', 'job-x', { param2: 'https://fotoshare.co/i/def', param3: 'print' });
+
+    const lines = eventLines(infoSpy).filter((m) => m.includes('file_upload'));
+    expect(lines[0]).toContain('prints_path=yes stem=20260812_143526_970');
+    expect(lines[0]).not.toContain('Test_event');
+    expect(lines[1]).toContain('prints_path=no');
+    expect(lines[1]).not.toContain('stem=');
+    service.stop();
+  });
+
   // T-07-20. The fotoshare URL is a capability URL to a real guest's photo:
   // anyone who can read the log can view the photo, and rotated logs keep it for
   // fourteen days. The masking formatters in logging/logger.ts recognise emails

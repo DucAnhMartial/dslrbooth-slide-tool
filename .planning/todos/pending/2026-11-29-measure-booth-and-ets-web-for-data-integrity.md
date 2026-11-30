@@ -17,7 +17,7 @@ Several data-integrity holes can only be closed or sized with facts from the rea
 ## Solution
 
 On a booth (Lumabooth, Agent logging `Trigger received: <type> [keys]`):
-- MEA-02: does `file_upload` carry `param1` (file path)? → decides PHO-01 (stem lookup) vs PHO-02 ("unknown owner" slot for operator review).
+- MEA-02: does `file_upload` carry `param1` (file path)? → decides PHO-01 (stem lookup) vs PHO-02 ("unknown owner" slot for operator review). Đọc thẳng từ log server: mỗi dòng `file_upload` giờ có `prints_path=yes stem=…` hoặc `prints_path=no` (audit N5).
 - Stop the Agent 30 s mid-session: does dslrBooth retry failed trigger URLs?
 - Is the upload queue FIFO? File/folder naming in `Prints`; does the fotoshare og:image URL contain the file stem?
 

@@ -996,11 +996,14 @@ export class QueueService {
         const composite = extractCompositePath(eventType, payload);
         return composite ? `composite=${composite}` : '';
       }
-      // param3 ONLY — 'original' or 'print'. param1 (the local path) and
-      // param2 (the fotoshare URL) are both deliberately absent.
+      // param3 ('original' or 'print'), plus whether it named a \Prints\
+      // composite and its stem (a timestamp) — MEA-02, audit N5. The full local
+      // path (event folder name) and param2 (the fotoshare URL) stay absent.
       case 'file_upload': {
         const kind = str('param3');
-        return kind ? `upload_type=${kind}` : '';
+        const local = extractCompositePath('file_upload', payload); // the same read onFileUpload() attributes by
+        const prints = /\\Prints\\/i.test(local) ? `prints_path=yes stem=${compositeStem(local)}` : 'prints_path=no';
+        return kind ? `upload_type=${kind} ${prints}` : prints;
       }
       default:
         return '';
