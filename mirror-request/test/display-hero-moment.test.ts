@@ -64,6 +64,7 @@ function makeQueue(
     getQueuePosition: () => undefined,
     getQueueLength: () => store.getQueueLength(),
     getAnnouncement: () => announcement,
+    getBoothFault: () => undefined,
   };
 }
 

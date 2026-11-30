@@ -405,7 +405,7 @@ export function renderDisplayPage(): string {
     // server) must mean ON, so today's behaviour holds through a rolling
     // deploy rather than silently losing the hero moment or the guest name.
 
-    stateEl.textContent=data.boothState==='ANNOUNCING'?'Chuẩn bị vào vị trí':data.boothState==='BUSY'?'Đang chụp':'Sẵn sàng';
+    stateEl.textContent=data.boothPaused===true?'Tạm dừng':data.boothState==='ANNOUNCING'?'Chuẩn bị vào vị trí':data.boothState==='BUSY'?'Đang chụp':'Sẵn sàng';
     agentEl.className='status '+(data.agentOnline?'online':'offline');
     agentEl.textContent=data.agentOnline?'● Agent đang kết nối':'● Agent mất kết nối';
     meta.textContent=data.queueLength?data.queueLength+' khách đang chờ':'Chưa có khách trong hàng chờ';
@@ -461,7 +461,17 @@ export function renderDisplayPage(): string {
     // screen with nothing to announce comes to rest — the QR and the call to
     // register, which is the useful thing to show a room full of people who
     // have not signed up yet.
-    if(data.boothState==='ANNOUNCING'&&data.guestName){
+    // Audit N3: a booth fault holds the queue and probes once a minute. One
+    // calm, steady state (no countdown, no pulse, no alarm colour) instead of
+    // calling the same guest every minute; the guest keeps their place.
+    if(data.boothPaused===true){
+      currentStageState='paused';
+      hero.innerHTML='<div role="status"><p class="label">Booth đang tạm dừng</p>'
+        +(data.guestName?'<p class="label">Khách tiếp theo</p><h1 id="guest"></h1>':'')
+        +'<p class="instruction">Nhân viên đang xử lý. Quý khách vẫn giữ nguyên lượt, vui lòng chờ gần booth.</p></div>';
+      var pg=hero.querySelector('#guest');
+      if(pg) pg.textContent=data.guestName;
+    }else if(data.boothState==='ANNOUNCING'&&data.guestName){
       currentStageState='announcing';
       hero.innerHTML='<p class="label">Xin mời khách tiếp theo</p><h1 id="guest"></h1>'
         +'<div class="callout"><div class="count" id="count"></div>'

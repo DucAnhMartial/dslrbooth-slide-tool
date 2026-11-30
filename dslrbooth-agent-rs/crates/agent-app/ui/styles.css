@@ -1,0 +1,131 @@
+/* Minimal, high-contrast, readable from across a noisy venue.
+   Status colours all carry white text at >= 4.5:1 and always come with an
+   icon and a word, never colour alone. System font: offline, has Vietnamese. */
+:root {
+  --bg: #f8fafc;
+  --fg: #0f172a;
+  --card: #ffffff;
+  --muted: #475569;
+  --border: #cbd5e1;
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #b91c1c;
+  --neutral: #475569;
+  --focus: #f59e0b;
+  --radius: 10px;
+  --space: 16px;
+  font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+.sprite { display: none; }
+body { margin: 0; }
+main { max-width: 960px; margin: 0 auto; padding: var(--space) 24px 48px; }
+h2 { font-size: 1.125rem; margin: 0 0 8px; }
+code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .9em; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.small { font-size: .875rem; }
+
+.topbar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--card);
+}
+.brand { font-weight: 700; }
+
+/* The status banner: the one thing to read from 2 m away. */
+.banner {
+  display: flex; align-items: center; gap: 24px;
+  margin-top: 8px; padding: 28px 32px; border-radius: var(--radius);
+  color: #fff; background: var(--neutral);
+  transition: background-color 200ms ease-out;
+}
+.banner[data-tone="ok"] { background: var(--ok); }
+.banner[data-tone="warn"] { background: var(--warn); }
+.banner[data-tone="danger"] { background: var(--danger); }
+.banner-icon { width: 72px; height: 72px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.banner-title { margin: 0; font-size: clamp(2rem, 6vw, 3.25rem); font-weight: 800; line-height: 1.1; letter-spacing: .01em; }
+.banner-detail { margin: 6px 0 0; font-size: 1.25rem; }
+
+.actions { display: flex; align-items: center; gap: var(--space); flex-wrap: wrap; margin: var(--space) 0; }
+.action-error { margin: 0; color: var(--danger); font-weight: 600; }
+
+.btn {
+  min-height: 44px; padding: 8px 18px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--card); color: var(--fg);
+  font: inherit; font-weight: 600; transition: background-color 150ms ease-out;
+}
+.btn:hover { background: #e2e8f0; }
+.btn:disabled { cursor: progress; opacity: .7; }
+.btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-big { min-height: 56px; min-width: 200px; font-size: 1.25rem; }
+.btn-big[data-running="true"] { background: var(--card); color: var(--danger); border: 2px solid var(--danger); }
+.btn-big[data-running="true"]:hover { background: #fef2f2; }
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.checks { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.checks li { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+.checks svg { width: 28px; height: 28px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.checks [data-tone="ok"] svg { color: var(--ok); }
+.checks [data-tone="warn"] svg { color: var(--warn); }
+.checks [data-tone="danger"] svg { color: var(--danger); }
+.checks [data-tone="neutral"] svg { color: var(--neutral); }
+.check-label { font-weight: 700; }
+.check-value { margin-left: auto; text-align: right; }
+.facts { margin: 8px 0 0; }
+
+.notice { margin-top: var(--space); padding: 14px 16px; border-radius: var(--radius); background: #eff6ff; border: 1px solid #bfdbfe; }
+.notice p { margin: 0 0 8px; }
+.notice-warn { background: #fffbeb; border-color: #f59e0b; }
+
+.tabs { display: flex; gap: 4px; margin-top: 28px; border-bottom: 2px solid var(--border); }
+.tabs [role="tab"] {
+  min-height: 44px; padding: 8px 20px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px;
+  background: none; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer;
+}
+.tabs [aria-selected="true"] { color: var(--fg); border-bottom-color: var(--primary); }
+.panel { padding-top: var(--space); }
+
+.log {
+  margin: 0; height: 360px; overflow: auto; padding: 12px; border-radius: var(--radius);
+  background: #0f172a; color: #e2e8f0; font: 13px/1.45 Consolas, "Cascadia Mono", monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px 4px; margin: 0 0 var(--space); background: var(--card); }
+legend { font-weight: 700; padding: 0 6px; }
+details { margin-bottom: var(--space); }
+summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 var(--space); }
+.field { margin-bottom: 14px; }
+.field label { display: block; font-weight: 600; margin-bottom: 4px; }
+.field input[type="text"], .field input[type="password"], .field input[type="number"], .field select {
+  width: 100%; min-height: 44px; padding: 8px 12px; font: inherit;
+  border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: var(--fg);
+}
+.field [aria-invalid="true"] { border: 2px solid var(--danger); }
+.field-check { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.field-check input { width: 22px; height: 22px; margin: 0; }
+.field-check label { margin: 0; font-weight: 500; }
+.field-check .field-notice { flex-basis: 100%; }
+.field-error, .form-error { margin: 4px 0 0; color: var(--danger); font-weight: 600; }
+.field-error:empty, .form-error:empty, .field-hint:empty, .field-notice:empty { display: none; }
+.field-hint, .field-notice { margin: 4px 0 0; font-size: .875rem; color: var(--muted); }
+.form-actions { display: flex; align-items: center; gap: var(--space); }
+.prefs { margin-top: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+@media (max-width: 560px) {
+  main { padding: 12px 16px 32px; }
+  .banner { padding: 20px; gap: 16px; }
+  .banner-icon { width: 48px; height: 48px; }
+}

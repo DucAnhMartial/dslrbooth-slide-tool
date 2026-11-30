@@ -137,7 +137,7 @@ describe('maybeBroadcast() diff guard — the two new EventConfig fields cannot 
     return {
       getQueuePosition: () => undefined,
       getQueueLength: () => store.getQueueLength(),
-      getAnnouncement: () => null,
+      getAnnouncement: () => null, getBoothFault: () => undefined,
     };
   }
 

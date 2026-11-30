@@ -1066,8 +1066,11 @@ export function renderCmsActivateConfirmPage(data: {
   const waiting =
     data.queueLength > 0
       ? `<p class="warn">${WARNING_ICON}<span>Còn ${data.queueLength} khách đang chờ trong hàng đợi.</span></p>
-       <p class="muted">Đổi sự kiện đang phát sẽ thay đổi giao diện mọi màn hình ngay lập tức.
-         Hàng đợi không bị ảnh hưởng — ${data.queueLength} khách đang chờ vẫn được chụp bình thường.</p>`
+       ${data.alreadyActive
+         ? `<p class="muted">Sự kiện này đang phát — ${data.queueLength} khách đang chờ vẫn được chụp bình thường.</p>`
+         : `<p class="muted">Đổi sự kiện đang phát sẽ thay đổi giao diện mọi màn hình ngay lập tức.
+         ${data.queueLength} khách đang chờ của sự kiện trước sẽ không được gọi lên booth của sự kiện mới
+         (họ được giữ lại và hiện trong cảnh báo /health).</p>`}`
       : `<p class="muted">Hiện không có khách nào đang chờ.</p>`;
 
   const body = `<main>

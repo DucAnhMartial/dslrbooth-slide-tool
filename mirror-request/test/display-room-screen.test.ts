@@ -55,21 +55,23 @@ afterEach(async () => {
   }
 });
 
-function makeQueue(store: LocalStore): Partial<QueueService> {
+function makeQueue(store: LocalStore, over: Partial<QueueService> = {}): Partial<QueueService> {
   return {
     getQueuePosition: () => undefined,
     getQueueLength: () => store.getQueueLength(),
     getAnnouncement: () => null,
+    getBoothFault: () => undefined,
+    ...over,
   };
 }
 
 /** Starts a real DisplayServer and returns the snapshot a freshly-connected
  * client actually receives — the same path a TV takes. */
-async function firstSnapshot(store: LocalStore): Promise<DisplaySnapshot> {
+async function firstSnapshot(store: LocalStore, queueOver: Partial<QueueService> = {}): Promise<DisplaySnapshot> {
   const server = http.createServer();
   openServers.push(server);
   const display = new DisplayServer(
-    makeQueue(store) as QueueService,
+    makeQueue(store, queueOver) as QueueService,
     { isAgentOnline: () => true } as Partial<AgentServer> as AgentServer,
     store,
     { displayWhitelist: [], pollIntervalMs: 10_000 },
@@ -462,5 +464,42 @@ describe('Room Screen — typography stays inside the UI-SPEC envelope', () => {
     // UI-SPEC: 400 and 700 only on the Room Screen. The incumbent's 500/600
     // usages are collapsed onto these, not carried forward.
     expect([...weights].sort()).toEqual(['400', '700']);
+  });
+});
+
+// Audit N3: while dispatch is held on a booth configuration fault the queue
+// probes once a minute with a real announcement; the TV must not call the head
+// guest's name with a countdown every minute, but show one steady paused state.
+describe('booth paused on a configuration fault (audit N3)', () => {
+  it('the snapshot says paused, drops the countdown, keeps the next guest, and never carries the fault reason', async () => {
+    const store = makeStore();
+    seedGuest(store, 'job-p1', 'Nguyễn Văn An');
+    const snapshot = await firstSnapshot(store, {
+      getBoothFault: () => ({ reason: 'Incorrect password', since: Date.now() }),
+      getAnnouncement: () => ({ jobId: 'job-p1', endsAt: Date.now() + 5_000, remainingSeconds: 5 }),
+    });
+    expect(snapshot.boothPaused).toBe(true);
+    expect(snapshot.countdownSeconds).toBeNull();
+    expect(snapshot.announcementEndsAt).toBeNull();
+    expect(snapshot.guestName).toBe('Nguyễn Văn An');
+    expect(JSON.stringify(snapshot)).not.toContain('Incorrect password');
+  });
+
+  it('no fault: not paused, the countdown rides as before', async () => {
+    const store = makeStore();
+    seedGuest(store, 'job-p2', 'Trần Bình');
+    const snapshot = await firstSnapshot(store, {
+      getAnnouncement: () => ({ jobId: 'job-p2', endsAt: Date.now() + 5_000, remainingSeconds: 5 }),
+    });
+    expect(snapshot.boothPaused).toBe(false);
+    expect(snapshot.countdownSeconds).toBe(5);
+  });
+
+  it('the page draws a calm paused state, as a polite status, ahead of the announcing state', () => {
+    expect(HTML).toContain('Booth đang tạm dừng');
+    expect(HTML).toContain('Quý khách vẫn giữ nguyên lượt');
+    expect(HTML).toMatch(/data\.boothPaused===true/);
+    expect(HTML).toContain('role="status"');
+    expect(HTML.indexOf('data.boothPaused===true')).toBeLessThan(HTML.indexOf("data.boothState==='ANNOUNCING'&&data.guestName"));
   });
 });

@@ -151,7 +151,12 @@ export class DisplayServer {
    */
   private buildSnapshot(): DisplaySnapshot {
     const upNextRaw = this.store.getQueuedGuestSummaries();
-    const announcement = this.queue.getAnnouncement();
+    // Audit N3: held on a booth fault, the queue probes with a real
+    // announcement once a minute; the screen shows one steady paused state
+    // instead of a countdown per probe. A boolean only: the reason stays off
+    // this public wire.
+    const boothPaused = this.queue.getBoothFault() !== undefined;
+    const announcement = boothPaused ? null : this.queue.getAnnouncement();
     const announcedGuest = announcement ? upNextRaw.find((guest) => guest.jobId === announcement.jobId) : undefined;
 
     // Hero name: full name, computed before projection (see ordering-trap
@@ -211,6 +216,7 @@ export class DisplayServer {
       queueLength: this.queue.getQueueLength(),
       boothState: this.store.getBoothState(),
       agentOnline: this.agent.isAgentOnline(),
+      boothPaused,
       guestName,
       countdownSeconds: announcement?.remainingSeconds ?? null,
       announcementEndsAt: announcement?.endsAt ?? null,

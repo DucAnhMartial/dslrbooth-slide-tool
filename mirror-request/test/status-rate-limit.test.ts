@@ -196,7 +196,7 @@ describe('GET /status/:jobId — the limiter mounted ahead of the lookup (D-10, 
   const queueStub: StatusQueue = {
     getQueuePosition: (jobId: string) => (jobId === REAL_JOB_ID ? 1 : undefined),
     getQueueLength: () => 1,
-    getAnnouncement: () => null,
+    getAnnouncement: () => null, getBoothFault: () => undefined,
   };
   const agentStub: StatusAgent = { isAgentOnline: () => true };
 

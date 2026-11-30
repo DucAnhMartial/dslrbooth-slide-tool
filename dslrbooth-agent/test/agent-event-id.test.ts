@@ -49,6 +49,7 @@ const closers: Array<() => Promise<void>> = []
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
   while (closers.length) await closers.pop()?.()
 })
 
@@ -327,5 +328,46 @@ describe('AGT-06 — event_id is minted once, as a UUID, and is unique across Ag
     }
     // Order is carried by the outbox file position, not by the id.
     expect(lifetime.outboxEvents().map((e) => e.event)).toEqual(['capture_start', 'file_upload', 'printing'])
+  })
+})
+
+// Audit D11: an event whose send was lost on a live socket (no close, so no
+// reconnect) used to wait for the next reconnect. Only the interval timers are
+// faked; the sockets, the trigger server and the reconnect setTimeout stay real.
+describe('D11 — pending events are replayed every 60 s while connected', () => {
+  it('replays the unacked event each minute, from one timer that survives a reconnect', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { frame, lifetime } = await firstEventOfALifetime('file_upload')
+
+    vi.advanceTimersByTime(60_000)
+    const replayed = await lifetime.service.waitForCount((m) => m.type === 'event', 2)
+    expect(replayed[1].event_id).toBe(frame.event_id)
+
+    // A reconnect replays once and must not leave a second replay timer behind.
+    lifetime.service.dropConnection()
+    await lifetime.service.waitForConnections(2, 8000)
+    await lifetime.service.waitForCount((m) => m.type === 'event', 3, 8000)
+    vi.advanceTimersByTime(60_000)
+    await lifetime.service.waitForCount((m) => m.type === 'event', 4)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(lifetime.eventFrames()).toHaveLength(4)
+  }, 15_000)
+
+  it('stop() leaves no interval timer behind', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { lifetime } = await firstEventOfALifetime('file_upload')
+    await lifetime.agent.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('an outbox write failure must not swallow the event', () => {
+  it('still sends the event over a healthy WS when the outbox append throws (disk full / locked file)', async () => {
+    const lifetime = await startLifetime()
+    // A directory where the outbox file should be makes every append throw (EISDIR).
+    fs.mkdirSync(path.join(lifetime.logDir, 'event-outbox.jsonl'))
+    await lifetime.fire('session_start')
+    const frame = await lifetime.service.waitForMessage((m) => m.type === 'event')
+    expect(frame.event).toBe('session_start')
   })
 })

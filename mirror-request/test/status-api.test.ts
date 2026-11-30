@@ -381,7 +381,7 @@ describe('GET /status/:jobId — every miss collapses into one indistinguishable
         throw new Error('simulated internal failure');
       },
       getQueueLength: () => 0,
-      getAnnouncement: () => null,
+      getAnnouncement: () => null, getBoothFault: () => undefined,
     };
 
     const throwingApp = express();

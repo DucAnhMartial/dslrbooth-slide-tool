@@ -136,7 +136,7 @@ log, không dán vào chat.
 process không chạy sai, nó **không chạy**. Đó là thiết kế (D-09/D-13) — cấu
 hình sai an ninh phải làm service chết ngay chứ không âm thầm mở cửa. Hệ quả
 thực tế: nếu bạn `pm2 start` khi chưa đủ khoá, nó crash-loop tới
-`max_restarts: 10` rồi dừng.
+`max_restarts` (có backoff, §5) — không phục vụ cho tới khi sửa `.env`.
 
 ### Bốn khoá bắt buộc — production sẽ từ chối khởi động nếu thiếu
 
@@ -163,7 +163,7 @@ dành ghi ở cột bên phải.
 
 Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
 thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
-`max_restarts: 10` — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
+`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
 Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
 `CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
 không bao giờ là mật khẩu thô.
@@ -176,6 +176,8 @@ không bao giờ là mật khẩu thô.
 | Lưu trữ | `LOCAL_STORE_PATH` (mặc định `./data/extension-service.sqlite`) |
 | Buồng chụp | `RETAKE_GRACE_MS` (mặc định `20000`) — xem chi tiết ngay dưới đây |
 | Webhook giao ảnh | `NOTIFY_WEBHOOK_URL` — để trống thì **không khách nào nhận ảnh** và `/health` đọc `degraded` |
+| Ký webhook giao ảnh | `NOTIFY_WEBHOOK_SECRET` — đặt thì mỗi POST giao ảnh có `X-Webhook-Timestamp`, `X-Webhook-Id`, `X-Webhook-Signature` = HMAC-SHA256 hex của `` `${timestamp}.${id}.${body}` `` (đúng sơ đồ `/on-register` kiểm, OPS-RUNBOOK §1); receiver nên kiểm. Để trống thì gửi không ký như trước |
+| Đĩa | `HEALTH_DISK_MIN_FREE_PCT` (mặc định `10`) — `/health` cảnh báo khi đĩa chứa `LOCAL_STORE_PATH` còn trống dưới mức này; đĩa đầy thì mọi lần ghi SQLite hỏng và service crash-loop |
 | Webhook cảnh báo | `ALERT_WEBHOOK_URL` — để trống thì cảnh báo hệ thống không tới ai và `/health` đọc `degraded`; không fallback sang khoá giao ảnh |
 
 #### `RETAKE_GRACE_MS` — ân hạn retake (Phase 11)
@@ -318,6 +320,65 @@ pm2 save
 tồn tại, nghĩa là **máy chủ reboot thì service không tự lên**. Làm việc này
 trước sự kiện.
 
+### Crash và khởi động lại (audit 2026-11-29, K5/K14)
+
+- Lỗi không bắt được (`uncaughtException`/`unhandledRejection`, ví dụ `SQLITE_FULL`
+  trong một timer) được ghi `error` rồi service tự `shutdown(1)` sạch (tối đa 5 s)
+  để pm2 khởi động lại, thay vì chết giữa chừng một lần ghi.
+- `ecosystem.config.js`: `max_restarts: 100000` + `exp_backoff_restart_delay: 100`
+  (100 ms nhân đôi, pm2 chặn ở 15 s, về lại 100 ms sau 30 s chạy ổn). pm2 không còn
+  bỏ cuộc sau 10 lần. Đổi file này phải `pm2 delete mirror-service && pm2 start
+  ecosystem.config.js && pm2 save` (§5 cái bẫy ở trên), `pm2 restart` không đọc lại.
+
+### Đẩy cảnh báo `/health` bằng cron (audit 2026-11-29, K3 — việc trên host)
+
+`/health` chỉ "kéo": không ai mở thì không ai biết. `scripts/healthAlert.sh` gọi
+`/health` qua loopback và POST lên `ALERT_WEBHOOK_URL` (cùng dạng payload
+`source/severity/message/timestamp` của view probe) khi service **chuyển** sang
+`degraded`, khi `/health` không trả lời hay trả rác (service chết), và khi hết lỗi.
+Chỉ gửi khi trạng thái **đổi** (con số trong câu cảnh báo bị che trước khi so),
+nên một cảnh báo đứng yên không báo lại mỗi 5 phút, nhưng còn `degraded` thì nhắc lại mỗi ngày một lần (số đếm tăng sẽ hiện trong lần nhắc); trạng thái cuối nằm ở
+`logs/health-alert.state` (git-ignore; có thể chứa mã job). POST hỏng thì không lưu trạng thái, lần sau gửi lại.
+
+Thêm vào crontab của user chạy service (`crontab -e`), sửa đường dẫn cho đúng host:
+
+```
+PATH=/usr/local/bin:/usr/bin:/bin
+*/5 * * * * /opt/mirror_request_dslrobooth/mirror-request/scripts/healthAlert.sh >> /opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log 2>&1
+```
+
+Script đọc `ALERT_WEBHOOK_URL`, `PORT` và `HEALTHCHECK_PING_URL` từ môi trường,
+không có thì từ `mirror-request/.env`. Cần `curl` và `node`; script tự thêm
+`/usr/local/bin` vào `PATH` (cron chỉ có `/usr/bin:/bin`), không thấy `node` thì
+ghi lỗi ra stderr và thoát mã 2, **không** ping.
+
+`HEALTHCHECK_PING_URL` (tuỳ chọn, chỉ script này đọc): đặt thì mỗi lần `/health`
+trả lời bằng một báo cáo đọc được (`ok`/`degraded`; trả rác thì không), script `curl` URL này — một "dead-man's switch" ngoài máy (ví dụ
+healthchecks.io, lịch 5 phút) sẽ báo khi **ping ngừng**: host chết, cron hỏng,
+hay chính script hỏng, những thứ script không tự báo được. `health-alert.log`
+cũng nên thêm vào snippet logrotate dưới đây.
+
+### Xoay `logs/db-backup.log` (việc trên host, cần sudo)
+
+Log của cron backup do dòng cron ghi nối (`>>`), winston không xoay nó. Cài
+`/etc/logrotate.d/mirror-db-backup` (sửa đường dẫn cho đúng host):
+
+```
+/opt/mirror_request_dslrobooth/mirror-request/logs/db-backup.log
+/opt/mirror_request_dslrobooth/mirror-request/logs/health-alert.log {
+  weekly
+  rotate 8
+  maxsize 5M
+  compress
+  missingok
+  notifempty
+  copytruncate
+}
+```
+
+`copytruncate` vì cron giữ file mở bằng `>>` chứ không mở lại theo tín hiệu.
+Kiểm: `sudo logrotate -d /etc/logrotate.d/mirror-db-backup`.
+
 ---
 
 ## 6. Bước 5 — CMS cho người vận hành
@@ -382,7 +443,7 @@ Cấu hình lần đầu qua form trong ứng dụng, cần bốn giá trị:
 
 | Trường | Giá trị |
 |---|---|
-| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` |
+| `EXTENSION_SERVICE_WS_URL` | `ws://<ip-máy-chủ>:3002/agent` — chỉ khi booth và máy chủ chung LAN tin cậy; khác LAN thì `wss://<tên-miền>/agent` qua proxy TLS (`SECURITY.md`, mục giả định vận chuyển) |
 | `EXTENSION_SERVICE_WS_TOKEN` | đúng `AGENT_WS_TOKEN` ở §3 |
 | `DSLRBOOTH_API_PORT` | `1500` (mặc định của dslrBooth) |
 | `DSLRBOOTH_PASSWORD` | mật khẩu Local API của dslrBooth |
@@ -613,6 +674,48 @@ Còn treo — **cần xử lý trước sự kiện thật**:
 - Thêm tiebreaker `, rowid ASC` vào thứ tự hàng chờ để biến hành vi đúng-trên-thực-tế thành cam kết tường minh
 - Người vận hành **không có màn hình nào xem được hàng chờ** — CMS chỉ đọc `getQueueLength()`, tức một con số. Khách phàn nàn chờ lâu thì không tra được họ đang ở vị trí nào
 - Rủi ro NAT của rate limit theo IP (§9)
+
+---
+
+## 11a. Việc trên máy chủ thật sau đợt sửa audit 2026-11-29
+
+Mã đã sẵn sàng; các việc dưới đây chỉ làm được trên host chạy service (cần
+quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
+
+1. **Áp chính sách restart mới** (K5/K14): `pm2 delete mirror-service && pm2 start ecosystem.config.js && pm2 save`
+   — `restart` không đọc lại `max_restarts`/`exp_backoff_restart_delay`. Rồi `pm2 startup systemd` (§5).
+2. **Quyền file** (K7) — `.env`, DB và log chứa bí mật/thông tin khách:
+   ```bash
+   chmod 600 .env data/*.sqlite*
+   chmod 700 data logs
+   ```
+3. **Cron cảnh báo** `/health` (§5, K3) và **logrotate** cho `logs/db-backup.log` (§5).
+   Nên đặt `HEALTHCHECK_PING_URL` (healthchecks.io hoặc tương đương) để có người canh từ ngoài host.
+4. **Backup ra khỏi đĩa này** (D9): trỏ `BACKUP_DEST_DIR` sang đĩa/host khác (hoặc rsync sau mỗi
+   `BACKUP_OK`), thêm một bản mỗi ngày giữ 14 ngày, và rsync cả `PHOTO_STORE_DIR` (ảnh không nằm trong DB backup).
+5. **Job cũ bị cổng sự kiện giữ** (136 job tháng 10, hoặc khách còn chờ khi chuyển sang sự kiện khác):
+   `/health` báo `N queued job(s) predate the active event`. Họ không bao giờ được gọi. Để đóng họ
+   lại mà **giữ nguyên dữ liệu**, sau khi `npm run db:backup` thành công:
+   ```bash
+   sqlite3 data/extension-service.sqlite <<'SQL'
+   UPDATE queue_job SET status = 'failed', stall_reason = 'stale_backlog'
+   WHERE status = 'queued'
+     AND registration_id IN (
+       SELECT q.registration_id FROM queue_job q LEFT JOIN registration r ON r.id = q.registration_id
+       WHERE q.status = 'queued' AND (r.received_at IS NULL OR r.received_at <
+         (SELECT CAST((julianday(updated_at) - 2440587.5) * 86400000 AS INTEGER)
+          FROM active_event WHERE id = 1 AND event_id IS NOT NULL)));
+   SELECT changes();
+   SQL
+   ```
+   Câu lệnh chọn đúng tập mà cổng đang giữ (đã chạy thử trên store tạm), không xoá dòng nào;
+   `changes()` phải bằng con số `/health` báo. Chạy khi **đã có sự kiện đang phát** — không có sự kiện
+   thì câu lệnh không chạm dòng nào.
+6. **Sàn của lần đối soát 24 h** (D4): store seed trước khi có khoá `registrations_floor` thì
+   không có sàn. Không cần làm tay: lần start đầu sau khi deploy, poller tự đặt
+   `registrations_floor` = con trỏ hiện tại, nên lần đối soát đầu **không** nạp lại 24 h lịch sử
+   mà lần seed đã cố ý bỏ qua. Kiểm tra: `sqlite3 data/extension-service.sqlite "SELECT * FROM db_poll_cursor"`
+   phải có dòng `registrations_floor`.
 
 ---
 

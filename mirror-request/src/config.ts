@@ -332,6 +332,9 @@ export function loadConfig(): EnvConfig {
     CMS_LOGIN_RATE_LIMIT_MAX: toNum('CMS_LOGIN_RATE_LIMIT_MAX', 10),
     CMS_LOGIN_RATE_LIMIT_MAX_KEYS: toNum('CMS_LOGIN_RATE_LIMIT_MAX_KEYS', 1_000),
     NOTIFY_WEBHOOK_URL: get('NOTIFY_WEBHOOK_URL') ?? '',
+    // K12: when set, photo webhooks are HMAC-signed (X-Webhook-* headers, the
+    // /on-register scheme). Empty: sent unsigned, as before.
+    NOTIFY_WEBHOOK_SECRET: get('NOTIFY_WEBHOOK_SECRET') ?? '',
     // NOT-05 — read by 17-03. Where SYSTEM alerts (the view probe's
     // ER_VIEW_INVALID / ER_NO_SUCH_USER) go. Empty means they go nowhere.
     // There is deliberately NO fallback to NOTIFY_WEBHOOK_URL: that URL is the
@@ -345,6 +348,8 @@ export function loadConfig(): EnvConfig {
     // hop in the chain (audit H9), so a job that completed milliseconds ago
     // does not raise a false alarm.
     HEALTH_RECONCILE_GRACE_MS: toNum('HEALTH_RECONCILE_GRACE_MS', 300_000),
+    // /health warns when the data disk (dirname of LOCAL_STORE_PATH) has less free space than this.
+    HEALTH_DISK_MIN_FREE_PCT: toNum('HEALTH_DISK_MIN_FREE_PCT', 10),
     // OBS-01/OBS-02 — read by 17-04. The LOWER bound: jobs that completed
     // longer ago than this are not examined. The database holds 33 completed
     // jobs from before any of this with no notification row at all; an

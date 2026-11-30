@@ -1,4 +1,6 @@
+import { createHmac, randomUUID } from 'crypto';
 import { getStore, type LocalStore } from '../state/localStore';
+import { buildCanonicalString } from '../ingestion/webhookAuth';
 import { getConfig } from '../config';
 import { labelLogger } from '../logging/logger';
 import { resolveDirectImageUrl } from '../display/imageUrlResolver';
@@ -28,6 +30,7 @@ export class NotificationService {
   private claimLeaseMs: number;
   private baseDelayMs: number;
   private sweepLimit: number;
+  private webhookSecret: string;
   private timer: NodeJS.Timeout | null = null;
   private sweeping = false;
 
@@ -41,8 +44,10 @@ export class NotificationService {
       claimLeaseMs?: number;
       baseDelayMs?: number;
       sweepLimit?: number;
+      webhookSecret?: string;
     } = {},
   ) {
+    this.webhookSecret = opts.webhookSecret ?? config.NOTIFY_WEBHOOK_SECRET;
     this.maxRetries = maxRetries;
     this.store = typeof storeOrWebhook === 'string' ? getStore() : storeOrWebhook;
     this.webhookUrl = typeof storeOrWebhook === 'string' ? storeOrWebhook : webhookUrl;
@@ -178,10 +183,22 @@ export class NotificationService {
         timestamp: new Date().toISOString(),
         mode: registration.mode,
       };
+      const body = JSON.stringify(payload);
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (this.webhookSecret) {
+        // K12: same scheme /on-register verifies, so the receiver can reuse it.
+        const timestamp = String(Date.now());
+        const webhookId = randomUUID();
+        headers['X-Webhook-Timestamp'] = timestamp;
+        headers['X-Webhook-Id'] = webhookId;
+        headers['X-Webhook-Signature'] = createHmac('sha256', this.webhookSecret)
+          .update(buildCanonicalString(timestamp, webhookId, Buffer.from(body)))
+          .digest('hex');
+      }
       const response = await fetch(this.webhookUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
+        headers,
+        body,
         signal: AbortSignal.timeout(this.fetchTimeoutMs),
       });
       if (!response.ok) throw new Error(`Webhook returned HTTP ${response.status}`);

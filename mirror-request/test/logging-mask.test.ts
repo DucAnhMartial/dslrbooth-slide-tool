@@ -20,6 +20,9 @@ import { clientIp, isWhitelisted } from '../src/security/ipAllowlist';
 import { renderDisplayPage } from '../src/display/displayPage';
 
 const VALID_AGENT_TOKEN = 'test-agent-token'; // injected by vitest.config.ts's env block
+// K6: a second Agent only displaces a first whose heartbeat is stale.
+const STALE_MS = 50;
+const goStale = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, STALE_MS + 30));
 
 describe('mask', () => {
   it('replaces an email address with [EMAIL REDACTED] and removes the original', () => {
@@ -265,7 +268,7 @@ describe('Connection id survives masking (WINDOWS ledger item 5)', () => {
 
   async function startServer(): Promise<AgentServer> {
     httpServer = http.createServer();
-    const server = new AgentServer();
+    const server = new AgentServer({ heartbeatTimeoutMs: STALE_MS });
     agentServer = server;
     server.start(httpServer);
     await new Promise<void>((resolve) => httpServer?.listen(0, '127.0.0.1', resolve));
@@ -308,6 +311,7 @@ describe('Connection id survives masking (WINDOWS ledger item 5)', () => {
     const warnSpy = vi.spyOn(logger, 'warn');
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect(); // displaces clientA -> "Agent WS replaced: ... displaced by ..."
     await waitClose(clientA);
 
@@ -343,6 +347,7 @@ describe('Connection id survives masking (WINDOWS ledger item 5)', () => {
     const infoSpy = vi.spyOn(logger, 'info');
 
     const clientA = await connect();
+    await goStale();
     const clientB = await connect();
     await waitClose(clientA);
 
@@ -540,10 +545,10 @@ describe('Standing regression: every non-ingestion log line survives masking unc
       expect(displayScreenRes.status).toBe(403);
 
       // --- Phase 5 surface 2: blocked WS /display upgrade (peer address logged) ---
-      const mockQueue: Pick<QueueService, 'getQueuePosition' | 'getQueueLength' | 'getAnnouncement'> = {
+      const mockQueue: Pick<QueueService, 'getQueuePosition' | 'getQueueLength' | 'getAnnouncement' | 'getBoothFault'> = {
         getQueuePosition: () => undefined,
         getQueueLength: () => 0,
-        getAnnouncement: () => null,
+        getAnnouncement: () => null, getBoothFault: () => undefined,
       };
       const mockAgent: Pick<AgentServer, 'isAgentOnline'> = { isAgentOnline: () => true };
       const displayHttpServer = http.createServer();

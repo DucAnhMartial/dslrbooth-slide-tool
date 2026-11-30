@@ -83,7 +83,7 @@ async function createEvent(h: Harness, name: string): Promise<string> {
 }
 
 function makeMockQueue(store: LocalStore): Partial<QueueService> {
-  return { getQueuePosition: () => undefined, getQueueLength: () => store.getQueueLength(), getAnnouncement: () => null };
+  return { getQueuePosition: () => undefined, getQueueLength: () => store.getQueueLength(), getAnnouncement: () => null, getBoothFault: () => undefined };
 }
 function makeMockAgent(): Partial<AgentServer> {
   return { isAgentOnline: () => true };

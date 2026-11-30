@@ -77,7 +77,7 @@ function makeStore(): LocalStore {
 }
 
 function makeMockQueue(): Partial<QueueService> {
-  return { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null };
+  return { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null, getBoothFault: () => undefined };
 }
 function makeMockAgent(): Partial<AgentServer> {
   return { isAgentOnline: () => true };

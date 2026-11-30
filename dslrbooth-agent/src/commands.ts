@@ -59,6 +59,12 @@ export interface CommandDeps {
  * uses, so the two handlers compose the same way in the factory's message
  * dispatch.
  */
+// The server's no-retry NAK policy keys on these exact strings and imports
+// them in its tests (mirror-request/test/queue-nak-backoff.test.ts).
+export const NAK_START_IN_FLIGHT = 'busy: a start_session is already in progress'
+export const NAK_LOCAL_SESSION_STARTED = 'a local session started while waiting for the start screen'
+export const NAK_AGENT_INACTIVE = 'agent stopped or disconnected while waiting for the start screen'
+
 export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) => Promise<boolean> {
   // One start_session at a time: a second one would overwrite activeJobId and
   // race the first on the same booth.
@@ -79,7 +85,7 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     deps.logger.info(`Command received: start_session (mode=${mode}, jobId=${jobId || 'unknown'})`)
 
     if (inFlight) {
-      const errorMessage = 'busy: a start_session is already in progress'
+      const errorMessage = NAK_START_IN_FLIGHT
       deps.logger.warn(errorMessage)
       deps.send({ type: 'ack', jobId, ok: false, errorMessage })
       return true
@@ -114,14 +120,14 @@ export function createCommandHandler(deps: CommandDeps): (msg: CommandMessage) =
     const localSessionStartedSince = (): boolean => deps.getLocalSessionGeneration() !== generationAtEntry
     const abortForLocalSession = (): true => {
       deps.setActiveJobId(undefined)
-      const errorMessage = 'a local session started while waiting for the start screen'
+      const errorMessage = NAK_LOCAL_SESSION_STARTED
       deps.logger.warn(errorMessage)
       deps.send({ type: 'ack', jobId, ok: false, errorMessage })
       return true
     }
     const abortForInactive = (): true => {
       deps.setActiveJobId(undefined)
-      const errorMessage = 'agent stopped or disconnected while waiting for the start screen'
+      const errorMessage = NAK_AGENT_INACTIVE
       deps.logger.warn(errorMessage)
       deps.send({ type: 'ack', jobId, ok: false, errorMessage })
       return true

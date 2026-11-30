@@ -125,6 +125,8 @@ export async function seedRegistrationsCursor(
   }
 
   store.setCursor('registrations', seeded);
+  // D4: the poller's overlap re-read and daily reconciliation never reach below this.
+  store.setCursor('registrations_floor', seeded);
   const readBack = store.getCursor('registrations');
   if (readBack !== seeded) {
     throw new Error(`Cursor round-trip failed: wrote ${seeded}, read back ${readBack ?? '(none)'}`);

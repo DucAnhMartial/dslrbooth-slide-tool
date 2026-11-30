@@ -190,6 +190,9 @@ real run. Nothing in this repository installs a cron entry for it.
   operator's decision, and while it stays on the same filesystem as the
   database it protects against corruption but not against losing the disk
   (open item B-1 in `.planning/UAT-PENDING-v1.1.md`).
+- **The backup cron's own log.** `logs/db-backup.log` is appended by the
+  cron line, not by winston, so nothing rotated it (2.2 MB on 2026-11-29).
+  Install the logrotate snippet in `DEPLOYMENT.md` §5 (host action).
 - **The older hand-copied backups.** `mirror-request/data/backups/` holds
   database copies made by hand before the script existed. They sit outside
   the `BACKUP_KEEP_COUNT` rotation, nothing cleans them, and each one contains
@@ -293,7 +296,7 @@ Other webhook-related variables (optional, have working defaults):
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEBHOOK_TIMESTAMP_SKEW_MS` | `300000` (5 min) | Timestamp freshness window, symmetric (past and future) |
-| `REGISTRATION_DEDUP_WINDOW_MS` | `300000` (5 min) | Time window for the id/email/phone duplicate-registration check |
+| `REGISTRATION_DEDUP_WINDOW_MS` | `300000` (5 min) | Time window for the id duplicate-registration check on `POST /on-register` (email/phone no longer dedupe, audit 2026-11-29 K13) |
 
 Queue and booth timing variables added in Phase 2 (optional, have working
 defaults — none of them is required, and no production deploy needs to set
@@ -674,7 +677,7 @@ a terminal job gained no new meaning from this phase — it is still simply
 
 ### /api/start error vocabulary
 
-**This table says, for each string the Agent can send back when a booth session fails to start, whether that failure costs the guest one of their retries. The retry column is a claim about the code as of 0b7c22c, not a standing fact.** It was computed and not reasoned: each row's string was run through the regular expression `/not on the start screen/i` that `onAgentAck` in `src/queue/queueService.ts` applies to the Agent's reason. A match is requeued with no retry charged; anything else falls through to `handleStall`, which charges one. Phase 16 (BTH-03) will classify rejections and backlog Phase 999.3 will stop charging a retry for a walk-up session. Either change makes cells in the retry column wrong, and the verification gate for this table, which re-derives the column from the live code, will go red and name the row when that happens. Update the row; do not loosen the gate.
+**This table says, for each string the Agent can send back when a booth session fails to start, whether that failure costs the guest one of their retries. The retry column is a claim about the code as of the audit 2026-11-29 fixes, not a standing fact.** It was computed and not reasoned: each row's string was run through the busy-classifier regular expression that `onAgentAck` in `src/queue/queueService.ts` applies to the Agent's reason (the booth's "not on the start screen", the Agent's three "not now" refusals, and the configuration faults `ECONNREFUSED`, `Cannot GET /api/start`, `Incorrect password`). A match is requeued with no retry charged; anything else falls through to `handleStall`, which charges one. The Agent-authored strings are imported from `dslrbooth-agent/src/commands.ts` by `test/queue-nak-backoff.test.ts`, so rewording them fails CI. Any change to the classifier makes cells in the retry column wrong, and the verification gate for this table, which re-derives the column from the live code, will go red and name the row when that happens. Update the row; do not loosen the gate.
 
 Every refusal is stored on the job in `queue_job.ack_error_message` (`recordAckError`, written on each refusal and not only the last), which is what the SELECT at the end of this subsection reads. A job ends on its third charged failure: `SESSION_MAX_RETRIES` defaults to `2` (§3) and `handleStall` fails the job with `stall_reason` `agent_nak` once `retries` exceeds it. The strings below arrive in the Agent's acknowledgement frame; some are written by dslrBooth, some by the Agent, some by the Agent's HTTP client, and one by the server.
 
@@ -683,17 +686,17 @@ Every refusal is stored on the job in `queue_job.ack_error_message` (`recordAckE
 | `The booth is not on the start screen to start a session` | vendor-documented; measured in production | x30 | Requeued with no retry charged; dispatch held 10 s, doubling to a 60 s cap; the 8th refusal for the same job fails it with `stall_reason` `booth_busy_timeout`. The refusal count is in memory, so a restart resets it | no | dslrBooth was not on its start screen. By the time the server sees this the Agent has already polled the booth for its whole readiness budget (`readyRetryTotalMs`, 45 s by default, polling every `readyPollMs`, 2 s by default), so one refusal here is already a long wait at the booth and not a fast failure. Look at the booth screen first |
 | `<Mode> is not an enabled booth mode. Enable in app settings.` | vendor-documented | not seen | `handleStall`: one retry charged, requeued, then failed with `agent_nak` on the third charge | yes | The mode the job asked for is switched off in dslrBooth. The vendor collection shows only one instance, `Print is not an enabled booth mode. Enable in app settings.`, so the `<Mode>` substitution is an inference and not a documented template. A configuration fault that no retry cures |
 | `The booth is locked` | vendor-documented | not seen | `handleStall`: one retry charged | yes | The vendor documents this string for a booth whose lock screen is up. Nothing in this repository calls the lock-screen endpoints, so most likely someone locked the booth at the booth PC |
-| `Incorrect password` | measured in production; not in the vendor collection | x2 | `handleStall`: one retry charged | yes | The API password the Agent holds does not match the one on the booth PC (Settings, General, API). A configuration fault: every attempt fails identically and each one is charged. The vendor does not document this string, so this row is the only place to look it up |
-| `Invalid JSON response: <!DOCTYPE html>… <pre>Cannot GET /api/start</pre>` | measured in production; wrapper authored by the Agent's HTTP client | x1 | `handleStall`: one retry charged | yes | The configured dslrBooth API port (1500 by default) is being answered by something that is not dslrBooth: in the one case measured, an Express server's 404 page. The client has no way to tell who is answering. An infrastructure fault |
-| `Connection failed: connect ECONNREFUSED 127.0.0.1:1500` | measured in production; wrapper authored by the Agent's HTTP client | x1 | `handleStall`: one retry charged | yes | Nothing is listening on the API port: dslrBooth is not running, or its API is switched off. Start dslrBooth. Each refused attempt is charged to the guest anyway |
+| `Incorrect password` | measured in production; not in the vendor collection | x2 | Configuration fault (audit 2026-11-29 D6): the guest stays `queued` and is never failed or charged; an `error` line is logged, dispatch is held 60 s and re-probed, and `QueueService.getBoothFault()` reports the fault until the next successful start | no | The API password the Agent holds does not match the one on the booth PC (Settings, General, API). A configuration fault: every attempt fails identically; the queue waits until it is fixed. The vendor does not document this string, so this row is the only place to look it up |
+| `Invalid JSON response: <!DOCTYPE html>… <pre>Cannot GET /api/start</pre>` | measured in production; wrapper authored by the Agent's HTTP client | x1 | Configuration fault (audit 2026-11-29 D6): the guest stays `queued` and is never failed or charged; an `error` line is logged, dispatch is held 60 s and re-probed, and `QueueService.getBoothFault()` reports the fault until the next successful start | no | The configured dslrBooth API port (1500 by default) is being answered by something that is not dslrBooth: in the one case measured, an Express server's 404 page. The client has no way to tell who is answering. An infrastructure fault |
+| `Connection failed: connect ECONNREFUSED 127.0.0.1:1500` | measured in production; wrapper authored by the Agent's HTTP client | x1 | Configuration fault (audit 2026-11-29 D6): the guest stays `queued` and is never failed or charged; an `error` line is logged, dispatch is held 60 s and re-probed, and `QueueService.getBoothFault()` reports the fault until the next successful start | no | Nothing is listening on the API port: dslrBooth is not running, or its API is switched off. Start dslrBooth |
 | `Unknown action: <action>` | authored by the Agent | not seen | `handleStall`: one retry charged | yes | The server sent a command whose action the Agent does not implement (the Agent implements `start_session` only). Suspect a server and Agent version mismatch |
-| `a local session started while waiting for the start screen` | authored by the Agent | not seen | `handleStall`: one retry charged | yes | A session was started locally at the booth while the Agent was still waiting for the start screen, and the Agent abandoned the wait. This charges the queued guest a retry today only because the classifier's pattern says "not on the start screen" and this string says "waiting for the start screen": the two do not match. Backlog Phase 999.3 owns that defect; this runbook documents it and does not change it |
+| `a local session started while waiting for the start screen` | authored by the Agent | not seen | Requeued with no retry charged, on the same busy path and 8-refusal limit as the first row | no | A session was started locally at the booth while the Agent was still waiting for the start screen, and the Agent abandoned the wait. A walk-up's session is the booth's state, not the queued guest's (backlog Phase 999.3, closed by the audit 2026-11-29 fixes) |
 | `Request timeout (10s)` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | dslrBooth did not answer the API call within 10 seconds: the application is hung, or something holds the port and never replies |
 | `Connection failed: <operating system error>` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | The client's wrapper around any socket error other than the refused connection counted above, for example a reset |
 | `Invalid JSON response: <first 200 characters of the body>` | authored by the Agent's HTTP client | not seen | `handleStall`: one retry charged | yes | The client's wrapper around any non-JSON reply other than the Express page counted above |
 | `no error message` | the server's own fallback | not seen | `handleStall`: one retry charged | yes | Stored when an acknowledgement arrives without a text `errorMessage` field. An empty string is not this fallback: the Agent sends one when dslrBooth reports a failure with an empty message, it is stored as empty, and it also falls through to a charged retry |
 
-**Four things worth saying outside the cells.** First, the wrong-password, Express-404 and connection-refused rows are configuration or infrastructure faults that no retry can cure, and each of them charges the guest a retry anyway: three of them end the guest's job for a fault that was never theirs. Phase 16 (BTH-03) owns changing that. Second, a busy refusal reaching the server already represents the Agent's own readiness wait, so the eight-refusal limit is far longer at the booth than eight quick attempts. Third, the vendor documents only three of these strings; the measured and the authored ones exist nowhere in vendor documentation. Fourth, the retry column describes what the server does with the string and never what the guest sees; no guest is notified when their job fails (see "Retries and failure" below).
+**Four things worth saying outside the cells.** First, the wrong-password, Express-404 and connection-refused rows are configuration or infrastructure faults that no retry can cure; they no longer charge or fail the guest: the whole queue waits, probing once a minute, until someone fixes the booth, so `getBoothFault()` being set is an operator alarm. Second, a busy refusal reaching the server already represents the Agent's own readiness wait, so the eight-refusal limit is far longer at the booth than eight quick attempts. Third, the vendor documents only three of these strings; the measured and the authored ones exist nowhere in vendor documentation. Fourth, the retry column describes what the server does with the string and never what the guest sees; no guest is notified when their job fails (see "Retries and failure" below).
 
 **Measured on 2026-10-11**, from a scratchpad copy of the production database opened read-only, with the production file untouched and the copy deleted straight afterwards: the busy refusal x30, `Incorrect password` x2, the Express 404 page x1 and the refused connection x1. Those four are the only error strings that database holds, which is why every other row says `not seen`. The counts are not a standing fact; get today's from the production host with this read-only inspection, in the same `better-sqlite3` form as the one at the top of this section. Jobs refused before `recordAckError` existed carry no value:
 
@@ -759,6 +762,12 @@ precisely enough to act on is this phase's obligation; sending the guest a
 message about it is a later phase's delivery channel (Phase 4). A `failed`
 row means somebody may need to be contacted by hand.
 
+Since the 2026-11-29 audit (D6/D10) `/health` warns, by count, when jobs
+ended `failed` inside `HEALTH_RECONCILE_LOOKBACK_MS` (dated by their last
+`dispatched_at`, since `failed` carries no timestamp of its own), and when a
+session reached `session_start` but no `processing_start` within 10 minutes
+(no print slot was opened) — a lost dslrBooth trigger or a walk-away.
+
 ### Marking a job as "do not re-dispatch"
 
 A job only re-enters the dispatch cycle while its status is `queued`. To
@@ -775,6 +784,23 @@ sqlite3 ./data/extension-service.sqlite \
 `queue_job` rows in `failed` status are not pruned by anything in this
 service — they are covered by §2's manual retention policy like every
 other row.
+
+### Activating an event gates dispatch (audit 2026-11-29 K4)
+
+While an event is active, only guests whose registration was received
+**at or after** the moment it was activated (`active_event.updated_at`) are
+dispatched. Older `queued` rows stay `queued` and are never called — this
+is what keeps an old backlog out of today's room. Consequences:
+
+- Activate the event **before** doors open; guests ingested earlier wait forever.
+- Switching to a **different** event mid-session (or deactivating and then
+  activating again) resets the cut-off, so guests still waiting at that
+  moment are no longer dispatched. The CMS confirmation's "N guests still
+  waiting" count is exactly who gets stranded. Re-activating or re-saving the
+  event that is already active keeps the cut-off.
+- With no event active, dispatch is unchanged (oldest `queued` first).
+
+Clean the backlog by hand (previous section) rather than relying on the gate.
 
 ### Reading the logs vs. reading the database
 
@@ -902,7 +928,8 @@ Every line below is quoted verbatim from the source as it now stands.
 | Log line | Level | Meaning |
 |---|---|---|
 | `Agent WS rejected: invalid or missing Authorization header` | warn | An upgrade to `/agent` failed verification — missing header, wrong scheme, or wrong secret. Never tells you which; see above. |
-| `Agent WS replaced: <old-id> displaced by <new-id>` | warn | A second Agent connected while one was already connected. Last-wins: the new one takes over, naming both connection ids. This is not itself a failure — a real Agent recovering from a flaky network drop looks exactly like this — but two Agents pointed at one server by mistake also looks exactly like this, and now it is visible instead of silent. |
+| `Agent WS replaced: <old-id> displaced by <new-id>` | warn | A new Agent connected while the old connection's heartbeat was already stale (older than `HEARTBEAT_TIMEOUT_MS`): the new one takes over. A real Agent recovering from a network drop looks like this. |
+| `Agent WS refused: <new-id> while <old-id> is live (heartbeat fresh) …` | warn | Since the 2026-11-29 audit (K6) a new connection no longer displaces a live one: it is closed with code `4009` and `/health` warns for 15 minutes. Repeating lines mean **two Agents share one `AGENT_WS_TOKEN`** — stop one. A single line after a Wi-Fi switch is a reconnect racing the half-open old socket; it clears itself within `HEARTBEAT_TIMEOUT_MS`. |
 | `Agent heartbeat timeout (<elapsed>ms > <timeout>ms)` | warn | No heartbeat arrived within `HEARTBEAT_TIMEOUT_MS` (default 30 s, §3). The connection is torn down and treated as a disconnect. |
 | `Skipping dispatch: Agent not connected (job <id> stays queued)` | warn | The queue found a job ready to announce, but the Agent is not connected, so nothing was dispatched. This logs **once per outage**, not once per 250 ms tick — its absence during a long outage is the tick working correctly, not a lost log line. |
 | `Skipping dispatch: Agent disconnected during announcement (job <id> stays queued)` | warn | The Agent dropped during the 5-10 s announcement countdown, after the tick-gate above already passed. Same no-retry outcome as the tick-gate case. |
@@ -1099,12 +1126,15 @@ and `email` fields exist in its own data model but are treated as
 vestigial for this integration: they will always receive `''` from this
 service. That is the intended end state, not a bug or drift to fix.
 
-**This webhook is unsigned**, unlike the inbound `/on-register` contract in
-§1. The reason is the absence of personal data in the body — there is
-nothing in a stolen or forged payload worth protecting beyond a guest's
-name and a photo URL that already exists on this service's own storage. If
-the payload ever grows to carry contact details or anything else sensitive,
-signing must be revisited before that change ships.
+**Signing (K12, audit 2026-11-29).** With `NOTIFY_WEBHOOK_SECRET` set, every
+POST carries `X-Webhook-Timestamp` (epoch ms), `X-Webhook-Id` (a fresh UUID
+per attempt) and `X-Webhook-Signature` — hex HMAC-SHA256 of
+`${timestamp}.${id}.${rawBody}`, exactly the §1 scheme, so a receiver can
+reuse `verifySignature()` from `src/ingestion/webhookAuth.ts`. Unset, the
+POST is unsigned as before. The earlier reasoning ("a name and a photo URL
+are not worth protecting") undersold it: an unsigned receiver cannot tell a
+forged POST that puts a stranger's photo under a guest's name from a real one.
+Dedupe on `jobId`, not on `X-Webhook-Id`: a retry is a new id.
 
 ### The delivery model
 
@@ -1684,6 +1714,16 @@ the correct format and throws rather than silently falling back to
 refused unless `--force` is passed, naming the existing value, so a
 re-run cannot silently skip every guest between the old seed and the new
 one.
+
+The seed also writes `registrations_floor` (same value). Since the 2026-11-29
+audit (D4) the poller re-reads the 10 minutes under the cursor once a minute
+(a row that turned `valid` late is ingested then) and, once an hour, reads the
+24 h under the cursor and ingests every row missing from `processed_id`. A
+non-zero hourly recovery means the overlap missed something: it is logged at
+`error` (`DB poller reconciliation recovered N source row(s) …`, with the ids)
+and `/health` warns with the count until the next hourly run. Those guests
+entered the queue late — check whether they are still on site. Neither window reaches below
+`registrations_floor`, so history a seed skipped stays skipped.
 
 ### The health probe
 

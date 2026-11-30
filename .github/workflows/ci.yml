@@ -82,6 +82,75 @@ jobs:
       - name: Test
         run: npm test
 
+  agent-rs:
+    name: dslrBooth Agent Rust (lõi, Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dslrbooth-agent-rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dslrbooth-agent-rs
+
+      - name: Định dạng
+        run: cargo fmt --all --check
+
+      # Chỉ lõi: crate app cần thư viện hệ thống của Tauri, đã có job Windows lo.
+      - name: Clippy
+        run: cargo clippy -p agent-core --all-targets -- -D warnings
+
+      # Gồm tests/contract.rs: đọc mirror-request/ để ghim chuỗi NAK và danh sách trường.
+      - name: Test
+        run: cargo test -p agent-core
+
+      - name: Test logic giao diện
+        run: node --test crates/agent-app/ui-tests/logic.test.js
+
+  agent-rs-windows:
+    name: dslrBooth Agent Rust (Windows, bộ cài NSIS)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: dslrbooth-agent-rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dslrbooth-agent-rs
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Clippy (app + lõi)
+        run: cargo clippy -p agent-app -p agent-core -- -D warnings
+
+      # Đóng gói trước khi test, để bộ cài vẫn có khi một test riêng Windows đỏ.
+      - name: Build bộ cài NSIS
+        working-directory: dslrbooth-agent-rs/crates/agent-app
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dslrbooth-agent-rs-installer
+          path: dslrbooth-agent-rs/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      - name: Test lõi trên Windows
+        run: cargo test -p agent-core
+
   secrets:
     name: Quét bí mật
     runs-on: ubuntu-latest

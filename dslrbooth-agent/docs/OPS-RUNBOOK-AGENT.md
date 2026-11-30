@@ -137,7 +137,9 @@ currently-running Agent already holds. Do these in order:
    Any other host name, and any browser cross-site request, gets `403` and a
    `Trigger server rejected …` warning in the log (CSRF / DNS-rebinding guard).
    Keep the trigger port off 80: on port 80 dslrBooth sends a Host without
-   the port, which this guard refuses.
+   the port, which this guard refuses. An accepted trigger logs
+   `Trigger received: <event_type> ["param1",…]` — parameter names only,
+   never their values (they carry guest share URLs).
 
 ---
 
@@ -195,7 +197,7 @@ its own executable on Windows. The window's log pane tails this exact
 file — nothing about the logger itself was re-plumbed for this phase.
 
 The event outbox (events not yet acknowledged by the Extension Service,
-replayed after a reconnect) lives in the same folder:
+replayed after a reconnect and every 60 s while connected) lives in the same folder:
 
 ```
 %APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl
@@ -338,3 +340,89 @@ npm run typecheck
 npm run build:exe       # the pkg fallback binary (D10-01)
 bash scripts/build-win.sh   # the installer, portable exe and zip (this document's §1)
 ```
+
+---
+
+## 10. The Rust / Tauri build (`dslrbooth-agent-rs/`)
+
+A rewrite of this Agent in Rust with a redesigned Vietnamese window. Same
+protocol, same NAK strings, same outbox file; this Electron build stays the
+rollback. Source, build and test commands: `dslrbooth-agent-rs/README.md`.
+
+### 10.1 Getting and installing it
+
+1. Download the `dslrbooth-agent-rs-installer` artifact from the CI run
+   (job **dslrBooth Agent Rust (Windows, bộ cài NSIS)**) and unzip it:
+   `dslrBooth Agent_<version>_x64-setup.exe`.
+2. It is unsigned like the Electron build: §2 (SmartScreen → **More info →
+   Run anyway**) and §3 (Smart App Control) apply unchanged.
+3. The installer is per-user (no admin prompt) and installs into
+   `%LOCALAPPDATA%\dslrBooth Agent`. It needs the WebView2 runtime, which
+   Windows 10/11 already ship; the installer fetches it if missing (needs
+   Internet once).
+
+### 10.2 Upgrading a booth from the Electron build
+
+Do this with no guest in the booth.
+
+1. In the Electron window untick **Start with Windows**, then **Quit** from
+   its tray icon (§6). Both builds bind the same trigger port; whichever starts
+   second shows "KHÔNG CHẠY ĐƯỢC … 127.0.0.1:3001".
+2. Run the Rust installer and start **dslrBooth Agent**.
+3. **Config carries over by itself.** On its first start the Rust build reads
+   the Electron build's `%APPDATA%\dslrbooth-agent\config.json` once and writes
+   its own `%APPDATA%\dslrbooth-agent\config-rs.json`. The two secrets are
+   unwrapped with the Electron build's own key (`Local State`, DPAPI, same
+   Windows user) and re-wrapped with DPAPI. The Electron `config.json` is not
+   modified.
+   - If the window shows a yellow box **"Chưa có … mật khẩu dslrBooth / mã kết
+     nối máy chủ"**, that secret could not be read (different Windows user, or
+     a newer Electron key format). Open **Cài đặt**, type it once, **Lưu cài
+     đặt**. The log says which: `could not read dslrBoothPassword; retype it`.
+   - With no Electron config but a `.env` beside the exe, in the working
+     directory or in `%APPDATA%\dslrbooth-agent`, the window offers **Nhập cấu
+     hình** instead (same as §4 step 3).
+4. **The outbox carries over by itself:** both builds use
+   `%APPDATA%\dslrbooth-agent\logs\event-outbox.jsonl` with the same line
+   format; unacked events are replayed on the first connect. Logs keep going
+   to the same folder.
+5. Check the banner: **SẴN SÀNG** (green) = relay running, server connected,
+   dslrBooth listening. Trigger URL in dslrBooth is unchanged
+   (`http://127.0.0.1:<port>/dslrbooth-event`).
+6. **Mở cùng Windows** (Cài đặt → Khởi động) is on by default and is applied at
+   launch. Check Task Manager → Startup apps shows only **dslrBooth Agent**
+   from the Rust build, not the old Electron entry.
+
+### 10.3 Rolling back to the Electron build
+
+1. Rust window → **Cài đặt** → untick **Mở cùng Windows**; then tray icon →
+   **Thoát hẳn** (closing the window only hides it).
+2. Start the Electron build (still installed, or reinstall it), tick its
+   **Start with Windows** again.
+3. Config: the Electron build reads its own untouched `config.json`. Anything
+   changed in the Rust window after the upgrade is **not** carried back;
+   re-enter it in the Electron form. The server-pushed values (log level,
+   display auto-open, dslrBooth port/password) come back from the CMS on
+   connect anyway.
+4. Outbox: shared file, nothing to move. The Electron build replays it on
+   connect.
+5. Optional: uninstall the Rust build (Settings → Apps → dslrBooth Agent).
+   `config-rs.json` stays in `%APPDATA%\dslrbooth-agent`; delete it to make a
+   later reinstall import from Electron again.
+   Both builds are named "dslrBooth Agent", so they share the Start Menu
+   shortcut name: installing or uninstalling the Rust build can replace or
+   remove the Electron shortcut. If the Electron shortcut is gone after
+   rollback, start it from its install folder or reinstall it. (Their app
+   identifiers differ — `com.dslrbooth.agent.rs` vs `com.dslrbooth.agent` —
+   so their uninstall entries do not collide.)
+
+### 10.4 What the Rust build was and was not verified on
+
+- Verified on Linux: the whole relay core (`cargo test`: protocol, NAK strings
+  pinned against `mirror-request/`, outbox, trigger guard, reconnect/replay,
+  config store, Electron secret format with a synthetic key), clippy on the
+  app code for the Windows target.
+- Built only by CI on `windows-latest`: the installer itself.
+- Awaiting a real booth PC: DPAPI wrap/unwrap, reading a real Electron
+  `Local State` key, tray and close-to-tray, start with Windows after a
+  reboot, Edge kiosk display, a real dslrBooth session end to end.
