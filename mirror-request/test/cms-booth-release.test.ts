@@ -9,6 +9,7 @@ import { createCmsIpGate } from '../src/cms/cmsIpGate';
 import { createCmsRouter } from '../src/cms/cmsRouter';
 import { hashPassword } from '../src/cms/cmsAuth';
 import type { CmsBoothLink } from '../src/cms/cmsBoothRoutes';
+import type { BoothRuntime } from '../src/booth/boothRuntime';
 
 // ---------------------------------------------------------------------------
 // Plan 11-03 Task 3 — D11-08's operator door, proved through the real route
@@ -35,7 +36,7 @@ const CMS_CFG = {
   CMS_SESSION_COOKIE_NAME: 'cms_session',
 };
 
-const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
+const OFFLINE_AGENT = { channel: () => ({ isAgentOnline: () => false, sendEvent: () => false }) };
 const BOUND_JOB = 'JOB-BOUND-1';
 
 const tmpDirs: string[] = [];
@@ -83,6 +84,12 @@ interface Harness {
   app: express.Express;
   cookie: string;
   boothLink: ReturnType<typeof makeBoothLink>;
+  boothId: string;
+}
+
+/** A runtime whose only running booth is `boothId`, serving `boothLink` as its queue. */
+function runtimeFor(boothId: string, boothLink: CmsBoothLink): BoothRuntime {
+  return { all: () => [{ boothId, queue: boothLink }], refresh: () => {} } as unknown as BoothRuntime;
 }
 
 function cookiesOf(res: request.Response): string[] {
@@ -99,12 +106,13 @@ function cookiesOf(res: request.Response): string[] {
  */
 async function build(boothLink: ReturnType<typeof makeBoothLink> = makeBoothLink()): Promise<Harness> {
   const store = makeStore();
+  const boothId = store.createBooth('Booth A').id;
   const app = express();
   app.use((req, _res, next) => {
     Object.defineProperty(req, 'ip', { value: WHITELISTED_IP, configurable: true });
     next();
   });
-  app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, boothLink));
+  app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, runtimeFor(boothId, boothLink)));
 
   const res = await request(app)
     .post('/cms/login')
@@ -114,7 +122,7 @@ async function build(boothLink: ReturnType<typeof makeBoothLink> = makeBoothLink
   expect(raw, 'login should set a session cookie').toBeTruthy();
   const cookie = raw.split(';')[0];
 
-  return { app, cookie, boothLink };
+  return { app, cookie, boothLink, boothId };
 }
 
 afterEach(() => {
@@ -146,9 +154,9 @@ describe('POST /cms/api/booth/release — both existing gates, unmodified', () =
       Object.defineProperty(req, 'ip', { value: WHITELISTED_IP, configurable: true });
       next();
     });
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink()));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, runtimeFor('B1', makeBoothLink())));
 
-    const res = await request(app).post('/cms/api/booth/release').send({ jobId: BOUND_JOB });
+    const res = await request(app).post(`/cms/api/booths/B1/release`).send({ jobId: BOUND_JOB });
     expect(res.status).toBe(401);
   });
 
@@ -159,13 +167,13 @@ describe('POST /cms/api/booth/release — both existing gates, unmodified', () =
       Object.defineProperty(req, 'ip', { value: BLOCKED_IP, configurable: true });
       next();
     });
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, makeBoothLink()));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, OFFLINE_AGENT, runtimeFor('B1', makeBoothLink())));
 
     // No cookie at all — if the IP gate were not mounted first, this would
     // still be refused (by the session layer instead), and the case would
     // prove nothing about ORDER. The 403 rather than 401 is the load-bearing
     // assertion.
-    const res = await request(app).post('/cms/api/booth/release').send({ jobId: BOUND_JOB });
+    const res = await request(app).post(`/cms/api/booths/B1/release`).send({ jobId: BOUND_JOB });
     expect(res.status).toBe(403);
   });
 });
@@ -179,7 +187,7 @@ describe('POST /cms/api/booth/release — the body is validated all-or-nothing',
     const boothLink = makeBoothLink({ outcome: 'released' });
     const h = await build(boothLink);
 
-    const res = await request(h.app).post('/cms/api/booth/release').set('Cookie', h.cookie).send({ jobId: BOUND_JOB });
+    const res = await request(h.app).post(`/cms/api/booths/${h.boothId}/release`).set('Cookie', h.cookie).send({ jobId: BOUND_JOB });
 
     expect(res.status).toBe(200);
     expect(res.body.released).toBe(true);
@@ -195,7 +203,7 @@ describe('POST /cms/api/booth/release — the body is validated all-or-nothing',
     const h = await build(boothLink);
 
     const res = await request(h.app)
-      .post('/cms/api/booth/release')
+      .post(`/cms/api/booths/${h.boothId}/release`)
       .set('Cookie', h.cookie)
       .send({ jobId: BOUND_JOB, extra: 'anything' });
 
@@ -209,7 +217,7 @@ describe('POST /cms/api/booth/release — the body is validated all-or-nothing',
     const boothLink = makeBoothLink();
     const h = await build(boothLink);
 
-    const res = await request(h.app).post('/cms/api/booth/release').set('Cookie', h.cookie).send({});
+    const res = await request(h.app).post(`/cms/api/booths/${h.boothId}/release`).set('Cookie', h.cookie).send({});
 
     expect(res.status).toBe(400);
     expect(boothLink.released).toEqual([]);
@@ -219,7 +227,7 @@ describe('POST /cms/api/booth/release — the body is validated all-or-nothing',
     const boothLink = makeBoothLink();
     const h = await build(boothLink);
 
-    const res = await request(h.app).post('/cms/api/booth/release').set('Cookie', h.cookie).send({ jobId: '' });
+    const res = await request(h.app).post(`/cms/api/booths/${h.boothId}/release`).set('Cookie', h.cookie).send({ jobId: '' });
 
     expect(res.status).toBe(400);
     expect(boothLink.released).toEqual([]);
@@ -236,7 +244,7 @@ describe('POST /cms/api/booth/release — races are reported, never double-final
     const h = await build(boothLink);
 
     const res = await request(h.app)
-      .post('/cms/api/booth/release')
+      .post(`/cms/api/booths/${h.boothId}/release`)
       .set('Cookie', h.cookie)
       .send({ jobId: 'SOME-OTHER-JOB' });
 
@@ -250,7 +258,7 @@ describe('POST /cms/api/booth/release — races are reported, never double-final
     const boothLink = makeBoothLink({ outcome: 'already_finished' });
     const h = await build(boothLink);
 
-    const res = await request(h.app).post('/cms/api/booth/release').set('Cookie', h.cookie).send({ jobId: BOUND_JOB });
+    const res = await request(h.app).post(`/cms/api/booths/${h.boothId}/release`).set('Cookie', h.cookie).send({ jobId: BOUND_JOB });
 
     expect(res.status).toBe(409);
     expect(res.body.released).toBeUndefined();
@@ -271,7 +279,7 @@ describe('GET /cms/booth', () => {
   it('renders no control at all while the booth is idle', async () => {
     const h = await build(makeBoothLink({ stall: null }));
 
-    const res = await request(h.app).get('/cms/booth').set('Cookie', h.cookie);
+    const res = await request(h.app).get(`/cms/booths/${h.boothId}/release`).set('Cookie', h.cookie);
 
     expect(res.status).toBe(200);
     expect(res.text).not.toContain(BOUND_JOB);
@@ -281,7 +289,7 @@ describe('GET /cms/booth', () => {
   it('renders the guest and elapsed seconds while the booth is busy', async () => {
     const h = await build(makeBoothLink({ stall: { jobId: BOUND_JOB, guestName: 'Ánh', waitingSinceMs: 12_000 } }));
 
-    const res = await request(h.app).get('/cms/booth').set('Cookie', h.cookie);
+    const res = await request(h.app).get(`/cms/booths/${h.boothId}/release`).set('Cookie', h.cookie);
 
     expect(res.status).toBe(200);
     expect(res.text).toContain('Ánh');
@@ -298,7 +306,7 @@ describe('GET /cms/booth', () => {
     // grace window's opening.
     const h = await build(makeBoothLink({ stall: { jobId: BOUND_JOB, guestName: 'Long', waitingSinceMs: 45_000 } }));
 
-    const res = await request(h.app).get('/cms/booth').set('Cookie', h.cookie);
+    const res = await request(h.app).get(`/cms/booths/${h.boothId}/release`).set('Cookie', h.cookie);
 
     expect(res.status).toBe(200);
     expect(res.text).toContain('Long');
@@ -308,7 +316,7 @@ describe('GET /cms/booth', () => {
   it('never renders a guest email or phone number', async () => {
     const h = await build(makeBoothLink({ stall: { jobId: BOUND_JOB, guestName: 'Ánh', waitingSinceMs: 3_000 } }));
 
-    const res = await request(h.app).get('/cms/booth').set('Cookie', h.cookie);
+    const res = await request(h.app).get(`/cms/booths/${h.boothId}/release`).set('Cookie', h.cookie);
 
     expect(res.text).not.toMatch(/\S+@\S+\.\S+/);
     expect(res.text).not.toMatch(/\d{9,}/);

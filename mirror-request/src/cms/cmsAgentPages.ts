@@ -76,6 +76,8 @@ export interface CmsAgentPageData {
   dslrBoothApiPort: number | null;
   passwordSet: boolean;
   agentOnline: boolean;
+  boothId: string;
+  boothName: string;
 }
 
 /**
@@ -107,12 +109,12 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
 
   const body = `<main>
   <header>
-    <h1>Cấu hình Agent</h1>
+    <h1>Cấu hình Agent — ${escapeHtml(data.boothName)}</h1>
     ${LOGOUT_FORM}
   </header>
   <div class="card">
     <div class="actions" style="margin-bottom:var(--sp-lg)">
-      <a class="btn secondary" href="/cms/events">Quay lại danh sách sự kiện</a>
+      <a class="btn secondary" href="/cms/booths">Quay lại danh sách booth</a>
       ${status}
     </div>
     <p class="ok" id="saveOk" role="status" hidden></p>
@@ -169,6 +171,7 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
   // Both outcome strings ship in the page so the connection test renders its
   // result without a second round trip — and so a test can read them here.
   const script = `
+  var API = ${JSON.stringify(`/cms/api/booths/${encodeURIComponent(data.boothId)}/agent`)};
   var form = document.querySelector('#agentForm');
   var okBox = document.querySelector('#saveOk');
   var errBox = document.querySelector('#saveError');
@@ -219,11 +222,11 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
 
   form.addEventListener('submit', function(e){
     e.preventDefault();
-    post('/cms/api/agent', document.querySelector('#saveBtn'), collect());
+    post(API, document.querySelector('#saveBtn'), collect());
   });
 
   document.querySelector('#restoreBtn').addEventListener('click', function(){
-    post('/cms/api/agent/restore', document.querySelector('#restoreBtn'), {});
+    post(API + '/restore', document.querySelector('#restoreBtn'), {});
   });
 
   document.querySelector('#testBtn').addEventListener('click', async function(){
@@ -231,7 +234,7 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
     if (!cmsBusy(button)) return;
     var message = TEST_FAIL;
     try {
-      var res = await fetch('/cms/api/agent/test', { method: 'POST' });
+      var res = await fetch(API + '/test', { method: 'POST' });
       var payload = await res.json();
       message = payload.online ? TEST_OK : TEST_FAIL;
     } catch (err) { message = TEST_FAIL; }

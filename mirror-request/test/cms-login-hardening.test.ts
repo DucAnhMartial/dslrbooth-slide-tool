@@ -45,7 +45,7 @@ const CMS_CFG = {
   CMS_LOGIN_RATE_LIMIT_MAX: LOGIN_MAX,
   CMS_LOGIN_RATE_LIMIT_MAX_KEYS: 100,
 };
-const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
+const OFFLINE_AGENT = { channel: () => ({ isAgentOnline: () => false, sendEvent: () => false }) };
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];

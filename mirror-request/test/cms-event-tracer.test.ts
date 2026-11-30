@@ -53,7 +53,7 @@ const CMS_CFG = {
  * exists so `createCmsRouter`'s third argument is explicit rather than
  * accidentally `undefined` (plan 08-04).
  */
-const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
+const OFFLINE_AGENT = { channel: () => ({ isAgentOnline: () => false, sendEvent: () => false }) };
 
 const WHITELISTED_IP = '10.0.0.5';
 const BLOCKED_IP = '1.2.3.4';

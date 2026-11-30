@@ -94,7 +94,7 @@ function build(opts: { online?: boolean; store?: LocalStore } = {}): Harness {
     express.urlencoded({ extended: false }),
     express.json(),
     createRequireSession(sessions, 'cms_session'),
-    createCmsAgentRoutes(store, agent),
+    createCmsAgentRoutes((id) => (id === 'default' ? { name: 'Booth mặc định', store, agent } : undefined)),
   );
   return { app, cookie: `cms_session=${token}`, store, agent };
 }
@@ -120,7 +120,7 @@ afterEach(() => {
 describe('CMS Agent configuration page (UI-02, D-16)', () => {
   it('renders an editable input for each safe field and a read-only one for each forbidden field', async () => {
     const h = build();
-    const res = await request(h.app).get('/cms/agent').set('Cookie', h.cookie);
+    const res = await request(h.app).get('/cms/booths/default/agent').set('Cookie', h.cookie);
 
     expect(res.status).toBe(200);
     for (const field of SAFE_AGENT_CONFIG_FIELDS) {
@@ -145,7 +145,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
       dslrBoothPassword: 'the-real-booth-password',
     });
 
-    const res = await request(h.app).get('/cms/agent').set('Cookie', h.cookie);
+    const res = await request(h.app).get('/cms/booths/default/agent').set('Cookie', h.cookie);
 
     expect(res.text).not.toContain('the-real-booth-password');
     expect(controlFor(res.text, 'dslrBoothPassword')).toContain('value=""');
@@ -159,7 +159,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     h.store.saveAgentConfig({ dslrBoothApiPort: 1500, dslrBoothPassword: 'keep-me' });
 
     const res = await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ logLevel: 'warn', autoOpenDisplay: true, dslrBoothApiPort: 1600, dslrBoothPassword: '' });
 
@@ -177,7 +177,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     h.store.saveAgentConfig({ logLevel: 'info', autoOpenDisplay: true, dslrBoothApiPort: 1500 });
 
     const res = await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ logLevel: 'debug', autoOpenDisplay: false, dslrBoothApiPort: 1600 });
 
@@ -200,7 +200,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
       h.store.saveAgentConfig(original);
 
       const res = await request(h.app)
-        .post('/cms/api/agent')
+        .post('/cms/api/booths/default/agent')
         .set('Cookie', h.cookie)
         .send({ logLevel: 'debug', [forbidden]: 'anything-at-all' });
 
@@ -217,11 +217,11 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     h.store.saveAgentConfig({ dslrBoothApiPort: 1500 });
 
     const badPort = await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ dslrBoothApiPort: 70000 });
     const badLevel = await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ logLevel: 'chatty' });
 
@@ -234,7 +234,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     const h = build({ online: false });
 
     const res = await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ dslrBoothApiPort: 1700 });
 
@@ -250,11 +250,11 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     const h = build();
     const first = { logLevel: 'info', autoOpenDisplay: true, dslrBoothApiPort: 1500 };
     const second = { logLevel: 'debug', autoOpenDisplay: false, dslrBoothApiPort: 1600 };
-    await request(h.app).post('/cms/api/agent').set('Cookie', h.cookie).send(first);
-    await request(h.app).post('/cms/api/agent').set('Cookie', h.cookie).send(second);
+    await request(h.app).post('/cms/api/booths/default/agent').set('Cookie', h.cookie).send(first);
+    await request(h.app).post('/cms/api/booths/default/agent').set('Cookie', h.cookie).send(second);
     expect(h.store.getAgentConfig()).toEqual(second);
 
-    const restore = await request(h.app).post('/cms/api/agent/restore').set('Cookie', h.cookie);
+    const restore = await request(h.app).post('/cms/api/booths/default/agent/restore').set('Cookie', h.cookie);
 
     expect(restore.status).toBe(200);
     expect(h.store.getAgentConfig()).toEqual(first);
@@ -268,7 +268,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     // One step, not a two-entry ring. Pressing it again must not hand back the
     // configuration the operator has just rejected — the same button doing the
     // opposite thing on the second press, with no indication that it had.
-    const again = await request(h.app).post('/cms/api/agent/restore').set('Cookie', h.cookie);
+    const again = await request(h.app).post('/cms/api/booths/default/agent/restore').set('Cookie', h.cookie);
 
     expect(again.status).toBe(409);
     expect(again.body.error).toBe(AGENT_NO_PREVIOUS);
@@ -280,8 +280,8 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     const online = build({ online: true });
     const offline = build({ online: false });
 
-    const ok = await request(online.app).post('/cms/api/agent/test').set('Cookie', online.cookie);
-    const bad = await request(offline.app).post('/cms/api/agent/test').set('Cookie', offline.cookie);
+    const ok = await request(online.app).post('/cms/api/booths/default/agent/test').set('Cookie', online.cookie);
+    const bad = await request(offline.app).post('/cms/api/booths/default/agent/test').set('Cookie', offline.cookie);
 
     expect(ok.status).toBe(200);
     expect(ok.body).toEqual({ online: true, message: AGENT_TEST_SUCCESS });
@@ -294,7 +294,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
 
   it('renders both connection-test outcomes into the page so the operator can read them', async () => {
     const h = build();
-    const res = await request(h.app).get('/cms/agent').set('Cookie', h.cookie);
+    const res = await request(h.app).get('/cms/booths/default/agent').set('Cookie', h.cookie);
 
     expect(res.text).toContain(AGENT_TEST_SUCCESS);
     expect(res.text).toContain(AGENT_TEST_FAILURE);
@@ -303,7 +303,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
 
   it('carries the shared in-flight hook on every mutating control, and on nothing else', async () => {
     const h = build();
-    const res = await request(h.app).get('/cms/agent').set('Cookie', h.cookie);
+    const res = await request(h.app).get('/cms/booths/default/agent').set('Cookie', h.cookie);
 
     const mutating = res.text.match(/data-mutating/g) ?? [];
     // Save, connection test, restore-previous — and log out, which every CMS
@@ -321,9 +321,9 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
       Object.defineProperty(req, 'ip', { value: '203.0.113.9', configurable: true });
       next();
     });
-    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, agent, BOOTH_LINK));
+    app.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(store, CMS_CFG, { channel: () => agent }, BOOTH_LINK));
 
-    const refusedByIp = await request(app).get('/cms/agent');
+    const refusedByIp = await request(app).get('/cms/booths/default/agent');
     expect(refusedByIp.status).toBe(403);
 
     const sessionApp = express();
@@ -331,9 +331,9 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
       Object.defineProperty(req, 'ip', { value: WHITELISTED_IP, configurable: true });
       next();
     });
-    sessionApp.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(makeStore(), CMS_CFG, agent, BOOTH_LINK));
+    sessionApp.use('/cms', createCmsIpGate([WHITELISTED_IP]), createCmsRouter(makeStore(), CMS_CFG, { channel: () => agent }, BOOTH_LINK));
 
-    const refusedBySession = await request(sessionApp).get('/cms/agent');
+    const refusedBySession = await request(sessionApp).get('/cms/booths/default/agent');
     expect(refusedBySession.status).not.toBe(200);
   });
 
@@ -341,7 +341,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     const file = path.join(makeTmpDir(), 'restart.sqlite');
     const h = build({ store: makeStore(file) });
     await request(h.app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
       .send({ logLevel: 'warn', autoOpenDisplay: false, dslrBoothApiPort: 1700, dslrBoothPassword: 'persisted' });
     h.store.close();

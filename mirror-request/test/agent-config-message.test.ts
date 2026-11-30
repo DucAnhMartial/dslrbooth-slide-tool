@@ -413,13 +413,14 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     // test here. The property is that the ROUTE refuses the key, with no line
     // of cmsAgentRoutes.ts written for it.
     const app = express();
-    app.use('/cms', express.json(), createCmsAgentRoutes(store, {
+    const agent = {
       isAgentOnline: () => true,
-      sendEvent: (payload) => { sent.push(payload); return true; },
-    }));
+      sendEvent: (payload: unknown) => { sent.push(payload); return true; },
+    };
+    app.use('/cms', express.json(), createCmsAgentRoutes((id) => (id === 'default' ? { name: 'Booth mặc định', store, agent } : undefined)));
 
     const res = await request(app)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .send({ logLevel: 'debug', [FORWARDED_EVENT_TYPES_FIELD]: ['countdown'] });
 
     expect(res.status).toBe(400);
@@ -430,7 +431,7 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
 
     // Control: the SAME valid logLevel on its own is accepted, so the 400 above
     // is caused by the trigger-list key and by nothing else in the body.
-    const control = await request(app).post('/cms/api/agent').send({ logLevel: 'debug' });
+    const control = await request(app).post('/cms/api/booths/default/agent').send({ logLevel: 'debug' });
     expect(control.status).toBe(200);
   });
 });
