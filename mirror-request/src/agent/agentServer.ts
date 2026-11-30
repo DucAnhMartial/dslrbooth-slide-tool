@@ -52,23 +52,101 @@ type AgentEventHandler = (
  */
 type AgentConfigRequestHandler = () => Record<string, unknown> | undefined;
 
-export class AgentServer {
+type AgentConn = { ws: WebSocket; id: string; lastHeartbeat: number; online: boolean };
+type SendCommandPayload = { type: string; action: string; jobId: string; mode?: string };
+
+/** One booth's view of the Agent link: its connection and its handlers, nothing of any other booth. */
+export interface AgentChannel {
+  sendCommand(payload: SendCommandPayload, onWriteFailed?: (err: Error) => void): boolean;
+  sendEvent(payload: { type: string; data?: unknown }): boolean;
+  isAgentOnline(): boolean;
+  registerAckHandler(fn: AgentAckHandler): void;
+  registerEventHandler(fn: AgentEventHandler): void;
+  registerDisconnectHandler(fn: () => void): void;
+  registerConfigRequestHandler(fn: AgentConfigRequestHandler): void;
+}
+
+class BoothChannel implements AgentChannel {
+  conn: AgentConn | null = null;
+  ackHandler: AgentAckHandler = () => {};
+  eventHandler: AgentEventHandler = () => {};
+  disconnectHandler: () => void = () => {};
+  configRequestHandler: AgentConfigRequestHandler = () => undefined;
+
+  registerAckHandler(fn: AgentAckHandler): void { this.ackHandler = fn; }
+  registerEventHandler(fn: AgentEventHandler): void { this.eventHandler = fn; }
+  registerDisconnectHandler(fn: () => void): void { this.disconnectHandler = fn; }
+  registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.configRequestHandler = fn; }
+
+  isAgentOnline(): boolean {
+    return this.conn !== null && this.conn.online;
+  }
+
+  /**
+   * AGT-10: `onWriteFailed` is how a socket write error that happens AFTER this
+   * method has returned reaches the queue. Three measured facts (ws 8.21.1,
+   * 18-RESEARCH finding 4) decide the shape:
+   *   - the ws.send callback NEVER runs synchronously, not even on the error
+   *     path, so it cannot change the boolean returned below — a failure is
+   *     reported late or not at all;
+   *   - after socket.destroy() readyState is still OPEN when send() is called,
+   *     so the readyState check above does not catch that case;
+   *   - bufferedAmount right after a normal send is 0, so a "warn when
+   *     bufferedAmount > 0" version would almost never fire.
+   * Out of scope here: a TCP half-open peer. The kernel accepts the bytes, no
+   * callback fires, and the 30-second heartbeat watchdog still owns that case.
+   *
+   * WR-03 (18-08): the callback runs a tick later, outside any caller's stack,
+   * and the real handler (QueueService.onCommandWriteFailed) writes SQLite via
+   * requeueNoRetry inside it. A throw there reaches index.ts's uncaughtException
+   * handler, which restarts the whole service (K14); the try/catch below keeps
+   * one bad write from doing that. It does
+   * NOT swallow silently: it logs one error line carrying the jobId so the
+   * incident stays traceable. The line deliberately omits the command payload
+   * and the raw socket error.
+   */
+  sendCommand(payload: SendCommandPayload, onWriteFailed?: (err: Error) => void): boolean {
+    if (!this.conn || this.conn.ws.readyState !== WebSocket.OPEN) {
+      logger.warn('Agent WS: cannot send command — no connection');
+      return false;
+    }
+    this.conn.ws.send(JSON.stringify(payload), (err) => {
+      if (!err) return;
+      try {
+        onWriteFailed?.(err);
+      } catch (handlerErr) {
+        const reason = handlerErr instanceof Error ? handlerErr.message : String(handlerErr);
+        logger.error(`Agent WS: write-failure handler threw for job ${payload.jobId}: ${reason}`);
+      }
+    });
+    return true;
+  }
+
+  sendEvent(payload: { type: string; data?: unknown }): boolean {
+    if (!this.conn || this.conn.ws.readyState !== WebSocket.OPEN) return false;
+    this.conn.ws.send(JSON.stringify(payload));
+    return true;
+  }
+}
+
+const DEFAULT_BOOTH = 'default';
+
+export class AgentServer implements AgentChannel {
   private wss: WebSocketServer | null = null;
-  private agentConn: { ws: WebSocket; id: string; lastHeartbeat: number; online: boolean } | null = null;
+  private channels = new Map<string, BoothChannel>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private replayPurgeTimer: NodeJS.Timeout | null = null;
   private config = getConfig();
   private connSeq = 0;
+  // Global across booths on purpose: /health reports "some Agent was refused", whichever booth.
   private refused: { count: number; lastAt: number | null } = { count: 0, lastAt: null };
   private heartbeatIntervalMs: number;
   private heartbeatTimeoutMs: number;
   private replayPurgeIntervalMs: number;
   private replayRetentionMs: number;
 
-  private ackHandler: AgentAckHandler = () => {};
-  private eventHandler: AgentEventHandler = () => {};
-  private disconnectHandler: () => void = () => {};
-  private configRequestHandler: AgentConfigRequestHandler = () => undefined;
+  private resolveBooth: (token: string) => string | undefined;
+  private onBoothSeen: (boothId: string, now: number) => void;
 
   constructor(opts: {
     heartbeatIntervalMs?: number;
@@ -76,7 +154,13 @@ export class AgentServer {
     replayPurgeIntervalMs?: number;
     replayRetentionMs?: number;
     store?: LocalStore;
+    /** Maps a presented bearer token to its boothId; undefined refuses. Default: AGENT_WS_TOKEN -> 'default'. */
+    resolveBooth?: (token: string) => string | undefined;
+    /** Called when a booth's Agent connects or sends any frame (last-seen bookkeeping). */
+    onBoothSeen?: (boothId: string, now: number) => void;
   } = {}) {
+    this.resolveBooth = opts.resolveBooth ?? ((token) => (this.isConfiguredToken(token) ? DEFAULT_BOOTH : undefined));
+    this.onBoothSeen = opts.onBoothSeen ?? (() => {});
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL;
     this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs ?? this.config.HEARTBEAT_TIMEOUT_MS;
     this.replayPurgeIntervalMs = opts.replayPurgeIntervalMs ?? REPLAY_PURGE_INTERVAL_MS;
@@ -87,14 +171,29 @@ export class AgentServer {
 
   private store: LocalStore | undefined;
 
-  registerAckHandler(fn: AgentAckHandler): void { this.ackHandler = fn; }
-  registerEventHandler(fn: AgentEventHandler): void { this.eventHandler = fn; }
-  registerDisconnectHandler(fn: () => void): void { this.disconnectHandler = fn; }
-  registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.configRequestHandler = fn; }
+  /** The channel for one booth; the same object for the same boothId, whether or not its Agent is connected. */
+  channel(boothId: string): AgentChannel {
+    return this.boothChannel(boothId);
+  }
+
+  private boothChannel(boothId: string): BoothChannel {
+    let ch = this.channels.get(boothId);
+    if (!ch) {
+      ch = new BoothChannel();
+      this.channels.set(boothId, ch);
+    }
+    return ch;
+  }
+
+  // The single-booth API: everything below delegates to the 'default' booth.
+  registerAckHandler(fn: AgentAckHandler): void { this.boothChannel(DEFAULT_BOOTH).registerAckHandler(fn); }
+  registerEventHandler(fn: AgentEventHandler): void { this.boothChannel(DEFAULT_BOOTH).registerEventHandler(fn); }
+  registerDisconnectHandler(fn: () => void): void { this.boothChannel(DEFAULT_BOOTH).registerDisconnectHandler(fn); }
+  registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.boothChannel(DEFAULT_BOOTH).registerConfigRequestHandler(fn); }
 
   /**
-   * Verifies the `Authorization: Bearer <token>` header against the
-   * configured `AGENT_WS_TOKEN`, reproducing the shape of `webhookAuth.ts`'s
+   * The default booth resolver: compares the bearer token (already stripped
+   * of `Bearer `) against the configured `AGENT_WS_TOKEN`, reproducing the shape of `webhookAuth.ts`'s
    * `verifySignature()` (Phase 1's precedent). `timingSafeEqual` throws
    * `ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH` on a length mismatch rather than
    * returning false, so the explicit length guard below is required — without
@@ -104,11 +203,9 @@ export class AgentServer {
    * bare boolean and logs nothing: the presented and configured credentials
    * must never appear in a message, an error, or a thrown value (D-08).
    */
-  private isValidBearerToken(authHeader: string): boolean {
-    const PREFIX = 'Bearer ';
-    if (!authHeader.startsWith(PREFIX)) return false;
+  private isConfiguredToken(token: string): boolean {
     try {
-      const received = Buffer.from(authHeader.slice(PREFIX.length), 'utf8');
+      const received = Buffer.from(token, 'utf8');
       const expected = Buffer.from(this.config.AGENT_WS_TOKEN, 'utf8');
       if (received.length !== expected.length) return false;
       return timingSafeEqual(received, expected);
@@ -128,7 +225,14 @@ export class AgentServer {
       if (pathname !== '/agent' || !this.wss) return;
 
       const authHeader = req.headers.authorization ?? '';
-      if (!this.isValidBearerToken(authHeader)) {
+      const PREFIX = 'Bearer ';
+      let boothId: string | undefined;
+      try {
+        boothId = authHeader.startsWith(PREFIX) ? this.resolveBooth(authHeader.slice(PREFIX.length)) : undefined;
+      } catch {
+        boothId = undefined; // a resolver failure must refuse, never crash the upgrade path
+      }
+      if (boothId === undefined) {
         logger.warn('Agent WS rejected: invalid or missing Authorization header');
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
@@ -136,11 +240,13 @@ export class AgentServer {
       }
 
       this.wss.handleUpgrade(req, socket, head, (ws) => {
-        this.wss?.emit('connection', ws, req);
+        this.wss?.emit('connection', ws, req, boothId);
       });
     });
 
-    this.wss.on('connection', (ws) => {
+    this.wss.on('connection', (ws: WebSocket, _req: http.IncomingMessage, boothId: string) => {
+      const ch = this.boothChannel(boothId);
+      const where = boothId === DEFAULT_BOOTH ? '' : ` (booth ${boothId})`;
       // WINDOWS ledger item 5: mask()'s phone pattern (`PHONE_RE`,
       // src/logging/logger.ts:8) matches any run of 7+ adjacent digits, and
       // the raw id below embeds a 13-digit epoch timestamp — every id used
@@ -157,26 +263,28 @@ export class AgentServer {
       // production. OPS-RUNBOOK.md §7 describes the old id format and needs
       // updating for this change — done by plan 05-05.
       const id = `agent-${Date.now()}-${++this.connSeq}`.replace(/(\d)(?=\d)/g, '$1x');
-      if (this.agentConn && Date.now() - this.agentConn.lastHeartbeat <= this.heartbeatTimeoutMs) {
+      if (ch.conn && Date.now() - ch.conn.lastHeartbeat <= this.heartbeatTimeoutMs) {
         // K6: the live Agent is still answering, so this is a second booth on
         // the same token (or a reconnect racing a half-open socket, which the
         // watchdog frees within heartbeatTimeoutMs). Last-wins made two Agents
         // kick each other forever and pour both booths into one booth_state.
         this.refused = { count: this.refused.count + 1, lastAt: Date.now() };
-        logger.warn(`Agent WS refused: ${id} while ${this.agentConn.id} is live (heartbeat fresh); a second Agent shares AGENT_WS_TOKEN?`);
+        logger.warn(`Agent WS refused: ${id} while ${ch.conn.id} is live (heartbeat fresh)${where}; a second Agent shares this booth's token?`);
         ws.close(4009, 'another agent is connected');
         return;
       }
-      if (this.agentConn) {
-        const displacedId = this.agentConn.id;
+      if (ch.conn) {
+        const displacedId = ch.conn.id;
         logger.warn(`Agent WS replaced: ${displacedId} displaced by ${id}`);
-        try { this.agentConn.ws.close(); } catch { /* ignore */ }
+        try { ch.conn.ws.close(); } catch { /* ignore */ }
       }
-      this.agentConn = { ws, id, lastHeartbeat: Date.now(), online: true };
-      logger.info(`Agent connected: ${id}`);
+      ch.conn = { ws, id, lastHeartbeat: Date.now(), online: true };
+      logger.info(`Agent connected: ${id}${where}`);
+      this.seen(boothId);
 
       ws.on('message', (raw) => {
-        if (this.agentConn) this.agentConn.lastHeartbeat = Date.now();
+        if (ch.conn) ch.conn.lastHeartbeat = Date.now();
+        this.seen(boothId);
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(raw.toString());
@@ -186,7 +294,7 @@ export class AgentServer {
         }
         const type = msg.type as string;
         if (type === 'ack') {
-          this.ackHandler(
+          ch.ackHandler(
             String(msg.jobId ?? ''),
             Boolean(msg.ok),
             typeof msg.errorMessage === 'string' ? msg.errorMessage : undefined
@@ -199,7 +307,7 @@ export class AgentServer {
             return;
           }
           const apply = (): void => {
-            this.eventHandler(
+            ch.eventHandler(
               String(msg.event ?? ''),
               typeof msg.jobId === 'string' ? msg.jobId : undefined,
               msg.payload as Record<string, unknown> | undefined,
@@ -227,11 +335,11 @@ export class AgentServer {
           // asks cannot also tell (T-08-19). An Agent built before this phase
           // never sends this type and is unaffected; the branch is strictly
           // additive to AGT-01..05.
-          const data = this.configRequestHandler();
+          const data = ch.configRequestHandler();
           if (data === undefined) {
             logger.warn('Agent WS: config_request received but no configuration source is registered');
           } else {
-            this.sendEvent({ type: 'config', data });
+            ch.sendEvent({ type: 'config', data });
           }
         } else if (type === 'heartbeat') {
           // heartbeat acknowledged, timestamp already updated above
@@ -241,10 +349,10 @@ export class AgentServer {
       });
 
       ws.on('close', () => {
-        if (this.agentConn?.id === id) {
-          this.agentConn = null;
-          logger.info('Agent disconnected');
-          this.disconnectHandler();
+        if (ch.conn?.id === id) {
+          ch.conn = null;
+          logger.info(`Agent disconnected${where}`);
+          ch.disconnectHandler();
         }
       });
 
@@ -263,14 +371,16 @@ export class AgentServer {
     this.stopReplayPurgeTimer();
     // wss.close() leaves established sockets open in noServer mode, which
     // would keep server.close() waiting and let a late message hit a closed store.
-    this.agentConn?.ws.terminate();
-    this.agentConn = null;
+    for (const ch of this.channels.values()) {
+      ch.conn?.ws.terminate();
+      ch.conn = null;
+    }
     this.wss?.close();
     this.wss = null;
   }
 
   isAgentOnline(): boolean {
-    return this.agentConn !== null && this.agentConn.online;
+    return this.boothChannel(DEFAULT_BOOTH).isAgentOnline();
   }
 
   /** K6: connections refused because a live Agent held the slot (for /health). */
@@ -279,67 +389,40 @@ export class AgentServer {
   }
 
   getAgentStatus(): { online: boolean; lastHeartbeat: number | null } {
-    if (!this.agentConn) return { online: false, lastHeartbeat: null };
-    return { online: this.agentConn.online, lastHeartbeat: this.agentConn.lastHeartbeat };
+    const conn = this.boothChannel(DEFAULT_BOOTH).conn;
+    if (!conn) return { online: false, lastHeartbeat: null };
+    return { online: conn.online, lastHeartbeat: conn.lastHeartbeat };
   }
 
-  /**
-   * AGT-10: `onWriteFailed` is how a socket write error that happens AFTER this
-   * method has returned reaches the queue. Three measured facts (ws 8.21.1,
-   * 18-RESEARCH finding 4) decide the shape:
-   *   - the ws.send callback NEVER runs synchronously, not even on the error
-   *     path, so it cannot change the boolean returned below — a failure is
-   *     reported late or not at all;
-   *   - after socket.destroy() readyState is still OPEN when send() is called,
-   *     so the readyState check above does not catch that case;
-   *   - bufferedAmount right after a normal send is 0, so a "warn when
-   *     bufferedAmount > 0" version would almost never fire.
-   * Out of scope here: a TCP half-open peer. The kernel accepts the bytes, no
-   * callback fires, and the 30-second heartbeat watchdog still owns that case.
-   *
-   * WR-03 (18-08): the callback runs a tick later, outside any caller's stack,
-   * and the real handler (QueueService.onCommandWriteFailed) writes SQLite via
-   * requeueNoRetry inside it. A throw there reaches index.ts's uncaughtException
-   * handler, which restarts the whole service (K14); the try/catch below keeps
-   * one bad write from doing that. It does
-   * NOT swallow silently: it logs one error line carrying the jobId so the
-   * incident stays traceable. The line deliberately omits the command payload
-   * and the raw socket error.
-   */
-  sendCommand(payload: { type: string; action: string; jobId: string; mode?: string }, onWriteFailed?: (err: Error) => void): boolean {
-    if (!this.agentConn || this.agentConn.ws.readyState !== WebSocket.OPEN) {
-      logger.warn('Agent WS: cannot send command — no connection');
-      return false;
-    }
-    this.agentConn.ws.send(JSON.stringify(payload), (err) => {
-      if (!err) return;
-      try {
-        onWriteFailed?.(err);
-      } catch (handlerErr) {
-        const reason = handlerErr instanceof Error ? handlerErr.message : String(handlerErr);
-        logger.error(`Agent WS: write-failure handler threw for job ${payload.jobId}: ${reason}`);
-      }
-    });
-    return true;
+  sendCommand(payload: SendCommandPayload, onWriteFailed?: (err: Error) => void): boolean {
+    return this.boothChannel(DEFAULT_BOOTH).sendCommand(payload, onWriteFailed);
   }
 
   sendEvent(payload: { type: string; data?: unknown }): boolean {
-    if (!this.agentConn || this.agentConn.ws.readyState !== WebSocket.OPEN) return false;
-    this.agentConn.ws.send(JSON.stringify(payload));
-    return true;
+    return this.boothChannel(DEFAULT_BOOTH).sendEvent(payload);
+  }
+
+  private seen(boothId: string): void {
+    try {
+      this.onBoothSeen(boothId, Date.now());
+    } catch (err) {
+      logger.warn(`Agent WS: booth last-seen update failed: ${(err as Error).message}`);
+    }
   }
 
   private startHeartbeatWatchdog(): void {
     this.stopHeartbeatWatchdog();
     this.heartbeatTimer = setInterval(() => {
-      if (!this.agentConn) return;
-      const elapsed = Date.now() - this.agentConn.lastHeartbeat;
-      if (elapsed > this.heartbeatTimeoutMs) {
-        logger.warn(`Agent heartbeat timeout (${elapsed}ms > ${this.heartbeatTimeoutMs}ms)`);
-        this.agentConn.online = false;
-        try { this.agentConn.ws.close(4002, 'heartbeat timeout'); } catch { /* ignore */ }
-        this.agentConn = null;
-        this.disconnectHandler();
+      for (const [boothId, ch] of this.channels) {
+        if (!ch.conn) continue;
+        const elapsed = Date.now() - ch.conn.lastHeartbeat;
+        if (elapsed <= this.heartbeatTimeoutMs) continue;
+        const where = boothId === DEFAULT_BOOTH ? '' : ` (booth ${boothId})`;
+        logger.warn(`Agent heartbeat timeout (${elapsed}ms > ${this.heartbeatTimeoutMs}ms)${where}`);
+        ch.conn.online = false;
+        try { ch.conn.ws.close(4002, 'heartbeat timeout'); } catch { /* ignore */ }
+        ch.conn = null;
+        ch.disconnectHandler();
       }
     }, this.heartbeatIntervalMs);
   }

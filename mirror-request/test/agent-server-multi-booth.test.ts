@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import http from 'http';
+import { WebSocket } from 'ws';
+import { AgentServer } from '../src/agent/agentServer';
+
+// No store and no DisplayServer import: this suite needs neither (see agent-replacement.test.ts).
+const TOKENS: Record<string, string> = { 'tok-a': 'A', 'tok-b': 'B' };
+const STALE_MS = 50;
+
+describe('AgentServer: one live connection per booth', () => {
+  let httpServer: http.Server | undefined;
+  let agentServer: AgentServer | undefined;
+  let port: number;
+  let openSockets: WebSocket[] = [];
+  let seen: Array<[string, number]> = [];
+
+  beforeEach(async () => {
+    seen = [];
+    httpServer = http.createServer();
+    agentServer = new AgentServer({
+      heartbeatTimeoutMs: STALE_MS,
+      resolveBooth: (token) => TOKENS[token],
+      onBoothSeen: (boothId, now) => { seen.push([boothId, now]); },
+    });
+    agentServer.start(httpServer);
+    await new Promise<void>((resolve) => httpServer?.listen(0, '127.0.0.1', resolve));
+    const address = httpServer.address();
+    if (!address || typeof address === 'string') throw new Error('Missing server address');
+    port = address.port;
+    openSockets = [];
+  });
+
+  afterEach(async () => {
+    for (const ws of openSockets) {
+      try { ws.terminate(); } catch { /* already closed */ }
+    }
+    agentServer?.stop();
+    if (httpServer?.listening) {
+      await new Promise<void>((resolve) => httpServer?.close(() => resolve()));
+    }
+  });
+
+  function connect(token: string): Promise<WebSocket> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/agent`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      openSockets.push(ws);
+      ws.once('open', () => resolve(ws));
+      ws.once('error', reject);
+    });
+  }
+
+  const nextMessage = (ws: WebSocket): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => ws.once('message', (raw) => resolve(JSON.parse(raw.toString()))));
+  const tick = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('two booths connect at once and neither displaces the other', async () => {
+    const a = await connect('tok-a');
+    const b = await connect('tok-b');
+    await tick();
+    expect(a.readyState).toBe(WebSocket.OPEN);
+    expect(b.readyState).toBe(WebSocket.OPEN);
+    expect(agentServer?.getRefusedConnections().count).toBe(0);
+    expect(seen.map(([id]) => id).sort()).toEqual(['A', 'B']);
+  });
+
+  it('a command on channel A reaches only agent A', async () => {
+    const a = await connect('tok-a');
+    const b = await connect('tok-b');
+    await tick();
+    let bGot = false;
+    b.on('message', () => { bGot = true; });
+    const got = nextMessage(a);
+    expect(agentServer?.channel('A').sendCommand({ type: 'command', action: 'start', jobId: 'job-a' })).toBe(true);
+    expect((await got).jobId).toBe('job-a');
+    await tick();
+    expect(bGot).toBe(false);
+  });
+
+  it('an ack from agent B reaches only channel B\'s handler', async () => {
+    const acksA: string[] = [];
+    const acksB: string[] = [];
+    agentServer?.channel('A').registerAckHandler((jobId) => acksA.push(jobId));
+    agentServer?.channel('B').registerAckHandler((jobId) => acksB.push(jobId));
+    await connect('tok-a');
+    const b = await connect('tok-b');
+    b.send(JSON.stringify({ type: 'ack', jobId: 'job-b', ok: true }));
+    await tick();
+    expect(acksB).toEqual(['job-b']);
+    expect(acksA).toEqual([]);
+  });
+
+  it('a wrong token is refused', async () => {
+    await expect(connect('tok-nope')).rejects.toThrow(/401/);
+  });
+
+  it('a second agent with the same booth token follows the existing replace/refuse rule', async () => {
+    const a1 = await connect('tok-a');
+    const b = await connect('tok-b');
+    const a2 = await connect('tok-a');
+    const code = await new Promise<number>((resolve) => a2.once('close', (c) => resolve(c)));
+    expect(code).toBe(4009);
+    expect(a1.readyState).toBe(WebSocket.OPEN);
+    expect(agentServer?.getRefusedConnections().count).toBe(1);
+
+    await tick(STALE_MS + 30);
+    const a3 = await connect('tok-a');
+    await new Promise<void>((resolve) => a1.readyState === WebSocket.CLOSED ? resolve() : a1.once('close', () => resolve()));
+    expect(a3.readyState).toBe(WebSocket.OPEN);
+    expect(b.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('isAgentOnline is per channel', async () => {
+    expect(agentServer?.channel('A')).toBe(agentServer?.channel('A'));
+    const a = await connect('tok-a');
+    await tick();
+    expect(agentServer?.channel('A').isAgentOnline()).toBe(true);
+    expect(agentServer?.channel('B').isAgentOnline()).toBe(false);
+    expect(agentServer?.isAgentOnline()).toBe(false); // 'default' has nobody
+
+    let disconnectsA = 0;
+    let disconnectsB = 0;
+    agentServer?.channel('A').registerDisconnectHandler(() => { disconnectsA++; });
+    agentServer?.channel('B').registerDisconnectHandler(() => { disconnectsB++; });
+    a.close();
+    await tick();
+    expect(agentServer?.channel('A').isAgentOnline()).toBe(false);
+    expect(disconnectsA).toBe(1);
+    expect(disconnectsB).toBe(0);
+  });
+});
