@@ -78,6 +78,7 @@ describe('CMS event open/close (multi-event)', () => {
   it('open then close toggles intake (via store) and calls runtime.refresh', async () => {
     const h = build();
     const e = h.store.createEvent({ name: 'Sự kiện A' });
+    h.store.linkEventToEts(e.id, 'EVTA');
 
     const openPage = await request(h.app).get(`/cms/events/${e.id}/open`).set('Cookie', h.cookie).expect(200);
     expect(openPage.text).toContain('Chỉ khách check-in từ bây giờ mới vào hàng chờ.');
@@ -134,6 +135,17 @@ describe('CMS event open/close (multi-event)', () => {
     const bare = await request(h.app).get('/cms/photos').set('Cookie', h.cookie).expect(200);
     expect(bare.text).toContain('Khách Alpha');
     expect(bare.text).not.toContain('Khách Beta');
+  });
+
+  it('refuses to open an event with no ets_event_code (it would take no guests)', async () => {
+    const h = build();
+    const e = h.store.createEvent({ name: 'Sự kiện A' });
+    const res = await request(h.app).post(`/cms/api/events/${e.id}/open`).set('Cookie', h.cookie)
+      .send({ confirmed: true });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('mã sự kiện');
+    expect(h.store.getOpenEvents()).toEqual([]);
+    expect(h.runtime.refreshes).toBe(0);
   });
 
   it('refuses to delete an event that is open, has a booth, or still has waiting guests', async () => {

@@ -232,6 +232,7 @@ describe('open/close writes ONLY the event row', () => {
     seedQueue(h.store, 3);
     h.store.setBoothBusy('reg-0');
     const id = await createEvent(h, 'Sự kiện 1');
+    h.store.linkEventToEts(id, 'EVT1');
 
     const before = dumpTables(h.store);
     await request(h.app).post(`/cms/api/events/${id}/open`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);

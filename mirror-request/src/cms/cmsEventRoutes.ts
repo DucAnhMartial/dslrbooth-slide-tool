@@ -24,6 +24,7 @@ import {
   SAVE_ERROR,
   ETS_CODE_TAKEN,
   EVENT_IN_USE,
+  NO_ETS_CODE,
   ETS_CODE_MAX,
 } from './cmsEventPages';
 import type { EventConfig, CaptionItem } from '../types';
@@ -456,6 +457,10 @@ export function createCmsEventRoutes(
       // Carried in the request, not a dialog: a restored tab or bookmark must not open intake silently.
       if (((req.body ?? {}) as { confirmed?: unknown }).confirmed !== true) {
         res.status(409).json({ error: 'Confirmation required' });
+        return;
+      }
+      if (action === 'open' && !store.listEvents().find((e) => e.id === id)?.etsEventCode) {
+        res.status(409).json({ error: NO_ETS_CODE });
         return;
       }
       if (action === 'open') store.openEvent(id);

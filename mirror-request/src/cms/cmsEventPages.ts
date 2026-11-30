@@ -33,6 +33,7 @@ import type { EventConfig, CaptionItem } from '../types';
 export const SAVE_SUCCESS = 'Đã lưu cấu hình sự kiện';
 export const ETS_CODE_MAX = 64;
 export const ETS_CODE_TAKEN = 'Mã sự kiện này đã gắn với một sự kiện khác.';
+export const NO_ETS_CODE = 'Chưa gắn mã sự kiện ETS — mở sự kiện lúc này sẽ không nhận được khách nào. Hãy lưu mã sự kiện trước.';
 /** Why an event cannot be deleted yet, keyed by LocalStore.eventInUse(). */
 export const EVENT_IN_USE = {
   open: 'Sự kiện đang mở — hãy đóng sự kiện trước khi xóa.',
@@ -1158,6 +1159,7 @@ export function renderCmsOpenCloseConfirmPage(data: {
       });
       if (cmsHandleAuth(res)) return;
       ok = res.ok;
+      if (res.status === 409) { var body = await res.json().catch(function(){ return {}; }); if (body.error) document.querySelector('#switchError').textContent = body.error; }
     } catch (err) { ok = false; }
     if (ok) { location.href = '/cms/events'; return; }
     cmsRelease(button);
