@@ -436,10 +436,11 @@ export function renderCmsEventListPage(data: {
 
   const styles = `
     ul{list-style:none;padding:0;margin:0;max-height:60vh;overflow-y:auto}
-    .row{display:grid;grid-template-columns:1fr repeat(7,auto);gap:var(--sp-md);align-items:center;
+    .row{display:flex;flex-wrap:wrap;gap:var(--sp-md);align-items:center;
       min-height:44px;padding:var(--sp-md) 0;border-top:1px solid var(--border)}
     .row:first-child{border-top:0}
-    .name{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .row .btn{white-space:nowrap}
+    .name{flex:1 1 100%;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .badge{color:var(--accent);font-weight:600}
     .badge.closed{color:var(--text-muted)}
     .empty{padding:var(--sp-2xl) 0;text-align:center}
