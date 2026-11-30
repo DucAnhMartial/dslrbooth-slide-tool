@@ -48,7 +48,7 @@ const CMS_CFG = {
   CMS_SESSION_COOKIE_NAME: 'cms_session',
 };
 
-const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
+const OFFLINE_AGENT = { channel: () => ({ isAgentOnline: () => false, sendEvent: () => false }) };
 
 const tmpDirs: string[] = [];
 const openStores: LocalStore[] = [];

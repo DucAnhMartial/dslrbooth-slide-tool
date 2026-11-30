@@ -55,7 +55,7 @@ const CMS_CFG = {
  * exists so `createCmsRouter`'s third argument is explicit rather than
  * accidentally `undefined` (plan 08-04).
  */
-const OFFLINE_AGENT = { isAgentOnline: () => false, sendEvent: () => false };
+const OFFLINE_AGENT = { channel: () => ({ isAgentOnline: () => false, sendEvent: () => false }) };
 
 /** The four accepted signatures, each with a body that is NOT a real image —
  *  the sniffer must look at the leading bytes and nothing else. */

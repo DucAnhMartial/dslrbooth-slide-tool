@@ -556,7 +556,7 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // ...and once an operator sets one in the CMS, all four travel. This is
     // the "four allow-listed fields" claim, measured where it is true.
     const saved = await request(baseUrl)
-      .post('/cms/api/agent')
+      .post('/cms/api/booths/default/agent')
       .set('Cookie', sessionCookie)
       .send({ dslrBoothPassword: 'booth-local-secret' });
     expect(saved.status).toBe(200);
