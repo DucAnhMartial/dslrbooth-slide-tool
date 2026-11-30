@@ -729,7 +729,9 @@ export function renderSlidesPage(safeInsetPercent = 0): string {
   var RETRY_MIN_MS=1000,RETRY_MAX_MS=15000,retryDelay=RETRY_MIN_MS;
   function connect(){
     var protocol=location.protocol==='https:'?'wss':'ws';
-    var ws=new WebSocket(protocol+'://'+location.host+'/display');
+    // Multi-event: the screen follows the event named in its own address.
+    var ev=new URLSearchParams(location.search).get('event');
+    var ws=new WebSocket(protocol+'://'+location.host+'/display'+(ev?'?event='+encodeURIComponent(ev):''));
     ws.onopen=function(){
       retryDelay=RETRY_MIN_MS;
       banner.classList.remove('show');

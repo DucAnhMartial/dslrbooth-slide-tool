@@ -50,7 +50,8 @@ function fakeClient(): { readyState: number; send: ReturnType<typeof vi.fn> } {
 interface Internals {
   clients: Set<unknown>;
   maybeBroadcast(): void;
-  lastSent: string | null;
+  // Per client since multi-event: each screen has its own baseline.
+  lastSent: WeakMap<object, string>;
 }
 
 function build(): { server: DisplayServer; internals: Internals; reads: () => number; store: LocalStore } {
@@ -127,22 +128,22 @@ describe('the display broadcast tick while no screen is connected', () => {
     const first = fakeClient();
     internals.clients.add(first);
     internals.maybeBroadcast();
-    const seeded = internals.lastSent;
+    const seeded = internals.lastSent.get(first);
     expect(seeded).toBeTruthy();
 
     // Room empties. Ticks keep firing; nothing is read, nothing is sent, and
     // lastSent is left exactly as it was.
     internals.clients.delete(first);
     for (let i = 0; i < 10; i += 1) internals.maybeBroadcast();
-    expect(internals.lastSent).toBe(seeded);
+    expect(internals.lastSent.get(first)).toBe(seeded);
 
     // A screen arrives and the snapshot has since changed underneath.
     const second = fakeClient();
     internals.clients.add(second);
-    internals.lastSent = 'a snapshot that is no longer current';
+    internals.lastSent.set(second, 'a snapshot that is no longer current');
     internals.maybeBroadcast();
     expect(second.send).toHaveBeenCalledTimes(1);
-    expect(internals.lastSent).not.toBe('a snapshot that is no longer current');
+    expect(internals.lastSent.get(second)).not.toBe('a snapshot that is no longer current');
   });
 
   it('still suppresses an unchanged snapshot when a client IS connected', () => {

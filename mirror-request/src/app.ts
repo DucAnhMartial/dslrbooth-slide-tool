@@ -8,7 +8,7 @@ import type { AgentServer } from './agent/agentServer';
 import { labelLogger } from './logging/logger';
 import { createMirrorReceiver } from './ingestion/mirrorReceiver';
 import { jsonWithRawBody } from './ingestion/webhookAuth';
-import { renderDisplayPage } from './display/displayPage';
+import { renderDisplayChooserPage, renderDisplayPage } from './display/displayPage';
 import { renderSlidesPage, safeInsetFromQuery } from './display/slidesPage';
 import { createStatusRouter } from './status/statusRoute';
 import { createHealthRouter, type IngestionStatusSource } from './ops/healthRoute';
@@ -35,6 +35,8 @@ export interface ServiceDeps {
   // index.ts that builds the app without the DB poller - the one wiring step no
   // unit test of buildHealthReport() can see go missing.
   poller: IngestionStatusSource;
+  /** Multi-event §5.5: `/display-screen` without `event` shows the event chooser (production). */
+  requireDisplayEvent?: boolean;
 }
 
 /**
@@ -173,6 +175,15 @@ export function createApp(deps: ServiceDeps): express.Express {
     // revalidates, which leaves a stale copy on disk for an offline moment to
     // resurrect.
     res.set('Cache-Control', 'no-store');
+    // Multi-event: a screen follows one event; without one it picks, and the
+    // WS refuses it anyway (4404). Only the selected view and safe inset are carried over.
+    if (deps.requireDisplayEvent && (typeof req.query.event !== 'string' || !req.query.event)) {
+      const slides = req.query.view === 'slides';
+      const safe = safeInsetFromQuery(req.query.safe);
+      const keep = `${slides ? '&view=slides' : ''}${slides && safe ? `&safe=${safe}` : ''}`;
+      res.type('html').send(renderDisplayChooserPage(store.getOpenEvents(), keep));
+      return;
+    }
     // D9-01/D9-03/T-09-02: the ONLY variant selection mechanism, and it lives
     // INSIDE this second handler, below the allow-list gate above — a
     // variant mounted as its own route would be a display surface with no

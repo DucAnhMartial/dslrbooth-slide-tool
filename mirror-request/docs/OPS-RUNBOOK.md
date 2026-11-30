@@ -2493,7 +2493,7 @@ path.
 
 | Route | Gate | Purpose |
 |---|---|---|
-| `GET /display-screen` | `DISPLAY_IP_WHITELIST` | The room screen. `?view=slides` selects the slides-only variant (§13); any other or missing value renders the default layout. |
+| `GET /display-screen` | `DISPLAY_IP_WHITELIST` | The room screen. `?event=<eventId>` names the one event it shows (multi-event); without it the page lists the open events by name to pick from, and `WS /display` closes an unknown or missing event with code 4404. `?view=slides` selects the slides-only variant (§13); any other or missing value renders the default layout. |
 | `WS /display` | `DISPLAY_IP_WHITELIST` | The feed that drives it (§9). |
 | `GET /assets/fonts/*` | none | The three self-hosted screen fonts. Deliberately ungated: a font carries no event or guest data, and a TV that could not fetch one would render everything in a fallback face. |
 | `GET /uploads/:filename` | union of the display and CMS allow-lists | Uploaded branding assets, typed from their bytes. No session — a TV has no session and cannot get one. |
