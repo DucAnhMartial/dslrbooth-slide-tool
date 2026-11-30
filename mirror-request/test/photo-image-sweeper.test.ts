@@ -119,8 +119,8 @@ describe('Test 1 — the vertical slice: a NULL row inside the window is filled 
   });
 });
 
-describe('multi-event — every open event is swept, with no active_event pointer', () => {
-  it('fills a photo of each open event and none of a closed one', async () => {
+describe('multi-event — every event is swept, with no active_event pointer', () => {
+  it('fills photos of open events and of a just-closed one (its last session may still be racing)', async () => {
     const { store, dbPath, eventId } = makeStore();
     store.createEvent({ name: 'F' });
     const second = store.listEvents().find((e) => e.id !== eventId)!.id;
@@ -136,7 +136,7 @@ describe('multi-event — every open event is swept, with no active_event pointe
 
     expect(rawImageUrl(dbPath, 'A1')).toBe('/photos/x.jpg');
     expect(rawImageUrl(dbPath, 'B1')).toBe('/photos/x.jpg');
-    expect(rawImageUrl(dbPath, 'C1')).toBeNull();
+    expect(rawImageUrl(dbPath, 'C1')).toBe('/photos/x.jpg');
   });
 });
 

@@ -114,11 +114,12 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
       }
       offWarned = false;
 
-      // Every open event, not the legacy active_event pointer: with several
-      // events running at once nothing sets that pointer any more.
+      // Every event, not the legacy active_event pointer (nothing sets it with
+      // several events running) and not only open ones (a just-closed event's
+      // last photo may still be racing). The lookback window bounds the work.
       const rows: Array<{ jobId: string; photoUrl: string }> = [];
       try {
-        for (const event of deps.store.getOpenEvents()) {
+        for (const event of deps.store.listEvents()) {
           rows.push(
             ...deps.store.getEventPhotosNeedingImageUrl(event.id, window.fromMs, window.toMs, deps.limit, deps.localPrefix),
           );
@@ -174,7 +175,7 @@ export function createPhotoImageSweeper(deps: PhotoImageSweeperDeps): {
 
 /** The part of LocalStore the sweeper reads, so a test can hand it anything with this shape. */
 export interface PhotoSweepStore {
-  getOpenEvents(): Array<{ id: string }>;
+  listEvents(): Array<{ id: string }>;
   getEventPhotosNeedingImageUrl(
     eventId: string,
     fromMs: number,
