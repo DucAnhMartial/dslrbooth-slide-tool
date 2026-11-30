@@ -207,6 +207,8 @@ export class AgentServer implements AgentChannel {
     try {
       const received = Buffer.from(token, 'utf8');
       const expected = Buffer.from(this.config.AGENT_WS_TOKEN, 'utf8');
+      // AGENT_WS_TOKEN is optional now: unset must never let an empty bearer in.
+      if (expected.length === 0) return false;
       if (received.length !== expected.length) return false;
       return timingSafeEqual(received, expected);
     } catch {
