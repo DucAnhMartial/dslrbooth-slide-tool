@@ -23,6 +23,7 @@ import {
   CAPTION_POSITIONS,
   SAVE_ERROR,
   ETS_CODE_TAKEN,
+  EVENT_IN_USE,
   ETS_CODE_MAX,
 } from './cmsEventPages';
 import type { EventConfig, CaptionItem } from '../types';
@@ -54,6 +55,7 @@ export interface CmsEventStore {
   // only a COUNT, while the files on disk are named after the job ids (PHO-03).
   listEventPhotoJobIds(eventId: string): string[];
   deleteEvent(id: string): { deleted: boolean; photosDeleted: number; wasActive: boolean };
+  eventInUse(eventId: string): 'open' | 'booth' | 'jobs' | null;
   listEvents(): EventSummary[];
   getEventConfig(id: string): EventConfig | undefined;
   linkEventToEts(eventId: string, rawCode: string | null): void;
@@ -523,6 +525,14 @@ export function createCmsEventRoutes(
     const typed = ((req.body ?? {}) as { confirmName?: unknown }).confirmName;
     if (typeof typed !== 'string' || typed.trim() !== event.name) {
       res.status(400).json({ error: 'Confirmation does not match' });
+      return;
+    }
+
+    // Deleting an event in use would leave its booth pointing nowhere and its
+    // waiting guests in a queue nothing serves.
+    const inUse = store.eventInUse(id);
+    if (inUse) {
+      res.status(409).json({ error: EVENT_IN_USE[inUse] });
       return;
     }
 

@@ -135,4 +135,41 @@ describe('CMS event open/close (multi-event)', () => {
     expect(bare.text).toContain('Khách Alpha');
     expect(bare.text).not.toContain('Khách Beta');
   });
+
+  it('refuses to delete an event that is open, has a booth, or still has waiting guests', async () => {
+    const h = build();
+    const e = h.store.createEvent({ name: 'Sự kiện A' });
+    h.store.linkEventToEts(e.id, 'EVTA');
+    h.store.openEvent(e.id, 1000);
+    const del = () => request(h.app).post(`/cms/api/events/${e.id}/delete`).set('Cookie', h.cookie)
+      .send({ confirmName: 'Sự kiện A' });
+
+    // Open.
+    let res = await del();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('đang mở');
+
+    // Closed, but a guest still waits in its queue.
+    h.store.ingestRegistration({
+      id: 'R1', name: 'Khách', email: 'r1@example.com', phone: '', mode: 'print',
+      registered_at: '2026-11-30 10:00:00.000000', ets_event_code: 'EVTA', received_at: 2000, queued_at: 2000,
+    }, { etsEventCode: 'EVTA' });
+    h.store.closeEvent(e.id);
+    res = await del();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('khách');
+
+    // No waiting guest, but a booth is attached.
+    h.store.failJob('R1', 'test');
+    const booth = h.store.createBooth('Booth 1');
+    h.store.attachBooth(booth.id, e.id);
+    res = await del();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('booth');
+    expect(h.store.listEvents().map((x) => x.id)).toEqual([e.id]);
+
+    h.store.attachBooth(booth.id, null);
+    await del().expect(200);
+    expect(h.store.listEvents()).toEqual([]);
+  });
 });

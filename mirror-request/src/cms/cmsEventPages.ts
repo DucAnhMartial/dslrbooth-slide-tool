@@ -33,6 +33,12 @@ import type { EventConfig, CaptionItem } from '../types';
 export const SAVE_SUCCESS = 'Đã lưu cấu hình sự kiện';
 export const ETS_CODE_MAX = 64;
 export const ETS_CODE_TAKEN = 'Mã sự kiện này đã gắn với một sự kiện khác.';
+/** Why an event cannot be deleted yet, keyed by LocalStore.eventInUse(). */
+export const EVENT_IN_USE = {
+  open: 'Sự kiện đang mở — hãy đóng sự kiện trước khi xóa.',
+  booth: 'Sự kiện còn gắn booth — hãy gỡ booth khỏi sự kiện trước khi xóa.',
+  jobs: 'Sự kiện còn khách đang chờ hoặc đang chụp — hãy xử lý hết hàng chờ trước khi xóa.',
+} as const;
 
 /** Fixed confirmation copy (multi-event plan Task 10). */
 export const OPEN_CONFIRM = 'Chỉ khách check-in từ bây giờ mới vào hàng chờ.';
@@ -1217,6 +1223,7 @@ export function renderCmsDeleteConfirmPage(data: {
       });
       if (cmsHandleAuth(res)) return;
       ok = res.ok;
+      if (res.status === 409) { var body = await res.json().catch(function(){ return {}; }); if (body.error) document.querySelector('#deleteError').textContent = body.error; }
     } catch (err) { ok = false; }
     if (ok) { location.href = '/cms/events'; return; }
     cmsRelease(button);
