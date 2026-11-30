@@ -1190,8 +1190,8 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM queue_job WHERE id = ?').get(id) as QueueJob | undefined;
   }
 
-  // Audit 2026-11-29 K4: the VIEW is not event-scoped, so while an event is
-  // active only guests received since its activation are dispatched.
+  // Audit 2026-11-29 K4: the VIEW is not event-scoped, so once any event has
+  // been activated only guests received since the latest activation are dispatched.
   getNextQueuedJob(): QueueJob | undefined {
     const floor = this.eventGateFloor();
     if (floor === undefined) {
@@ -1204,7 +1204,7 @@ export class LocalStore {
     `).get(floor) as QueueJob | undefined;
   }
 
-  /** K4: queued jobs getNextQueuedJob() will never return while this event stays active (for /health). */
+  /** K4: queued jobs getNextQueuedJob() will not return until another event is activated (for /health). */
   countQueuedJobsBlockedByEventGate(): number {
     const floor = this.eventGateFloor();
     if (floor === undefined) return 0;
@@ -1216,7 +1216,8 @@ export class LocalStore {
   }
 
   private eventGateFloor(): number | undefined {
-    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1 AND event_id IS NOT NULL').get() as
+    // Also with event_id NULL: a cleared pointer keeps the last cut-off (audit N2).
+    const active = this.db.prepare('SELECT updated_at FROM active_event WHERE id = 1').get() as
       | { updated_at: string }
       | undefined;
     return active ? Date.parse(active.updated_at) : undefined;
@@ -2456,8 +2457,10 @@ export class LocalStore {
     this.db.prepare(
       `INSERT INTO active_event (id, event_id, updated_at) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
-         -- updated_at is the dispatch gate's cut-off: re-activating the same event must not strand waiting guests
-         updated_at = CASE WHEN active_event.event_id IS excluded.event_id THEN active_event.updated_at ELSE excluded.updated_at END,
+         -- updated_at is the dispatch gate's cut-off: re-activating the same event must not strand waiting guests,
+         -- and clearing the pointer (deleting the active event) must not open the gate to the old backlog (audit N2)
+         updated_at = CASE WHEN excluded.event_id IS NULL OR active_event.event_id IS excluded.event_id
+                           THEN active_event.updated_at ELSE excluded.updated_at END,
          event_id = excluded.event_id`
     ).run(eventId, new Date().toISOString());
   }

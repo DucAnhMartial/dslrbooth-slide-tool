@@ -196,7 +196,7 @@ describe('OBS-04: through the shipped createApp()', () => {
     const res = await request(app).get('/health');
     const text = JSON.stringify(res.body.warnings);
     expect(text).toContain('dslrBooth configuration fault');
-    expect(text).toContain('2 queued job(s) predate the active event');
+    expect(text).toContain('2 queued job(s) predate the latest event activation');
   });
 
   it('Test 6 (control): the body carries no host, user, address or error text', async () => {

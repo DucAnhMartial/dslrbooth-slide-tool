@@ -72,4 +72,21 @@ describe('dispatch gate on active_event activation', () => {
     ingest(store, 'NEW', Date.now() + 1);
     expect(store.countQueuedJobsBlockedByEventGate()).toBe(2);
   });
+
+  it('deleting the active event keeps the cut-off: the old backlog stays held, live guests keep their turn (audit N2)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000_000_000);
+    const store = makeStore();
+    ingest(store, 'OLD', Date.now() - 86_400_000);
+    store.setActiveEvent('evt-today');
+    vi.setSystemTime(1_000_000_060_000);
+    ingest(store, 'WAITING', Date.now());
+    vi.setSystemTime(1_000_000_120_000);
+    store.setActiveEvent(null); // deleteEvent() of the active event does exactly this
+    expect(store.getNextQueuedJob()?.id).toBe('WAITING');
+    expect(store.countQueuedJobsBlockedByEventGate()).toBe(1);
+
+    store.setActiveEvent('evt-next'); // a new event still moves the cut-off, as before
+    expect(store.getNextQueuedJob()).toBeUndefined();
+  });
 });

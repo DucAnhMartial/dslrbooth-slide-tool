@@ -154,7 +154,7 @@ export interface HealthDeps {
   disk?: { freeRatio(): number; minFreePct: number };
   /** Queue held because dslrBooth refused on a config fault (Lane Q getter; absent = not wired). */
   boothFault?: () => boolean;
-  /** Queued jobs older than the active event's activation, held by the dispatch gate (Lane Q getter). */
+  /** Queued jobs older than the latest event activation, held by the dispatch gate (Lane Q getter). */
   queuedBlockedByEventGate?: () => number;
 }
 
@@ -293,7 +293,7 @@ export function buildHealthReport(deps: HealthDeps): HealthReport {
   const gated = deps.queuedBlockedByEventGate?.() ?? 0;
   if (gated > 0) {
     warnings.push(
-      `${gated} queued job(s) predate the active event and are held back by the dispatch gate: they will not be ` +
+      `${gated} queued job(s) predate the latest event activation and are held back by the dispatch gate: they will not be ` +
         'called. Clean them up, or switch to the event they belong to.',
     );
   }
