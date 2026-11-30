@@ -129,4 +129,27 @@ describe('AgentServer: one live connection per booth', () => {
     expect(disconnectsA).toBe(1);
     expect(disconnectsB).toBe(0);
   });
+  it('an event no handler took is not event_acked, so the Agent replays it later', async () => {
+    const a = await connect('tok-a');
+    const frames: Array<Record<string, unknown>> = [];
+    a.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
+    const frame = JSON.stringify({ type: 'event', event: 'session_start', jobId: 'job-a', event_id: 'ev-1' });
+    a.send(frame);
+    a.send(JSON.stringify({ type: 'ack', jobId: 'job-a', ok: true }));
+    await tick();
+    expect(frames.filter((f) => f.type === 'event_ack')).toEqual([]);
+
+    const got: string[] = [];
+    agentServer?.channel('A').registerEventHandler((type) => got.push(type));
+    a.send(frame); // the outbox replay
+    await tick();
+    expect(got).toEqual(['session_start']);
+    expect(frames.filter((f) => f.type === 'event_ack')).toEqual([{ type: 'event_ack', event_id: 'ev-1' }]);
+
+    agentServer?.channel('A').clearHandlers();
+    a.send(JSON.stringify({ type: 'event', event: 'session_end', jobId: 'job-a', event_id: 'ev-2' }));
+    await tick();
+    expect(got).toEqual(['session_start']);
+    expect(frames.filter((f) => f.type === 'event_ack')).toHaveLength(1);
+  });
 });
