@@ -233,6 +233,8 @@ export interface DisplaySnapshot {
   queueLength: number;
   boothState: BoothState;
   agentOnline: boolean;
+  /** Dispatch held on a booth configuration fault (audit N3); never the reason. */
+  boothPaused: boolean;
   guestName: string | null;
   countdownSeconds: number | null;
   announcementEndsAt: number | null;

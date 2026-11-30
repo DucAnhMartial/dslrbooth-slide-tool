@@ -30,7 +30,7 @@ function makeMockQueueService(store: LocalStore): Partial<QueueService> {
   return {
     getQueuePosition: () => undefined,
     getQueueLength: () => store.getQueueLength(),
-    getAnnouncement: () => null,
+    getAnnouncement: () => null, getBoothFault: () => undefined,
   };
 }
 
@@ -92,7 +92,7 @@ describe('Phase 5: Display feed', () => {
     mockQueue = {
       getQueuePosition: () => 1,
       getQueueLength: () => 2,
-      getAnnouncement: () => null,
+      getAnnouncement: () => null, getBoothFault: () => undefined,
     } as Partial<QueueService>;
     mockAgent = {
       isAgentOnline: () => true,
@@ -170,8 +170,8 @@ describe('DisplayServer — injected store (D-16, WINDOWS ledger item 4)', () =>
     // different numbers, it would prove nothing about store injection. The
     // dimension under test is upNext, which buildSnapshot() reads DIRECTLY
     // off `this.store`, not via the queue.
-    const displayA = new DisplayServer({ getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null } as Partial<QueueService> as QueueService, makeMockAgent() as AgentServer, storeA, { displayWhitelist: [], pollIntervalMs: 10_000 });
-    const displayB = new DisplayServer({ getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null } as Partial<QueueService> as QueueService, makeMockAgent() as AgentServer, storeB, { displayWhitelist: [], pollIntervalMs: 10_000 });
+    const displayA = new DisplayServer({ getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null, getBoothFault: () => undefined } as Partial<QueueService> as QueueService, makeMockAgent() as AgentServer, storeA, { displayWhitelist: [], pollIntervalMs: 10_000 });
+    const displayB = new DisplayServer({ getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null, getBoothFault: () => undefined } as Partial<QueueService> as QueueService, makeMockAgent() as AgentServer, storeB, { displayWhitelist: [], pollIntervalMs: 10_000 });
     displayA.start(serverA);
     displayB.start(serverB);
     const portA = await listen(serverA);
@@ -210,6 +210,8 @@ describe('DisplayServer — no PII-capable field can reach the wire (D-15)', () 
     expect(Object.keys(msg.data).sort()).toEqual([
       'agentOnline',
       'announcementEndsAt',
+      // Audit N3: a boolean projection of the booth fault, never its reason.
+      'boothPaused',
       'boothState',
       'countdownSeconds',
       // Phase 8 CMS-01: the ninth key. This list is a deliberate tripwire —
@@ -276,7 +278,7 @@ describe('DisplayServer — no PII-capable field can reach the wire (D-15)', () 
 
     const server = http.createServer();
     const display = new DisplayServer(
-      { getQueuePosition: () => undefined, getQueueLength: () => 1, getAnnouncement: () => null } as Partial<QueueService> as QueueService,
+      { getQueuePosition: () => undefined, getQueueLength: () => 1, getAnnouncement: () => null, getBoothFault: () => undefined } as Partial<QueueService> as QueueService,
       makeMockAgent() as AgentServer,
       trapStore,
       { displayWhitelist: [], pollIntervalMs: 10_000 },
@@ -327,6 +329,7 @@ describe('DisplayServer — change-driven broadcast (D-13)', () => {
     const mockQueue: Partial<QueueService> = {
       getQueuePosition: () => undefined,
       getQueueLength: () => store.getQueueLength(),
+      getBoothFault: () => undefined,
       getAnnouncement: () => ({
         jobId: 'countdown-job',
         endsAt,
@@ -366,6 +369,7 @@ describe('DisplayServer — given-name projection for up-next, full name on the 
     const mockQueue: Partial<QueueService> = {
       getQueuePosition: () => undefined,
       getQueueLength: () => store.getQueueLength(),
+      getBoothFault: () => undefined,
       getAnnouncement: () => ({ jobId: 'hero-job', endsAt, remainingSeconds: 5 }),
     };
     const server = http.createServer();

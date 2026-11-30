@@ -30,7 +30,7 @@ function makeMockQueue(getQueueLength: () => number = () => 0): Partial<QueueSer
   return {
     getQueuePosition: () => undefined,
     getQueueLength,
-    getAnnouncement: () => null,
+    getAnnouncement: () => null, getBoothFault: () => undefined,
   };
 }
 function makeMockAgent(): Partial<AgentServer> {

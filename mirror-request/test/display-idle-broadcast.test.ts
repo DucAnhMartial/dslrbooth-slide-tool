@@ -77,7 +77,7 @@ function build(): { server: DisplayServer; internals: Internals; reads: () => nu
   }
 
   const queue = {
-    getAnnouncement: () => null,
+    getAnnouncement: () => null, getBoothFault: () => undefined,
     getQueueLength: () => {
       reads += 1;
       return 0;

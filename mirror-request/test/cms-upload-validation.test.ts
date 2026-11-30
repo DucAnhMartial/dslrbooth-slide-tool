@@ -138,7 +138,7 @@ function b64(buf: Buffer): string {
 }
 
 function makeMockQueue(): Partial<QueueService> {
-  return { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null };
+  return { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null, getBoothFault: () => undefined };
 }
 function makeMockAgent(): Partial<AgentServer> {
   return { isAgentOnline: () => true };

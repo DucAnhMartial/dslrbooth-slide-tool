@@ -92,7 +92,7 @@ async function firstSnapshot(store: LocalStore): Promise<DisplaySnapshot> {
     {
       getQueuePosition: () => undefined,
       getQueueLength: () => store.getQueueLength(),
-      getAnnouncement: () => null,
+      getAnnouncement: () => null, getBoothFault: () => undefined,
     } as Partial<QueueService> as QueueService,
     { isAgentOnline: () => true } as Partial<AgentServer> as AgentServer,
     store,
@@ -558,7 +558,7 @@ describe('Wire — both toggles, applied at the buildSnapshot() level (D9-04)', 
     return {
       getQueuePosition: () => undefined,
       getQueueLength: () => store.getQueueLength(),
-      getAnnouncement: () => null,
+      getAnnouncement: () => null, getBoothFault: () => undefined,
     };
   }
   function makeAgent(): Partial<AgentServer> {

@@ -545,10 +545,10 @@ describe('Standing regression: every non-ingestion log line survives masking unc
       expect(displayScreenRes.status).toBe(403);
 
       // --- Phase 5 surface 2: blocked WS /display upgrade (peer address logged) ---
-      const mockQueue: Pick<QueueService, 'getQueuePosition' | 'getQueueLength' | 'getAnnouncement'> = {
+      const mockQueue: Pick<QueueService, 'getQueuePosition' | 'getQueueLength' | 'getAnnouncement' | 'getBoothFault'> = {
         getQueuePosition: () => undefined,
         getQueueLength: () => 0,
-        getAnnouncement: () => null,
+        getAnnouncement: () => null, getBoothFault: () => undefined,
       };
       const mockAgent: Pick<AgentServer, 'isAgentOnline'> = { isAgentOnline: () => true };
       const displayHttpServer = http.createServer();

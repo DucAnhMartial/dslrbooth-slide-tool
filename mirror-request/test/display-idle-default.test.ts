@@ -111,7 +111,7 @@ describe('UI-01 — the room screen is correct on a completely empty database', 
       {
         getQueuePosition: () => undefined,
         getQueueLength: () => 0,
-        getAnnouncement: () => null,
+        getAnnouncement: () => null, getBoothFault: () => undefined,
       } as Partial<QueueService> as QueueService,
       { isAgentOnline: () => false } as Partial<AgentServer> as AgentServer,
       store,

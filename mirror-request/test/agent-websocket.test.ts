@@ -21,7 +21,7 @@ describe('Agent WebSocket transport', () => {
     agentServer = new AgentServer();
     agentServer.start(httpServer);
     const displayServer = new DisplayServer(
-      { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null } as unknown as QueueService,
+      { getQueuePosition: () => undefined, getQueueLength: () => 0, getAnnouncement: () => null, getBoothFault: () => undefined } as unknown as QueueService,
       agentServer,
     );
     displayServer.start(httpServer);
