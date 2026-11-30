@@ -19,6 +19,7 @@ import {
 } from './cmsAuth';
 import { renderCmsLoginPage } from './cmsPages';
 import { createCmsEventRoutes, type CmsEventStore } from './cmsEventRoutes';
+import type { EtsEventCatalog } from '../ingestion/etsEventCatalog';
 import { createCmsAgentRoutes, type CmsAgentLink } from './cmsAgentRoutes';
 import { createCmsBoothRoutes, type CmsBoothStore } from './cmsBoothRoutes';
 import type { BoothRuntime } from '../booth/boothRuntime';
@@ -138,7 +139,7 @@ export function createCmsRouter(
   cfg: CmsConfig,
   agentServer: { channel(boothId: string): CmsAgentLink & Pick<AgentChannel, 'disconnect'> },
   runtime: BoothRuntime,
-  opts: { now?: () => number } = {},
+  opts: { now?: () => number; etsEvents?: EtsEventCatalog } = {},
 ): ReturnType<typeof Router> {
   const router = Router();
   const sessions = createSessionStore();
@@ -251,7 +252,7 @@ export function createCmsRouter(
   });
 
   router.use(createRequireSession(sessions, cookieName));
-  router.use(createCmsEventRoutes(store, runtime));
+  router.use(createCmsEventRoutes(store, runtime, { etsEvents: opts.etsEvents }));
   router.use(createCmsAgentRoutes((boothId) => {
     const booth = store.listBooths().find((b) => b.id === boothId);
     return booth && { name: booth.name, store: store.forBooth(booth.id, booth.eventId), agent: agentServer.channel(booth.id) };

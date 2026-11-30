@@ -1,4 +1,5 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
+import type { EtsEvent, EtsEventCatalog } from '../ingestion/etsEventCatalog';
 import { labelLogger } from '../logging/logger';
 import { getConfig } from '../config';
 import { handleAssetUpload, isStoredAssetUrl } from './uploadHandler';
@@ -24,6 +25,8 @@ import {
   CAPTION_POSITIONS,
   SAVE_ERROR,
   ETS_CODE_TAKEN,
+  ETS_CODE_UNKNOWN,
+  ETS_LIST_UNAVAILABLE,
   EVENT_IN_USE,
   NO_ETS_CODE,
   ETS_CODE_MAX,
@@ -80,6 +83,8 @@ export interface CmsEventRouteOptions {
   maxBytes?: number;
   /** Where the bytes of a deleted event's photos are removed from (PHO-03). */
   photoAssets?: PhotoAssetStore;
+  /** ets_web's event list; without it (tests) the code is not checked against ets. */
+  etsEvents?: EtsEventCatalog;
 }
 
 /**
@@ -382,17 +387,27 @@ export function createCmsEventRoutes(
     res.type('html').send(renderCmsEventCreatePage());
   });
 
-  router.get('/events/:id', (req: Request, res: Response) => {
+  router.get('/events/:id', (req: Request, res: Response, next: NextFunction) => void (async () => {
+    const events = store.listEvents();
     const event = store.getEventConfig(req.params.id);
-    const summary = store.listEvents().find((candidate) => candidate.id === req.params.id);
+    const summary = events.find((candidate) => candidate.id === req.params.id);
     if (!event || !summary) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
     const notice =
       req.query.saved !== undefined ? 'saved' : req.query.error !== undefined ? 'error' : undefined;
-    res.type('html').send(renderCmsEventFormPage({ event, summary, notice }));
-  });
+    let etsEvents: EtsEvent[] | null = null;
+    try {
+      etsEvents = opts.etsEvents ? await opts.etsEvents.list() : null;
+    } catch {
+      log.warn('ets event list unreadable: is VIEW photobooth.ets_events (docs/migrations/08-ets-events.sql) in place?');
+    }
+    const takenCodes = events
+      .filter((other) => other.id !== summary.id && other.etsEventCode)
+      .map((other) => other.etsEventCode as string);
+    res.type('html').send(renderCmsEventFormPage({ event, summary, notice, etsEvents, takenCodes }));
+  })().catch(next));
 
   router.post('/api/events', (req: Request, res: Response) => {
     const raw = (req.body ?? {}) as { name?: unknown };
@@ -500,7 +515,7 @@ export function createCmsEventRoutes(
   });
 
   /** Link (or unlink with an empty value) the ets_web event code whose guests this event takes. */
-  router.post('/api/events/:id/ets-code', (req: Request, res: Response) => {
+  router.post('/api/events/:id/ets-code', (req: Request, res: Response, next: NextFunction) => void (async () => {
     const id = req.params.id;
     if (!store.getEventConfig(id)) {
       res.status(404).json({ error: 'Event not found' });
@@ -510,6 +525,19 @@ export function createCmsEventRoutes(
     if (raw !== null && (typeof raw !== 'string' || raw.trim().length > ETS_CODE_MAX)) {
       res.status(400).json({ error: SAVE_ERROR });
       return;
+    }
+    if (raw?.trim() && opts.etsEvents) {
+      let known: EtsEvent[];
+      try {
+        known = await opts.etsEvents.list();
+      } catch {
+        res.status(503).json({ error: ETS_LIST_UNAVAILABLE });
+        return;
+      }
+      if (!known.some((candidate) => candidate.eventCode === raw.trim())) {
+        res.status(422).json({ error: ETS_CODE_UNKNOWN });
+        return;
+      }
     }
     try {
       store.linkEventToEts(id, raw);
@@ -523,7 +551,7 @@ export function createCmsEventRoutes(
     runtime.refresh();
     log.info(`Linked event ${id} to ets event code ${raw?.trim() || '(none)'}`);
     res.status(200).json({ id, etsEventCode: raw?.trim() || null });
-  });
+  })().catch(next));
 
   router.get('/events/:id/delete', (req: Request, res: Response) => {
     const event = store.listEvents().find((candidate) => candidate.id === req.params.id);

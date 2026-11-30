@@ -274,7 +274,7 @@ describe('CMS-02: one switch updates every connected screen', () => {
     expect(after.eventConfig.colorAccent).toBe(DEFAULT_EVENT_CONFIG.colorAccent);
   });
 
-  it('surfaces ONE copyable screen URL, the same fixed path for every event (D-12)', async () => {
+  it('keeps one copyable fixed screen URL and adds one TV link per event (multi-event supersedes D-12)', async () => {
     const h = build();
     expect(SCREEN_URL_PATH).toBe('/display-screen');
 
@@ -285,10 +285,10 @@ describe('CMS-02: one switch updates every connected screen', () => {
 
     const count = (text: string): number => (text.match(/\/display-screen/g) ?? []).length;
     expect(count(one.text)).toBeGreaterThan(0);
-    // The load-bearing property (D-12): the screen URL does not vary with, or
-    // multiply per, the number of events. A per-event slug would show up here
-    // as a count that grows with the list.
-    expect(count(two.text)).toBe(count(one.text));
+    // Multi-event supersedes D-12: the fixed copy card stays the same, and each
+    // event adds exactly one link to its own TV address (?event=<id>).
+    expect(count(two.text)).toBe(count(one.text) + 1);
+    expect((two.text.match(/\/display-screen\?event=/g) ?? []).length).toBe(2);
     expect(two.text).toContain('Sao chép');
   });
 });

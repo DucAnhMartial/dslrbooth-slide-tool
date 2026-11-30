@@ -4,6 +4,7 @@ import { getStore } from './state/localStore';
 import { labelLogger } from './logging/logger';
 import { registerLogLevelSignalHandler } from './ops/logLevelControl';
 import { DBPoller } from './ingestion/dbPoller';
+import { createEtsEventCatalog } from './ingestion/etsEventCatalog';
 import { createViewHealthProbe } from './ops/viewHealthProbe';
 import { BoothRuntime, defaultBoothQueue, legacyTokenDrifted } from './booth/boothRuntime';
 import { AgentServer } from './agent/agentServer';
@@ -70,18 +71,14 @@ const photoSweeper = createPhotoImageSweeper({
 // reads its status (OBS-04). Constructing a DBPoller has no side effect - it
 // only stores its arguments; the pool and the timer start in poller.start(),
 // still inside the listen callback below - so the reorder changes nothing else.
-const poller = new DBPoller(
-  config.DB_POLL_INTERVAL_MS,
-  config.DB_POLL_BATCH_SIZE,
-  store,
-  {
-    host: config.DB_HOST,
-    port: config.DB_PORT,
-    database: config.DB_NAME,
-    user: config.DB_USER,
-    password: config.DB_PASSWORD,
-  },
-);
+const dbConfig = {
+  host: config.DB_HOST,
+  port: config.DB_PORT,
+  database: config.DB_NAME,
+  user: config.DB_USER,
+  password: config.DB_PASSWORD,
+};
+const poller = new DBPoller(config.DB_POLL_INTERVAL_MS, config.DB_POLL_BATCH_SIZE, store, dbConfig);
 
 // Every route, middleware and mount order this service serves lives in
 // src/app.ts (plan 08-06). It was moved out of this file so the readiness
@@ -90,7 +87,10 @@ const poller = new DBPoller(
 // This call is unconditional, exactly as the inline construction was: there is
 // no `require.main` guard and no branch that could leave a started process
 // serving nothing.
-const app = createApp({ config, store, runtime, queue, agentServer, poller, requireDisplayEvent: true });
+const app = createApp({
+  config, store, runtime, queue, agentServer, poller, requireDisplayEvent: true,
+  etsEvents: createEtsEventCatalog(dbConfig),
+});
 
 // D-09: a broken registrations VIEW never blocks startup or the process —
 // probe.start() runs its first cycle detached, inside the app.listen

@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import type { EtsEventCatalog } from './ingestion/etsEventCatalog';
 import fs from 'fs';
 import type { EnvConfig } from './types';
 import type { LocalStore } from './state/localStore';
@@ -37,6 +38,8 @@ export interface ServiceDeps {
   poller: IngestionStatusSource;
   /** Multi-event §5.5: `/display-screen` without `event` shows the event chooser (production). */
   requireDisplayEvent?: boolean;
+  /** ets_web's event list for the CMS picker (production); tests may omit it. */
+  etsEvents?: EtsEventCatalog;
 }
 
 /**
@@ -284,7 +287,7 @@ export function createApp(deps: ServiceDeps): express.Express {
   // config.CMS_IP_WHITELIST, never config.DISPLAY_IP_WHITELIST: the operator's
   // laptop and the room's TVs are different audiences on different network
   // paths (RESEARCH Pitfall 2).
-  app.use('/cms', createCmsIpGate(config.CMS_IP_WHITELIST), createCmsRouter(store, config, agentServer, deps.runtime));
+  app.use('/cms', createCmsIpGate(config.CMS_IP_WHITELIST), createCmsRouter(store, config, agentServer, deps.runtime, { etsEvents: deps.etsEvents }));
 
   // D-15: uploaded branding assets. Gated by the UNION of the two allow-lists,
   // not by either alone — the room's TV has to fetch the event's logo and

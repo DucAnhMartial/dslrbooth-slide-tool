@@ -1,5 +1,6 @@
 import { escapeHtml } from './cmsPages';
 import type { EventSummary } from '../state/localStore';
+import type { EtsEvent } from '../ingestion/etsEventCatalog';
 import type { EventConfig, CaptionItem } from '../types';
 
 /**
@@ -33,6 +34,9 @@ import type { EventConfig, CaptionItem } from '../types';
 export const SAVE_SUCCESS = 'Đã lưu cấu hình sự kiện';
 export const ETS_CODE_MAX = 64;
 export const ETS_CODE_TAKEN = 'Mã sự kiện này đã gắn với một sự kiện khác.';
+export const ETS_CODE_UNKNOWN = 'Không có sự kiện ETS nào mang mã này. Chọn lại trong danh sách.';
+export const ETS_LIST_UNAVAILABLE =
+  'Không đọc được danh sách sự kiện ETS, nên chưa gắn được mã. Kiểm tra VIEW photobooth.ets_events (docs/migrations/08-ets-events.sql) và kết nối DB.';
 export const NO_ETS_CODE = 'Chưa gắn mã sự kiện ETS — mở sự kiện lúc này sẽ không nhận được khách nào. Hãy lưu mã sự kiện trước.';
 /** Why an event cannot be deleted yet, keyed by LocalStore.eventInUse(). */
 export const EVENT_IN_USE = {
@@ -379,6 +383,7 @@ export function renderCmsEventListPage(data: {
         ${openStateBadge(event.isOpen)}
         <a class="btn secondary" href="/cms/events/${id}">Sửa cấu hình</a>
         <a class="btn secondary" href="/cms/photos?event=${id}">Lịch sử ảnh</a>
+        <a class="btn secondary" href="${SCREEN_URL_PATH}?event=${id}" target="_blank" rel="noopener">Màn hình TV</a>
         ${openCloseLink(event)}
         ${rejectWaitingLink(event)}
       </li>`;
@@ -408,8 +413,8 @@ export function renderCmsEventListPage(data: {
   </div>
   <div class="card">
     <h2>Địa chỉ màn hình phòng</h2>
-    <p class="muted">Mở địa chỉ phù hợp trên mỗi TV trong phòng. Địa chỉ giống nhau cho mọi sự kiện —
-      không cần sửa lại khi đổi khách.</p>
+    <p class="muted">Mỗi sự kiện có địa chỉ TV riêng: nút "Màn hình TV" ở từng sự kiện mở đúng địa chỉ đó
+      (thêm <code>?event=…</code>). Hai địa chỉ dưới đây không kèm sự kiện nên TV sẽ hiện trang chọn sự kiện đang mở.</p>
     <div class="screenUrlRow">
       <p class="muted"><strong>Loại 1 — Thứ tự + slide</strong> (màn hình hiện tại, không đổi)</p>
       <div class="actions">
@@ -431,7 +436,7 @@ export function renderCmsEventListPage(data: {
 
   const styles = `
     ul{list-style:none;padding:0;margin:0;max-height:60vh;overflow-y:auto}
-    .row{display:grid;grid-template-columns:1fr auto auto auto auto auto;gap:var(--sp-md);align-items:center;
+    .row{display:grid;grid-template-columns:1fr repeat(7,auto);gap:var(--sp-md);align-items:center;
       min-height:44px;padding:var(--sp-md) 0;border-top:1px solid var(--border)}
     .row:first-child{border-top:0}
     .name{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -721,11 +726,37 @@ function captionRow(item: CaptionItem, index: number, event: EventConfig): strin
   </div>`;
 }
 
+/**
+ * The ets event picker. The linked code stays selectable even when ets no
+ * longer lists it (or the list is unreadable), so the page never silently
+ * changes what is saved.
+ */
+function etsOptions(data: { summary: EventSummary; etsEvents?: EtsEvent[] | null; takenCodes?: string[] }): string {
+  const current = data.summary.etsEventCode ?? '';
+  const taken = new Set(data.takenCodes ?? []);
+  const events = data.etsEvents ?? [];
+  const options = events.map((e) => {
+    const label = [e.name, e.eventCode, e.startTime].filter(Boolean).join(' — ');
+    const code = escapeHtml(e.eventCode);
+    if (e.eventCode === current) return `<option value="${code}" selected>${escapeHtml(label)}</option>`;
+    if (taken.has(e.eventCode)) return `<option value="${code}" disabled>${escapeHtml(label)} (đã gắn sự kiện khác)</option>`;
+    return `<option value="${code}">${escapeHtml(label)}</option>`;
+  });
+  if (current && !events.some((e) => e.eventCode === current)) {
+    options.unshift(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}</option>`);
+  }
+  return `<option value="">— Chưa gắn —</option>${options.join('')}`;
+}
+
 export function renderCmsEventFormPage(data: {
   event: EventConfig;
   summary: EventSummary;
   notice?: 'saved' | 'error';
   photoCount?: number;
+  /** ets_web's events; null = the list could not be read. */
+  etsEvents?: EtsEvent[] | null;
+  /** Codes other CMS events already hold. */
+  takenCodes?: string[];
 }): string {
   const event = data.event;
   const id = escapeHtml(event.id ?? '');
@@ -758,9 +789,9 @@ export function renderCmsEventFormPage(data: {
     <form id="etsForm">
       <div class="field">
         <label for="ets_event_code">Mã sự kiện ets (event_code)</label>
-        <input id="ets_event_code" name="ets_event_code" type="text" maxlength="${ETS_CODE_MAX}"
-          autocomplete="off" value="${escapeHtml(data.summary.etsEventCode ?? '')}" aria-describedby="etsHelp">
-        <p class="muted" id="etsHelp">Chỉ khách check-in của sự kiện ets có mã này mới vào hàng chờ. Để trống để gỡ.</p>
+        <select id="ets_event_code" name="ets_event_code" aria-describedby="etsHelp">${etsOptions(data)}</select>
+        <p class="muted" id="etsHelp">Chỉ khách check-in của sự kiện ETS này mới vào hàng chờ. Chọn "Chưa gắn" để gỡ.</p>
+        ${data.etsEvents === null ? `<p class="error" role="alert">${ETS_LIST_UNAVAILABLE}</p>` : ''}
         <p class="error" id="etsError" role="alert" hidden></p>
         <p class="ok" id="etsOk" role="status" hidden>Đã lưu mã sự kiện.</p>
       </div>
@@ -954,11 +985,13 @@ export function renderCmsEventFormPage(data: {
       var res = await fetch('/cms/api/events/' + encodeURIComponent(eventId) + '/ets-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ etsEventCode: document.querySelector('#ets_event_code').value })
+        body: JSON.stringify({ etsEventCode: document.querySelector('#ets_event_code').value || null })
       });
       if (cmsHandleAuth(res)) return;
       if (res.ok) message = '';
       else if (res.status === 409) message = ${JSON.stringify(ETS_CODE_TAKEN)};
+      else if (res.status === 422) message = ${JSON.stringify(ETS_CODE_UNKNOWN)};
+      else if (res.status === 503) message = ${JSON.stringify(ETS_LIST_UNAVAILABLE)};
     } catch (ex) {}
     cmsRelease(button);
     if (message) { err.textContent = message; err.hidden = false; }

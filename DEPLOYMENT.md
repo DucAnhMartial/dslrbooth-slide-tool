@@ -778,7 +778,12 @@ kiện cho `event`, `queue_job`, `registration`. **Làm đúng thứ tự sau.**
    pm2 restart mirror-service
    ```
 5. **CMS** (`/cms`):
-   - Mỗi sự kiện: mở trang sự kiện, điền **mã sự kiện ets** (`ets_event_code` của `ets_web`), lưu.
+   - Chủ DB chạy thêm `mirror-request/docs/migrations/08-ets-events.sql` (VIEW chỉ đọc
+     `photobooth.ets_events`, danh sách sự kiện `ets_web`). Chưa có VIEW này thì CMS báo
+     "Không đọc được danh sách sự kiện ETS" và từ chối gắn mã (`503`); nạp khách không ảnh hưởng.
+   - Mỗi sự kiện: mở trang sự kiện, **chọn sự kiện ETS trong danh sách** (không gõ tay), "Lưu mã".
+     Mã không có bên ETS bị từ chối `422`; sự kiện ETS đã gắn sự kiện CMS khác hiện mờ.
+   - TV: nút **"Màn hình TV"** ở từng sự kiện trong danh sách mở đúng `/display-screen?event=<id>`.
    - CMS → **Booth** (`/cms/booths`): booth đang cài từ trước đã thành **"Booth mặc định"**
      (nếu `AGENT_WS_TOKEN` có đặt) và dùng tiếp mã cũ, Agent không phải sửa gì. Booth mới:
      "Tạo booth" → mã kết nối hiện **một lần** → nhập vào ô mã kết nối của Agent trên máy booth đó.
@@ -841,7 +846,8 @@ Máy chủ
 CMS
   [ ] cms:hash-password, đặt CMS_USERNAME + CMS_PASSWORD_HASH
   [ ] vào /cms được từ IP trong CMS_IP_WHITELIST
-  [ ] tạo sự kiện, gắn ets_event_code, tạo/gắn booth, Mở sự kiện (§11b)
+  [ ] chạy 08-ets-events.sql; SELECT COUNT(*) FROM photobooth.ets_events > 0 (§11b)
+  [ ] tạo sự kiện, chọn sự kiện ETS, tạo/gắn booth, Mở sự kiện (§11b)
 
 Agent
   [ ] cài từ artifact chuyển qua kênh tin cậy, digest đã đối chiếu

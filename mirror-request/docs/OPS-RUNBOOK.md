@@ -2779,6 +2779,12 @@ One server runs several events side by side, **one booth per event**. A
 guest's ticket carries its `ets_web` event (`ets_event_code`, read from the
 VIEW `07-registrations-event.sql` defines); a CMS event linked to that code
 takes the guest, and only the booth attached to that event ever calls them.
+The event page links the code by **picking** the ets event from a list read
+from VIEW `photobooth.ets_events` (`docs/migrations/08-ets-events.sql`), never
+by typing it: `POST /cms/api/events/:id/ets-code` refuses a code ets does not
+have (`422`) and refuses to link anything while that list is unreadable
+(`503`, the page says so and the log reads `ets event list unreadable: …`).
+Unlinking (`null`) always works.
 Upgrade order: `DEPLOYMENT.md` §11b. Spec:
 `docs/superpowers/specs/2026-11-30-multi-event-design.md`.
 

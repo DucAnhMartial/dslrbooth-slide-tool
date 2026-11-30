@@ -426,7 +426,8 @@ describe('CMS event list — the fixed screen-address card presents two labeled 
 
     const count = (text: string): number => (text.match(/\/display-screen/g) ?? []).length;
     expect(count(one.text)).toBeGreaterThan(0);
-    expect(count(two.text)).toBe(count(one.text));
+    // Multi-event: one more per-event TV link (?event=<id>), nothing else grows.
+    expect(count(two.text)).toBe(count(one.text) + 1);
 
     // The slides URL itself is fixed content (a <code> element plus its copy
     // button's script literal), so it appears the SAME number of times on
