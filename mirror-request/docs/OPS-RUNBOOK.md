@@ -127,9 +127,11 @@ row can be re-checked when the code changes:
 | `event_photo` | Photo history per event: `jobId`, `event_id`, `guest_name`, `photo_url` (the guest's share link) and capture time | Every photo recorded for an event | Never touched by retention, because guest photo history cannot be recovered from anywhere else. Only an operator deletes it: one photo, or one event's photos, or the event itself with its photos. A local copy of the photo files (PHO-03): NOT SHIPPED, so `photo_url` and the resolved image address point at the external sharing host and nowhere else. | `deleteEventPhoto()`, `deleteEventPhotos()`, `deleteEvent()` |
 
 The remaining tables are bounded by design and need no retention:
-`db_poll_cursor` (one row per poll key), `booth_state` and `agent_config`
-(a single row each, enforced by `CHECK (id = 1)`), `active_event` (one
-pointer, also `CHECK (id = 1)`), `event` (one row per saved event configuration, which an operator
+`db_poll_cursor` (one row per poll key), `booth` (one row per booth an
+operator creates, §15), `booth_state` and `agent_config` (one row per booth,
+keyed by `booth_id` since multi-event migrations 25/26), `active_event` (one
+pointer, `CHECK (id = 1)`, kept for the migration and no longer read by any
+booth queue), `event` (one row per saved event configuration, which an operator
 creates and deletes by hand) and `schema_version` (one row per applied
 migration). The production copy read on 2026-10-04 had no `schema_version`
 table at all, so the first start after this deploy runs the migrations.
@@ -443,8 +445,11 @@ your production environment — fix that variable and re-run.
 
 ## 5. Booth state machine
 
-There is exactly one booth, tracked as a single row in the `booth_state`
-table (`id = 1`). It has three live states:
+Each booth (§15) runs its own copy of this state machine, tracked as one row
+per booth in the `booth_state` table (`booth_id`; the booth that existed before
+the multi-event upgrade is `booth_id = 'default'`). Everything below describes
+one booth; booths never share a state, a timer or a queue. It has three live
+states:
 
 - **IDLE** — nothing dispatched, nothing being announced. The queue tick
   looks for the next guest every 250 ms.
@@ -613,7 +618,7 @@ is not written a second time when a duplicate `session_end` arrives.
 | BUSY | BUSY (attempt closed, grace running) | The Agent reports `session_end` for an attempt that has **not yet been approved** | **Opens `RETAKE_GRACE_MS` instead of releasing (§14, D11-06).** `booth_state.attempt_open` is cleared, but `current_job_id` stays bound — the booth remains BUSY and the next guest is **not** called |
 | BUSY (mid-grace) | BUSY (new attempt) | A new `session_start` arrives while `RETAKE_GRACE_MS` is still running | **A retake (§14, D11-01/D11-06).** The grace timer is cancelled, a new attempt opens (`attempt_no` increments), the job stays bound to the same booth — no new guest is called and the guest keeps their place |
 | BUSY (mid-grace) | IDLE | `RETAKE_GRACE_MS` expires with no new `session_start` | **Door 2 of finalize (§14, D11-05): `approved_by=grace`.** Same finalize gate as door 1, called with whichever photo URL was last held (or `no_photo` if none) |
-| BUSY | IDLE | The operator presses "Kết thúc khách này" on the CMS booth page (`POST /cms/api/booth/release`, §14) | **Door 3 of finalize (§14, D11-05/D11-08): `approved_by=operator`.** Same gate as doors 1/2, immediately, without waiting for grace. Refused with no mutation if the job id no longer owns the booth, or if it already finalized through another door in the gap between page render and click |
+| BUSY | IDLE | The operator presses "Kết thúc khách này" on the CMS booth page (`POST /cms/api/booths/:boothId/release`, §14) | **Door 3 of finalize (§14, D11-05/D11-08): `approved_by=operator`.** Same gate as doors 1/2, immediately, without waiting for grace. Refused with no mutation if the job id no longer owns the booth, or if it already finalized through another door in the gap between page render and click |
 | BUSY | IDLE (no-op) | The Agent reports `session_end` for a job already finalized (through any of the three doors above) | **Nothing to do — the finalize gate already released the booth in the same act as approval.** This `session_end`, or any later stray one, finds no job bound and is ignored, same as Phase 7's stray-duplicate case below |
 | BUSY | BUSY (timer re-armed) | The Agent acknowledges the session (`session_start` or a positive ack), not during a grace window | The job is marked `in_progress`, `acknowledged_at` is stamped, and the busy timer restarts for a full `SESSION_TIMEOUT_MS` |
 | BUSY | IDLE | The Agent rejects the session (a negative ack / NAK) | The job is requeued under the bounded retry policy (`stall_reason = 'agent_nak'`, see §6) or failed if retries are exhausted, and the tick immediately looks for the next guest |
@@ -648,10 +653,10 @@ it:
 node -e "
 const Database = require('better-sqlite3');
 const db = new Database(process.env.LOCAL_STORE_PATH || './data/extension-service.sqlite', { readonly: true });
-console.log('booth_state:', db.prepare('SELECT * FROM booth_state WHERE id = 1').get());
+console.log('booth_state:', db.prepare(\"SELECT * FROM booth_state WHERE booth_id = 'default'\").get());
 console.log('non-terminal queue_job rows:');
 console.log(db.prepare(
-  \"SELECT id, status, retries, stall_reason, queued_at, dispatched_at FROM queue_job WHERE status NOT IN ('completed','failed')\"
+  \"SELECT id, event_id, status, retries, stall_reason, queued_at, dispatched_at FROM queue_job WHERE status NOT IN ('completed','failed')\"
 ).all());
 "
 ```
@@ -666,6 +671,8 @@ fixed, server-authored `stall_reason` values — never guest-supplied text:
 | `restart_recovery_timeout` | The service restarted and found this job still in flight with a booth state too old to trust as live (§5's startup-BUSY-stale row) |
 | `session_ack_timeout` | The Agent was dispatched a session but never acknowledged it (and never sent `session_end`) within `SESSION_TIMEOUT_MS` |
 | `agent_nak` | The Agent explicitly rejected the dispatched session |
+| `pre_multi_event` | Written once, by multi-event migration 27 on the first start of that version: the job was still `queued`/`dispatched`/`in_progress` and carries no `event_id`, so no booth would ever take it. It is failed, never deleted; the boot log says `Multi-event upgrade: failed <n> open job(s) with stall_reason pre_multi_event`. Not a retry outcome |
+| `stale_backlog` | Written by the operator, never by the server: the one-off SQL in `DEPLOYMENT.md` §11a.5 that closed jobs the pre-multi-event activation gate held forever. Not a retry outcome |
 | `booth_busy_timeout` | The Agent refused eight dispatches of the same job with the "not on the start screen" message (see "/api/start error vocabulary" below). The server fails the job on the eighth refusal; none of the eight charged `retries`. The refusal count is held in memory, so a restart starts it again from zero |
 
 **An empty `stall_reason` on a terminal job is now meaningful, not a bug.**
@@ -686,7 +693,7 @@ data.
 `stall_reason` value, and the two vocabularies are never mixed.** A job's
 approval door lives on `pending_print.approved_by` and is read out through
 the `SESSION_SUMMARY` line (§5); `queue_job.stall_reason` stays a closed,
-server-authored vocabulary — the four values in the table above, and no value
+server-authored vocabulary — the values in the table above, and no value
 for an approval door. (A job stopped by hand carries `manual_operator_stop`,
 which the operator writes in the statement under "Marking a job as do not
 re-dispatch" below; the server never does.) An empty `stall_reason` on
@@ -804,7 +811,13 @@ sqlite3 ./data/extension-service.sqlite \
 service — they are covered by §2's manual retention policy like every
 other row.
 
-### Activating an event gates dispatch (audit 2026-11-29 K4)
+### Activating an event gates dispatch (audit 2026-11-29 K4) — superseded by multi-event
+
+**Historical: before the multi-event upgrade.** Each booth now takes only jobs
+carrying its own event's `event_id`, and a ticket gets a job only when it is
+ingested while its event is open and after the event's first opening (§15).
+There is no "active event" and no activation any more. The text below
+describes the old single-event gate.
 
 While an event is active, only guests whose registration was received
 **at or after** the moment it was activated (`active_event.updated_at`) are
@@ -848,11 +861,18 @@ the other breaks the link completely. Implement and deploy it exactly.
 |---|---|
 | `Authorization` | `Bearer <token>` — the shared secret, and nothing else. This service accepts **only** this header form. |
 
-- The server reads its half of the shared secret from `AGENT_WS_TOKEN` (§3).
-  The Agent reads its half from `EXTENSION_SERVICE_WS_TOKEN`, alongside
+- **Multi-event: the token is a per-booth connection code** (§15). The server
+  stores only its hash, in the `booth` table, and the code the Agent presents
+  decides which booth the connection is. The code is shown once in CMS →
+  Booth when the booth is created or its code is rotated. `AGENT_WS_TOKEN`
+  (§3) is now optional and legacy: if set, it becomes the code of booth
+  `default` ("Booth mặc định") on the first start, so an Agent installed
+  before the upgrade keeps connecting. Changing `AGENT_WS_TOKEN` afterwards
+  does **not** change or revoke that booth's code (rotate it in CMS → Booth);
+  boot logs a warn when the two have drifted. The Agent reads its half from
+  `EXTENSION_SERVICE_WS_TOKEN` ("mã kết nối"), alongside
   `EXTENSION_SERVICE_WS_URL` for the connection URL itself
-  (`dslrbooth-agent/src/config.ts`). Both variables, on both machines, must
-  hold the exact same secret value.
+  (`dslrbooth-agent/src/config.ts`).
 - An upgrade that fails verification is answered with a bare
   `HTTP/1.1 401 Unauthorized` written directly to the raw socket, and the
   socket is then destroyed — **before** the WebSocket handshake completes.
@@ -948,7 +968,7 @@ Every line below is quoted verbatim from the source as it now stands.
 |---|---|---|
 | `Agent WS rejected: invalid or missing Authorization header` | warn | An upgrade to `/agent` failed verification — missing header, wrong scheme, or wrong secret. Never tells you which; see above. |
 | `Agent WS replaced: <old-id> displaced by <new-id>` | warn | A new Agent connected while the old connection's heartbeat was already stale (older than `HEARTBEAT_TIMEOUT_MS`): the new one takes over. A real Agent recovering from a network drop looks like this. |
-| `Agent WS refused: <new-id> while <old-id> is live (heartbeat fresh) …` | warn | Since the 2026-11-29 audit (K6) a new connection no longer displaces a live one: it is closed with code `4009` and `/health` warns for 15 minutes. Repeating lines mean **two Agents share one `AGENT_WS_TOKEN`** — stop one. A single line after a Wi-Fi switch is a reconnect racing the half-open old socket; it clears itself within `HEARTBEAT_TIMEOUT_MS`. |
+| `Agent WS refused: <new-id> while <old-id> is live (heartbeat fresh) …` | warn | Since the 2026-11-29 audit (K6) a new connection no longer displaces a live one: it is closed with code `4009` and `/health` warns for 15 minutes. Repeating lines mean **two Agents share one booth's connection code** — stop one, or create a second booth for it (§15). The refusal is per booth: another booth's Agent is never affected. A single line after a Wi-Fi switch is a reconnect racing the half-open old socket; it clears itself within `HEARTBEAT_TIMEOUT_MS`. |
 | `Agent heartbeat timeout (<elapsed>ms > <timeout>ms)` | warn | No heartbeat arrived within `HEARTBEAT_TIMEOUT_MS` (default 30 s, §3). The connection is torn down and treated as a disconnect. |
 | `Skipping dispatch: Agent not connected (job <id> stays queued)` | warn | The queue found a job ready to announce, but the Agent is not connected, so nothing was dispatched. This logs **once per outage**, not once per 250 ms tick — its absence during a long outage is the tick working correctly, not a lost log line. |
 | `Skipping dispatch: Agent disconnected during announcement (job <id> stays queued)` | warn | The Agent dropped during the 5-10 s announcement countdown, after the tick-gate above already passed. Same no-retry outcome as the tick-gate case. |
@@ -2083,7 +2103,7 @@ the log lines both produce.
 ### What moved, and what did not
 
 **The room screen moved.** It is now a route on this service, fed by the same
-`WS /display` feed §9 already documents, themed by whichever event is active.
+`WS /display` feed §9 already documents, themed by the event the screen names in `?event=` (multi-event, §15).
 One process, one deploy, one log, one database holding config, photos and the
 queue — no second source of truth to drift.
 
@@ -2188,14 +2208,17 @@ nothing the browser claims about the name or the content type is read. Only
 PNG, JPEG, GIF and WebP can be stored or served. An SVG will be refused, and
 that is deliberate rather than an oversight.
 
-**The Screen URL is one fixed path for every event.** The event configuration
-page shows it as a copyable string; it is `/display-screen`, identical for
-every event and every TV. Screens carry no identity (D-12) — activating a
-different event in the console is what changes what that one URL renders. If
-you ever find yourself editing a URL on a TV to change customer, something has
-gone wrong: that is exactly the chore this phase exists to remove.
+**The Screen URL names its event (multi-event).** The event configuration
+page shows it as a copyable string: `/display-screen?event=<eventId>` (and
+`&view=slides`, §13). Each TV follows one event; with several events running
+side by side there is no single URL that could be right for all of them. See
+§15 for the chooser page and the refusal code.
 
-### Switching the active event while guests are queued (D-02)
+### Switching the active event while guests are queued (D-02) — removed by multi-event
+
+**Historical.** There is no active event any more and no activate route; events
+are opened and closed independently (§15). The text below describes the old
+behaviour.
 
 Exactly one event is active at a time. Activating a second one **replaces** the
 pointer rather than adding to it.
@@ -2246,7 +2269,7 @@ wedding.
 
 ### Agent configuration, and one step back (D-16, D-18)
 
-`GET /cms/agent` configures the booth Agent remotely. **Four fields are
+`GET /cms/booths/:boothId/agent` configures one booth's Agent remotely (multi-event: `agent_config` is one row per booth; `GET /cms/agent` is gone). It is reached from the booth's card on `GET /cms/booths`. **Four fields are
 editable** — `logLevel`, `autoOpenDisplay`, `dslrBoothApiPort`,
 `dslrBoothPassword` — and **four are shown read-only**:
 `extensionServiceWsUrl`, `extensionServiceWsToken`, `triggerServerPort` and
@@ -2267,7 +2290,7 @@ console says so. The values are stored here and the Agent will pull them on its
 next connect. Nothing is lost and nothing needs re-doing.
 
 **"It broke right after I saved."** That is what the restore button is for.
-`POST /cms/api/agent/restore` puts back the configuration that was in place
+`POST /cms/api/booths/:boothId/agent/restore` puts back the configuration that was in place
 before your last save, in one step, and sends the Agent a reload. Two things
 about it that will otherwise surprise you at 8pm:
 
@@ -2426,16 +2449,16 @@ was grep-verified against `src/` before this section was written.
 |---|---|---|
 | `Created event <id> ("<name>")` | info | A new event was added to the library. |
 | `Saved configuration for event <id>` | info | An event's branding was updated. Field values are not logged. |
-| `Active-event switch to <id> needs confirmation — <n> guests still waiting` | info | The first, unconfirmed attempt at a mid-queue switch (D-02). Not an error; the operator was asked. |
-| `Activated event <id> with <n> guests still waiting` | info | The switch happened. `<n>` is `0` for an ordinary between-events switch, which is what makes a non-zero value worth noticing here. |
-| `Deleted event <id> and <n> photo history rows` | info | An event was deleted. When it was the active one, the line continues ` — it was the active event, screens return to the shipped defaults`, which is also the explanation for every TV in the room changing appearance at that moment. |
+| `Linked event <id> to ets event code <code>` | info | The event's `ets_event_code` was set (`(none)` = unlinked). Multi-event, §15. |
+| `Opened event <id>` / `Closed event <id>` | info | Intake and calling for that event started or stopped (§15). |
+| `Deleted event <id> and <n> photo history rows (files removed: <r>, not removed: <f>)` | info | An event was deleted. |
 | `Cleared photo history for event <id> — <n> rows deleted by a confirmed operator action` | info | The **only** operator-invoked deletion of photo history. This is the audit trail for an irreversible act; it deliberately carries no guest name and not even the event's name, which is operator-authored free text that may carry a couple's names. |
 
 **Photo history written from a capture** (both from the queue, both `warn`):
 
 | Log line | Level | Meaning |
 |---|---|---|
-| `Print upload for <jobId> resolved but no active event — photo not recorded to history` | warn | A real capture completed and the guest was still sent their photo, but no event was active so there was nowhere to file it. **Seeing this during an event means nobody activated one** — the room screen will also be showing shipped defaults rather than the customer's branding. |
+| `Print upload for <jobId> resolved but no active event — photo not recorded to history` | warn | A real capture completed and the guest was still sent their photo, but no event was active so there was nowhere to file it. Since multi-event every booth queue belongs to one event, so seeing this means a photo resolved for a job outside any booth's event — look up the job's `event_id`. |
 | `Print upload for <jobId> could not be recorded to photo history: <reason>` | warn | The history write itself failed — a locked database, a full disk. Delivery to the guest is deliberately **not** on this path and proceeded anyway; history is the less important of the two and fails alone. |
 
 **Agent configuration:**
@@ -2499,9 +2522,11 @@ path.
 | `GET /uploads/:filename` | union of the display and CMS allow-lists | Uploaded branding assets, typed from their bytes. No session — a TV has no session and cannot get one. |
 | `GET`/`POST /cms/login`, `POST /cms/logout` | CMS IP allow-list | Session lifecycle. |
 | `GET /cms/`, `GET /cms/events`, `GET /cms/events/new`, `GET /cms/events/:id` | IP + session | The event library and its forms. |
-| `POST /cms/api/events`, `POST /cms/api/events/:id`, `POST /cms/api/events/:id/activate`, `POST /cms/api/events/:id/delete` | IP + session | Event mutations. Activate and delete are confirmed server-side. |
+| `POST /cms/api/events`, `POST /cms/api/events/:id`, `POST /cms/api/events/:id/ets-code`, `POST /cms/api/events/:id/open`, `POST /cms/api/events/:id/close`, `POST /cms/api/events/:id/delete` | IP + session | Event mutations. Open, close and delete are confirmed server-side (`GET /cms/events/:id/open`, `/close`, `/delete` render the confirmation). `activate` is gone (multi-event, §15). |
 | `POST /cms/api/assets` | IP + session | Image upload. |
-| `GET /cms/agent`, `POST /cms/api/agent`, `POST /cms/api/agent/restore`, `POST /cms/api/agent/test` | IP + session | Agent configuration, one step back, and a liveness read. |
+| `GET /cms/booths`, `POST /cms/api/booths`, `POST /cms/api/booths/:boothId/rotate`, `POST /cms/api/booths/:boothId/attach` | IP + session | Booths: list, create (code shown once), rotate the code, attach to / detach from an event (§15). |
+| `GET /cms/booths/:boothId/release`, `POST /cms/api/booths/:boothId/release` | IP + session | "Kết thúc khách này" for that booth (§14). Replaces `/cms/booth`. |
+| `GET /cms/booths/:boothId/agent`, `POST /cms/api/booths/:boothId/agent`, `POST /cms/api/booths/:boothId/agent/restore`, `POST /cms/api/booths/:boothId/agent/test` | IP + session | One booth's Agent configuration, one step back, and a liveness read. Replaces `/cms/agent`. |
 | `GET /cms/photos`, `GET /cms/photos/clear`, `POST /cms/api/photos/clear` | IP + session | Photo history and its one deletion path. |
 
 ## 13. The slides-only screen, and the two display toggles (Phase 9)
@@ -2516,16 +2541,15 @@ TYPE.
 
 | URL | Renders |
 |---|---|
-| `GET /display-screen` | The default layout — stage, slideshow/hero and the up-next queue sidebar. Unchanged by this phase, byte for byte, and pinned by a regression test. |
-| `GET /display-screen?view=slides` | The slides-only layout — the same photo surface at full width, with no queue column and no queue metadata anywhere in the page. |
+| `GET /display-screen?event=<eventId>` | The default layout — stage, slideshow/hero and the up-next queue sidebar. Unchanged by this phase, byte for byte, and pinned by a regression test. |
+| `GET /display-screen?event=<eventId>&view=slides` | The slides-only layout — the same photo surface at full width, with no queue column and no queue metadata anywhere in the page. |
 
 Both are gated by the same `DISPLAY_IP_WHITELIST` (§3), both are fed by the
-same `WS /display` feed (§9), and both always render whichever event is
-currently active (D-12 — see §12). There is still no per-screen identity: a
-TV is pointed at one of these two URLs by typing it, once, and stays there.
-Nothing is registered anywhere, and there is no CMS listing of "screens" —
-re-pointing a TV means retyping its URL, and changing what every TV shows is
-still a CMS action (activating a different event), exactly as before.
+same `WS /display` feed (§9), and both render the event named in `?event=`
+(multi-event, §15; before it, whichever event was active). A TV is pointed at
+one of these URLs by typing it, once, and stays there. Nothing is registered
+anywhere, and there is no CMS listing of "screens" — re-pointing a TV to
+another event means changing its `?event=`.
 
 **An unrecognized `?view=` value falls back to the default layout, never an
 error.** `?view=queue`, an empty value, wrong case, a trailing space, and a
@@ -2551,7 +2575,7 @@ on the same `/cms/events/:id` form every other CMS-01 field lives on:
 
 **Both toggles are event configuration, not view configuration.** They
 change what BOTH `/display-screen` and `/display-screen?view=slides` render
-for the currently active event — there is no way to turn a toggle on for one
+for that event — there is no way to turn a toggle on for one
 screen type and off for the other, by design (D9-04): a TV showing the
 slides-only view and a TV showing the default view are always looking at the
 same event's same choices.
@@ -2567,7 +2591,7 @@ The queue, the booth state machine, the Agent, and `NOTIFY_WEBHOOK_URL` are
 untouched by this phase (same posture as §12's "what moved, and what did
 not"). The booth kiosk popup at the Agent is not retired by any code in this
 service — it is turned off with the Agent's own `autoOpenDisplay` setting
-(`AUTO_OPEN_DISPLAY=false` in the booth `.env`, or live from `/cms/agent`),
+(`AUTO_OPEN_DISPLAY=false` in the booth `.env`, or live from `/cms/booths/:boothId/agent`),
 because the room screen this section documents already serves the purpose
 the popup used to.
 
@@ -2682,8 +2706,7 @@ raise `LOG_LEVEL` (§11) to see any of them.
 
 ### The operator control — "Kết thúc khách này" (D11-08)
 
-**Where:** `GET /cms/booth` — a link labeled "Kết thúc khách này" on the CMS
-event dashboard (§12). Behind the same `CMS_IP_WHITELIST` and session cookie
+**Where:** `GET /cms/booths/:boothId/release` — a link labeled "Kết thúc khách này" on that booth's card on `GET /cms/booths` (§15). Behind the same `CMS_IP_WHITELIST` and session cookie
 as every other CMS page; no separate auth or CSRF mechanism.
 
 **When it appears:** only when there is a guest to end — `attempt_no >= 1`
@@ -2695,8 +2718,8 @@ page shows the guest's given name and how long they have been at the booth,
 and reloads itself every 5 seconds (a plain HTML `<meta refresh>`, not a
 script) so the elapsed time stays current without any action.
 
-**What it writes:** pressing it POSTs to `POST /cms/api/booth/release` with
-the job id, which calls `releaseForOperator(jobId)` — the operator door
+**What it writes:** pressing it POSTs to `POST /cms/api/booths/:boothId/release` with
+the job id, which reaches only that booth's own queue (another booth's job id is refused as not the bound job), which calls `releaseForOperator(jobId)` — the operator door
 above, `approved_by=operator`. Two races are both refused rather than
 silently mishandled, and reported apart in the log:
 
@@ -2748,3 +2771,112 @@ its sweeper, its retry budget — §8), the display feed protocol, and
 dslrBooth back to its start screen, not just release the booth server-side)
 is not called by anything in this phase; the operator control above only
 ever changes this service's own state.
+
+## 15. Booths and events (multi-event)
+
+One server runs several events side by side, **one booth per event**. A
+guest's ticket carries its `ets_web` event (`ets_event_code`, read from the
+VIEW `07-registrations-event.sql` defines); a CMS event linked to that code
+takes the guest, and only the booth attached to that event ever calls them.
+Upgrade order: `DEPLOYMENT.md` §11b. Spec:
+`docs/superpowers/specs/2026-11-30-multi-event-design.md`.
+
+### Booths (`GET /cms/booths`)
+
+- **Create** ("Tạo booth", `POST /cms/api/booths`): the response shows the
+  booth's **connection code once**. Only its hash is stored and it is never
+  logged; reloading the page loses it, and the only recovery is a new code.
+  Type it into the Agent on that booth PC, in the connection-code field
+  ("mã kết nối", `EXTENSION_SERVICE_WS_TOKEN`), and save.
+- **Rotate** ("Đổi mã kết nối", `POST /cms/api/booths/:boothId/rotate`): a new
+  code, shown once. The Agent currently connected with the old code is
+  disconnected and cannot reconnect until the new code is typed in.
+- **Attach / detach** (`POST /cms/api/booths/:boothId/attach`, body
+  `{"eventId":"<id>"}` or `{"eventId":null}`): an event has at most one booth;
+  attaching a booth to an event that already has one is refused `409`
+  (`Sự kiện này đã có booth khác — gỡ booth kia trước.`). Detaching (or moving)
+  a booth that is BUSY lets the current session finish (or its grace window
+  run out) and dispatches nobody else; the log reads `Booth <id> left event
+  <eventId>; draining its current session`, then `Booth <id> drained; queue
+  for event <eventId> stopped`.
+- The card shows online/offline, booth state, queue length and a
+  configuration fault, plus the per-booth "Kết thúc khách này"
+  (`/cms/booths/:boothId/release`, §14) and Agent configuration
+  (`/cms/booths/:boothId/agent`, §12) pages.
+- **Booth "Booth mặc định"** (`booth_id = 'default'`) is the booth that existed
+  before the upgrade. It is created on the first start from `AGENT_WS_TOKEN`
+  (only if that is set), so the installed Agent keeps connecting with its
+  current code, and it adopts the old active event. Changing `AGENT_WS_TOKEN`
+  later does not revoke its code — rotate it here (§7).
+
+### Events: link, open, close
+
+- **Link** the event to its `ets_web` event code on the event page
+  (`POST /cms/api/events/:id/ets-code`; empty unlinks). One code belongs to at
+  most one CMS event.
+- **Open** (`GET /cms/events/:id/open` → confirm → `POST /cms/api/events/:id/open`):
+  the event takes guests and its booth calls them. An event with no
+  `ets_event_code` cannot be opened (`409`). The confirmation says it plainly:
+  only guests who check in **from now on** join the queue. Precisely: a job is
+  created only for a ticket ingested while the event is open **and** at or
+  after its **first** opening (`event.opened_at`, set once, never moved).
+  Tickets ingested while the event is closed, or before its first opening,
+  are stored as registrations with no job and are never given one later
+  (each ticket is processed once).
+- **Close** (`POST /cms/api/events/:id/close`): stops intake **and** calling.
+  Guests already `queued` stay queued, untouched; a session already running
+  finishes. **Reopen** continues calling them, with the cut-off unchanged.
+- **Removing waiting guests** of an event: there is no CMS button for it in
+  this version. Fail them by hand (data kept), after `npm run db:backup`, with
+  the statement under §6 "Marking a job as do not re-dispatch", scoped by
+  `event_id`:
+  `UPDATE queue_job SET status = 'failed', stall_reason = 'manual_operator_stop' WHERE status = 'queued' AND event_id = '<event-id>';`
+- **Delete** an event is refused (`409`) while it is open, has a booth
+  attached, or still has waiting or in-flight guests. Close it, detach its
+  booth and let its queue empty first.
+- An event that is open with **no booth attached** still takes guests: they
+  wait (`/status/:jobId` shows them waiting) and `/health` warns
+  `Event "<name>" is open but has no booth attached …` until a booth is attached.
+- An old job without `event_id` (before the upgrade) is never taken by any
+  booth; those still open at the upgrade were failed `pre_multi_event` (§6).
+
+### Room screens
+
+- Every TV opens `/display-screen?event=<eventId>`, or
+  `/display-screen?event=<eventId>&view=slides` for the slides-only screen
+  (§13). The event page shows both URLs. **Every TV pointed at the old bare
+  `/display-screen` must be re-pointed after the upgrade.**
+- Without `event`, the page lists the open events by name to pick from (no
+  guest data) and keeps `view=slides`/`safe` on the links.
+- `WS /display` closes with code `4404` (`unknown event`) when `event` is
+  missing or names no CMS event. An event with no booth attached gets its own
+  idle screen (its branding, no queue), never another event's.
+  `DISPLAY_IP_WHITELIST` still gates both.
+
+### `/health` per booth
+
+`GET /health` adds:
+
+- `booths`: one entry per booth — `boothId`, `name`, `eventId`, `agentOnline`,
+  `boothState`, `queued`, and `fault` (a fixed label, `wrong Local API password`
+  or `Local API unreachable`) when its queue is held on a dslrBooth fault. The
+  top-level `boothState`/`agentOnline` are booth `default`'s.
+- `warnings` (page, `degraded`): a booth serving an open event whose Agent is
+  offline; a booth fault; an open event with no booth; and
+  `Database ingestion is stopped: the registrations VIEW lacks the columns this version reads …`
+  when the VIEW is still the old 6-column one (run `07-registrations-event.sql`).
+- `notices` (never `degraded`, not read by `healthAlert.sh`): tickets checked in
+  over the last 24 h that got no job because their `ets_web` event code is not
+  linked to any CMS event (or they carry none). Usually a forgotten link.
+
+### Log lines
+
+| Log line | Level | Meaning |
+|---|---|---|
+| `Created booth <id>` / `Rotated the connect code of booth <id>` | info | The code itself is never logged. |
+| `Booth <id> attached to event <eventId>` / `Booth <id> detached` | info | CMS attach/detach. |
+| `Booth <id> runs the queue of event <eventId>` | info | That booth's queue started (at boot, on attach, or after a drain). |
+| `Linked event <id> to ets event code <code>`, `Opened event <id>`, `Closed event <id>` | info | Event link and open state. |
+| `AGENT_WS_TOKEN changed but booth 'default' still uses its first token; rotate it in CMS → Booth` | warn | Boot: `.env` drifted from booth `default`'s code; the `.env` value does not open it. |
+| `Multi-event upgrade: failed <n> open job(s) with stall_reason pre_multi_event` | warn | Once, at the first start after the upgrade. |
+| `Registration <id> from <ip> stored with no job: event_code is missing or not an open linked event` | warn | Webhook intake (§1) with no matching open event. |

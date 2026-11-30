@@ -27,6 +27,7 @@ See: .planning/PROJECT.md (updated 2026-10-02)
 
 **Core value:** Mỗi khách đăng ký đều được phục vụ đúng thứ tự, không bỏ lỡ đăng ký nào, và nhận được ảnh kết quả tự động.
 **Current focus:** Phase 15 — Photo Pipeline Integrity
+**Nhiều sự kiện (2026-11-30):** tính năng một máy chủ nhiều sự kiện, mỗi sự kiện một booth, trên nhánh `feat/multi-event` — spec `docs/superpowers/specs/2026-11-30-multi-event-design.md`, plan `docs/superpowers/plans/2026-11-30-multi-event.md`; nâng cấp theo `DEPLOYMENT.md` §11b.
 
 ## Milestone v1.1 — roadmap created (2026-10-02)
 
