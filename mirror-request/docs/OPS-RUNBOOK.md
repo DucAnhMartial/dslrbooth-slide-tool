@@ -2779,12 +2779,14 @@ One server runs several events side by side, **one booth per event**. A
 guest's ticket carries its `ets_web` event (`ets_event_code`, read from the
 VIEW `07-registrations-event.sql` defines); a CMS event linked to that code
 takes the guest, and only the booth attached to that event ever calls them.
-The event page links the code by **picking** the ets event from a list read
-from VIEW `photobooth.ets_events` (`docs/migrations/08-ets-events.sql`), never
-by typing it: `POST /cms/api/events/:id/ets-code` refuses a code ets does not
-have (`422`) and refuses to link anything while that list is unreadable
-(`503`, the page says so and the log reads `ets event list unreadable: …`).
-Unlinking (`null`) always works.
+A CMS event **is** an ets event: "+ Thêm sự kiện từ ETS" (`GET /cms/events/new`)
+lists VIEW `photobooth.ets_events` (`docs/migrations/08-ets-events.sql`) and
+`POST /cms/api/events` with `{"etsEventCode":"<code>"}` creates the event,
+named after ets and already linked, in one step. Refusals: unknown code `422`,
+an ets event already added `409`, list unreadable `503` (the page says so; log
+`ets event list unreadable: …`). The event page shows its ets event read-only;
+a wrong pick is fixed by deleting and re-adding. An older event with no ets
+event shows "Chưa gắn ETS — xoá đi" and cannot be opened.
 Upgrade order: `DEPLOYMENT.md` §11b. Spec:
 `docs/superpowers/specs/2026-11-30-multi-event-design.md`.
 
