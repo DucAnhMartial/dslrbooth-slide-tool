@@ -327,8 +327,25 @@ function failNotificationsWithoutPhotoUrl(db: Database.Database): void {
  * 20 back on a failure in the last.
  *
  * Additive-only (D-09): no DROP, no table recreate, no UPDATE except the
- * backfills that were already here.
+ * backfills that were already here — with one deliberate exception, the
+ * multi-event steps (25-27), which rekey booth_state/agent_config by booth_id
+ * and fail the jobs left open at that upgrade (no row is deleted).
  */
+// Shared by bootstrap() (fresh store) and the booth_id recreate steps (upgrade),
+// so both paths produce the same table.
+const BOOTH_STATE_COLUMNS = `
+        booth_id       TEXT PRIMARY KEY,
+        state          TEXT NOT NULL DEFAULT 'IDLE',
+        updated_at     TEXT NOT NULL DEFAULT 'now',
+        current_job_id TEXT,
+        attempt_open   INTEGER NOT NULL DEFAULT 0,
+        attempt_no     INTEGER NOT NULL DEFAULT 0`;
+const AGENT_CONFIG_COLUMNS = `
+        booth_id      TEXT PRIMARY KEY,
+        current_json  TEXT NOT NULL,
+        previous_json TEXT,
+        updated_at    TEXT NOT NULL DEFAULT 'now'`;
+
 export const MIGRATIONS: ReadonlyArray<{ version: number; name: string; up: (db: Database.Database) => void }> = [
   {
     version: 1,
@@ -623,10 +640,103 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; name: string; up: (db:
       }
     },
   },
+  // Multi-event (spec 2026-11-30 §5.2-5.4, §6). The unique index on
+  // ets_event_code and the queue_job event index live in createIndexes().
+  {
+    version: 21,
+    name: 'event.ets_event_code',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'ets_event_code')) {
+        db.exec('ALTER TABLE event ADD COLUMN ets_event_code TEXT');
+      }
+    },
+  },
+  {
+    version: 22,
+    name: 'event.opened_at',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'opened_at')) {
+        db.exec('ALTER TABLE event ADD COLUMN opened_at INTEGER');
+      }
+    },
+  },
+  {
+    version: 23,
+    name: 'event.is_open',
+    up: (db) => {
+      const eventColumns = db.prepare("PRAGMA table_info('event')").all() as Array<{ name: string }>;
+      if (!eventColumns.some((c) => c.name === 'is_open')) {
+        db.exec('ALTER TABLE event ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0');
+      }
+    },
+  },
+  {
+    version: 24,
+    name: 'queue_job.event_id',
+    up: (db) => {
+      const jobColumns = db.prepare('PRAGMA table_info(queue_job)').all() as Array<{ name: string }>;
+      if (!jobColumns.some((c) => c.name === 'event_id')) {
+        db.exec('ALTER TABLE queue_job ADD COLUMN event_id TEXT');
+      }
+    },
+  },
+  {
+    // The first table recreate in this list, on purpose: a primary key cannot
+    // be changed by ALTER. The single old row (id = 1) becomes booth 'default'.
+    // Runs inside migrate()'s per-step transaction, so a crash leaves either
+    // the old table or the new one, never neither.
+    version: 25,
+    name: 'booth_state.booth_id',
+    up: (db) => {
+      const cols = db.prepare('PRAGMA table_info(booth_state)').all() as Array<{ name: string }>;
+      if (cols.some((c) => c.name === 'booth_id')) return;
+      db.exec(`
+        CREATE TABLE booth_state_new (${BOOTH_STATE_COLUMNS});
+        INSERT INTO booth_state_new (booth_id, state, updated_at, current_job_id, attempt_open, attempt_no)
+          SELECT 'default', state, updated_at, current_job_id, attempt_open, attempt_no FROM booth_state WHERE id = 1;
+        DROP TABLE booth_state;
+        ALTER TABLE booth_state_new RENAME TO booth_state;
+      `);
+    },
+  },
+  {
+    version: 26,
+    name: 'agent_config.booth_id',
+    up: (db) => {
+      const cols = db.prepare('PRAGMA table_info(agent_config)').all() as Array<{ name: string }>;
+      if (cols.some((c) => c.name === 'booth_id')) return;
+      db.exec(`
+        CREATE TABLE agent_config_new (${AGENT_CONFIG_COLUMNS});
+        INSERT INTO agent_config_new (booth_id, current_json, previous_json, updated_at)
+          SELECT 'default', current_json, previous_json, updated_at FROM agent_config WHERE id = 1;
+        DROP TABLE agent_config;
+        ALTER TABLE agent_config_new RENAME TO agent_config;
+      `);
+    },
+  },
+  {
+    // §6: a job still open at the upgrade belongs to no event, so no booth
+    // would ever take it. Fail it (never delete). Versioned, so it runs once,
+    // in the constructor, before this process can enqueue anything: on a fresh
+    // store it finds nothing.
+    version: 27,
+    name: 'multi_event.close_open_jobs',
+    up: (db) => {
+      const { changes } = db.prepare(
+        `UPDATE queue_job SET status = 'failed', stall_reason = 'pre_multi_event'
+         WHERE event_id IS NULL AND status IN ('queued','dispatched','in_progress')`
+      ).run();
+      if (changes > 0) logger.warn(`Multi-event upgrade: failed ${changes} open job(s) with stall_reason pre_multi_event`);
+    },
+  },
 ];
 
 export class LocalStore {
   private db: Database.Database;
+  // The booth whose booth_state/agent_config row this store reads and writes.
+  private readonly boothId: string = 'default';
 
   constructor(dbPath?: string) {
     const resolved = path.resolve(dbPath ?? CONFIG.LOCAL_STORE_PATH);
@@ -712,10 +822,19 @@ export class LocalStore {
       dueAt INTEGER,
       updatedAt TEXT NOT NULL DEFAULT 'now'
     );
-    CREATE TABLE IF NOT EXISTS booth_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        state TEXT NOT NULL DEFAULT 'IDLE',
-        updated_at TEXT NOT NULL DEFAULT 'now'
+    -- One row per booth (multi-event). An older file still holds the
+    -- single-row id = 1 shape here; MIGRATIONS 25 rekeys it to 'default'.
+    CREATE TABLE IF NOT EXISTS booth_state (${BOOTH_STATE_COLUMNS}
+      );
+      -- A booth is one Agent install. token_hash only: the connect code is
+      -- shown once and never stored. event_id UNIQUE = one booth per event.
+      CREATE TABLE IF NOT EXISTS booth (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        token_hash   TEXT NOT NULL UNIQUE,
+        event_id     TEXT UNIQUE,
+        created_at   INTEGER NOT NULL,
+        last_seen_at INTEGER
       );
       CREATE TABLE IF NOT EXISTS webhook_replay (
         webhook_id TEXT PRIMARY KEY,
@@ -897,7 +1016,7 @@ export class LocalStore {
         captured_at INTEGER NOT NULL
       );
       -- D-18: the Agent's remotely-editable configuration, plus ONE step of
-      -- history. Single row, booth_state's CHECK (id = 1) idiom again.
+      -- history. One row per booth.
       --
       -- Two JSON blobs rather than a column per field, deliberately: the safe
       -- field set is the Agent's contract (D-16), not this service's, and
@@ -908,11 +1027,8 @@ export class LocalStore {
       -- previous_json is one step, not a log. It is cleared by a restore, so
       -- "restore previous" can never walk backwards through a history that
       -- D-18 says does not exist.
-      CREATE TABLE IF NOT EXISTS agent_config (
-        id            INTEGER PRIMARY KEY CHECK (id = 1),
-        current_json  TEXT NOT NULL,
-        previous_json TEXT,
-        updated_at    TEXT NOT NULL DEFAULT 'now'
+      -- Keyed by booth_id since multi-event (MIGRATIONS 26 rekeys an old file).
+      CREATE TABLE IF NOT EXISTS agent_config (${AGENT_CONFIG_COLUMNS}
       );
 
       -- schema_version — STO-04 (audit 8.7). Before this table nobody could
@@ -1018,6 +1134,15 @@ export class LocalStore {
       -- event" condition in the header above does not hold for it.
       CREATE INDEX IF NOT EXISTS idx_queue_job_status_completed_at
         ON queue_job (status, completed_at) WHERE status = 'completed';
+
+      -- Multi-event: a booth-scoped queue read is WHERE event_id = ? AND
+      -- status = 'queued' ORDER BY queued_at.
+      CREATE INDEX IF NOT EXISTS idx_queue_job_event_status_queued_at
+        ON queue_job (event_id, status, queued_at);
+
+      -- One CMS event per ets_web event code; NULL (not linked) may repeat.
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_event_ets_event_code
+        ON event (ets_event_code) WHERE ets_event_code IS NOT NULL;
     `);
   }
 
@@ -1027,7 +1152,8 @@ export class LocalStore {
    *
    * Additive-only migrations. This database file carries live operational
    * data that D-14 says only the operator may delete, so migrations here
-   * must never drop or recreate a table — only add columns and backfill.
+   * must never drop or recreate a table — only add columns and backfill
+   * (the multi-event rekey steps are the one exception; see MIGRATIONS).
    *
    * The version list is an ADDITION to the `PRAGMA table_info` guards inside
    * each up(), not a replacement for them.
@@ -1597,7 +1723,7 @@ export class LocalStore {
 
   // booth state machine
   getBoothState(): BoothState {
-    const row = this.db.prepare("SELECT state FROM booth_state WHERE id = 1").get() as { state: string } | undefined;
+    const row = this.db.prepare("SELECT state FROM booth_state WHERE booth_id = ?").get(this.boothId) as { state: string } | undefined;
     return (row?.state ?? 'IDLE') as BoothState;
   }
 
@@ -1612,11 +1738,11 @@ export class LocalStore {
   setBoothState(state: BoothState): void {
     // Its only production caller is beginAnnouncement()'s 'ANNOUNCING'
     // write, when no job owns the booth yet — current_job_id stays NULL.
-    this.db.prepare("INSERT OR REPLACE INTO booth_state (id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (1, ?, ?, NULL, 0, 0)").run(state, new Date().toISOString());
+    this.db.prepare("INSERT OR REPLACE INTO booth_state (booth_id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (?, ?, ?, NULL, 0, 0)").run(this.boothId, state, new Date().toISOString());
   }
 
   setBoothBusy(jobId: string | null = null): void {
-    this.db.prepare("INSERT OR REPLACE INTO booth_state (id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (1, 'BUSY', ?, ?, 0, 0)").run(new Date().toISOString(), jobId);
+    this.db.prepare("INSERT OR REPLACE INTO booth_state (booth_id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (?, 'BUSY', ?, ?, 0, 0)").run(this.boothId, new Date().toISOString(), jobId);
   }
 
   // The explicit NULL here IS D-06's "cleared when the booth is released"
@@ -1627,15 +1753,15 @@ export class LocalStore {
   // attempt_open/attempt_no reset to 0 for the same reason: whoever holds the
   // booth next starts their own attempt count at zero.
   setBoothIdle(): void {
-    this.db.prepare("INSERT OR REPLACE INTO booth_state (id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (1, 'IDLE', ?, NULL, 0, 0)").run(new Date().toISOString());
+    this.db.prepare("INSERT OR REPLACE INTO booth_state (booth_id, state, updated_at, current_job_id, attempt_open, attempt_no) VALUES (?, 'IDLE', ?, NULL, 0, 0)").run(this.boothId, new Date().toISOString());
   }
 
   // D11-01 (phase 11): the persisted attempt flag and counter, read together
   // so a caller never has to reconcile two separate queries. Both live in
-  // booth_state, id = 1, the same single-row table current_job_id already
+  // booth_state, this booth's row, the same row current_job_id already
   // uses.
   getBoothAttempt(): { attemptOpen: boolean; attemptNo: number } {
-    const row = this.db.prepare('SELECT attempt_open, attempt_no FROM booth_state WHERE id = 1').get() as
+    const row = this.db.prepare('SELECT attempt_open, attempt_no FROM booth_state WHERE booth_id = ?').get(this.boothId) as
       | { attempt_open: number; attempt_no: number }
       | undefined;
     return { attemptOpen: Boolean(row?.attempt_open ?? 0), attemptNo: row?.attempt_no ?? 0 };
@@ -1648,7 +1774,7 @@ export class LocalStore {
   // session_start ack (attempt 1) and once per retake (sessionAckedFromEvent,
   // D11-01/D11-06).
   openBoothAttempt(): { attemptOpen: boolean; attemptNo: number } {
-    this.db.prepare('UPDATE booth_state SET attempt_open = 1, attempt_no = attempt_no + 1 WHERE id = 1').run();
+    this.db.prepare('UPDATE booth_state SET attempt_open = 1, attempt_no = attempt_no + 1 WHERE booth_id = ?').run(this.boothId);
     return this.getBoothAttempt();
   }
 
@@ -1657,14 +1783,14 @@ export class LocalStore {
   // so a retake's session_start still finds it, and must leave the attempt
   // count intact so the eventual SESSION_SUMMARY still reports it.
   closeBoothAttempt(): void {
-    this.db.prepare('UPDATE booth_state SET attempt_open = 0 WHERE id = 1').run();
+    this.db.prepare('UPDATE booth_state SET attempt_open = 0 WHERE booth_id = ?').run(this.boothId);
   }
 
   // D-06: the server-held attribution source of truth. A NULL column and a
   // missing row are deliberately indistinguishable to the caller — both mean
   // "no job owns the booth right now".
   getBoothCurrentJobId(): string | undefined {
-    const row = this.db.prepare('SELECT current_job_id FROM booth_state WHERE id = 1').get() as
+    const row = this.db.prepare('SELECT current_job_id FROM booth_state WHERE booth_id = ?').get(this.boothId) as
       | { current_job_id: string | null }
       | undefined;
     return row?.current_job_id ?? undefined;
@@ -1673,11 +1799,11 @@ export class LocalStore {
   // Re-affirms the booth->job binding at ack (D-06), independent of
   // setBoothBusy()'s own write at dispatch time.
   setBoothCurrentJob(jobId: string | null): void {
-    this.db.prepare('UPDATE booth_state SET current_job_id = ?, updated_at = ? WHERE id = 1').run(jobId, new Date().toISOString());
+    this.db.prepare('UPDATE booth_state SET current_job_id = ?, updated_at = ? WHERE booth_id = ?').run(jobId, new Date().toISOString(), this.boothId);
   }
 
   getBoothStateDetailed(): { state: BoothState; updated_at: string } {
-    const row = this.db.prepare("SELECT state, updated_at FROM booth_state WHERE id = 1").get() as { state: string; updated_at: string } | undefined;
+    const row = this.db.prepare("SELECT state, updated_at FROM booth_state WHERE booth_id = ?").get(this.boothId) as { state: string; updated_at: string } | undefined;
     if (!row) return { state: 'IDLE', updated_at: new Date().toISOString() };
     return { state: row.state as BoothState, updated_at: row.updated_at };
   }
@@ -2774,14 +2900,14 @@ export class LocalStore {
    * apart.
    */
   hasAgentConfigRow(): boolean {
-    const row = this.db.prepare('SELECT 1 AS present FROM agent_config WHERE id = 1').get() as
+    const row = this.db.prepare('SELECT 1 AS present FROM agent_config WHERE booth_id = ?').get(this.boothId) as
       | { present: number }
       | undefined;
     return row !== undefined;
   }
 
   getAgentConfig(): Record<string, unknown> | undefined {
-    const row = this.db.prepare('SELECT current_json FROM agent_config WHERE id = 1').get() as
+    const row = this.db.prepare('SELECT current_json FROM agent_config WHERE booth_id = ?').get(this.boothId) as
       | { current_json: string }
       | undefined;
     if (!row) return undefined;
@@ -2807,13 +2933,13 @@ export class LocalStore {
    */
   saveAgentConfig(next: Record<string, unknown>): void {
     this.db.prepare(
-      `INSERT INTO agent_config (id, current_json, previous_json, updated_at)
-       VALUES (1, ?, NULL, ?)
-       ON CONFLICT(id) DO UPDATE SET
+      `INSERT INTO agent_config (booth_id, current_json, previous_json, updated_at)
+       VALUES (?, ?, NULL, ?)
+       ON CONFLICT(booth_id) DO UPDATE SET
          previous_json = agent_config.current_json,
          current_json  = excluded.current_json,
          updated_at    = excluded.updated_at`
-    ).run(JSON.stringify(next), new Date().toISOString());
+    ).run(this.boothId, JSON.stringify(next), new Date().toISOString());
   }
 
   /**
@@ -2827,7 +2953,7 @@ export class LocalStore {
    * it had.
    */
   restorePreviousAgentConfig(): Record<string, unknown> | undefined {
-    const row = this.db.prepare('SELECT previous_json FROM agent_config WHERE id = 1').get() as
+    const row = this.db.prepare('SELECT previous_json FROM agent_config WHERE booth_id = ?').get(this.boothId) as
       | { previous_json: string | null }
       | undefined;
     if (!row?.previous_json) return undefined;
@@ -2850,8 +2976,8 @@ export class LocalStore {
     }
 
     this.db.prepare(
-      `UPDATE agent_config SET current_json = ?, previous_json = NULL, updated_at = ? WHERE id = 1`
-    ).run(restored, new Date().toISOString());
+      `UPDATE agent_config SET current_json = ?, previous_json = NULL, updated_at = ? WHERE booth_id = ?`
+    ).run(restored, new Date().toISOString(), this.boothId);
 
     return parsed;
   }

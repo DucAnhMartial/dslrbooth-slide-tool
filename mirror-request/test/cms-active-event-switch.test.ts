@@ -94,7 +94,7 @@ function dumpTables(store: LocalStore): { queue: unknown[]; booth: unknown[] } {
   try {
     return {
       queue: db.prepare('SELECT * FROM queue_job ORDER BY id').all(),
-      booth: db.prepare('SELECT * FROM booth_state ORDER BY id').all(),
+      booth: db.prepare('SELECT * FROM booth_state ORDER BY booth_id').all(),
     };
   } finally {
     db.close();

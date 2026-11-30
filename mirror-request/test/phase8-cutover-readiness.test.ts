@@ -131,7 +131,7 @@ const PRE_PHASE_8_QUEUE_JOB_SQL = `CREATE TABLE queue_job (
         ack_error_message TEXT,
         stall_reason TEXT,
         retries INTEGER NOT NULL DEFAULT 0
-      )`;
+      , event_id TEXT)`; // event_id: the multi-event migration (2026-11-30), not Phase 8
 
 // `current_job_id` is NOT a Phase 8 column. It is added by an `ALTER TABLE` in
 // `migrate()` that predates this phase — the same four ALTERs exist verbatim at
@@ -157,11 +157,16 @@ const PRE_PHASE_8_QUEUE_JOB_SQL = `CREATE TABLE queue_job (
 // claim false. What would make it false is an UNEXPECTED column appearing here
 // that this file does not already know about and name, which is exactly what
 // the character-for-character comparison below still catches.
+// The multi-event migration (2026-11-30) rekeyed booth_state by booth_id; a
+// fresh store now creates that shape directly, with the same five data columns.
 const CURRENT_BOOTH_STATE_SQL = `CREATE TABLE booth_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        state TEXT NOT NULL DEFAULT 'IDLE',
-        updated_at TEXT NOT NULL DEFAULT 'now'
-      , current_job_id TEXT, attempt_open INTEGER NOT NULL DEFAULT 0, attempt_no INTEGER NOT NULL DEFAULT 0)`;
+        booth_id       TEXT PRIMARY KEY,
+        state          TEXT NOT NULL DEFAULT 'IDLE',
+        updated_at     TEXT NOT NULL DEFAULT 'now',
+        current_job_id TEXT,
+        attempt_open   INTEGER NOT NULL DEFAULT 0,
+        attempt_no     INTEGER NOT NULL DEFAULT 0
+      )`;
 
 // --- the one service under test -------------------------------------------
 

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LocalStore } from '../src/state/localStore';
+import { LocalStore, MIGRATIONS } from '../src/state/localStore';
 import { installLoopbackOnlyFetch, type LoopbackOnlyFetch } from './helpers/loopbackOnlyFetch';
 
 // ---------------------------------------------------------------------------
@@ -232,10 +232,10 @@ describe('OBS-01/OBS-02 store half — four windowed reconciliation reads', () =
     expect(
       (rdb.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'idx_queue_job_status_completed_at'").get() as { n: number }).n,
     ).toBe(1);
-    // D-04: this phase adds no column, so the migration list ends where it did.
+    // D-04: this phase adds no column, so the migration list is exactly MIGRATIONS (no extra row).
     expect((rdb.prepare('SELECT MAX(version) AS v, COUNT(*) AS n FROM schema_version').get() as { v: number; n: number })).toEqual({
-      v: 20,
-      n: 20,
+      v: MIGRATIONS.length,
+      n: MIGRATIONS.length,
     });
     // ...and pending_print got no second index.
     const ppIdx = rdb.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pending_print' AND name LIKE 'idx_%'").all();
