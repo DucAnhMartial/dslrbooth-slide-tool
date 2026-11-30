@@ -694,7 +694,7 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
 4. **Backup ra khỏi đĩa này** (D9): trỏ `BACKUP_DEST_DIR` sang đĩa/host khác (hoặc rsync sau mỗi
    `BACKUP_OK`), thêm một bản mỗi ngày giữ 14 ngày, và rsync cả `PHOTO_STORE_DIR` (ảnh không nằm trong DB backup).
 5. **Job cũ bị cổng sự kiện giữ** (136 job tháng 10, hoặc khách còn chờ khi chuyển sang sự kiện khác):
-   `/health` báo `N queued job(s) predate the active event`. Họ không bao giờ được gọi. Để đóng họ
+   `/health` báo `N queued job(s) predate the latest event activation`. Họ không bao giờ được gọi. Để đóng họ
    lại mà **giữ nguyên dữ liệu**, sau khi `npm run db:backup` thành công:
    ```bash
    sqlite3 data/extension-service.sqlite <<'SQL'
@@ -704,13 +704,13 @@ quyền). Làm theo thứ tự, **backup trước mọi bước ghi DB**.
        SELECT q.registration_id FROM queue_job q LEFT JOIN registration r ON r.id = q.registration_id
        WHERE q.status = 'queued' AND (r.received_at IS NULL OR r.received_at <
          (SELECT CAST((julianday(updated_at) - 2440587.5) * 86400000 AS INTEGER)
-          FROM active_event WHERE id = 1 AND event_id IS NOT NULL)));
+          FROM active_event WHERE id = 1)));
    SELECT changes();
    SQL
    ```
    Câu lệnh chọn đúng tập mà cổng đang giữ (đã chạy thử trên store tạm), không xoá dòng nào;
-   `changes()` phải bằng con số `/health` báo. Chạy khi **đã có sự kiện đang phát** — không có sự kiện
-   thì câu lệnh không chạm dòng nào.
+   `changes()` phải bằng con số `/health` báo. Chạy khi **đã từng kích hoạt một sự kiện** (kể cả khi
+   sự kiện đó đã bị xoá: cổng giữ mốc cắt, audit N2) — chưa kích hoạt lần nào thì câu lệnh không chạm dòng nào.
 6. **Sàn của lần đối soát 24 h** (D4): store seed trước khi có khoá `registrations_floor` thì
    không có sàn. Không cần làm tay: lần start đầu sau khi deploy, poller tự đặt
    `registrations_floor` = con trỏ hiện tại, nên lần đối soát đầu **không** nạp lại 24 h lịch sử
