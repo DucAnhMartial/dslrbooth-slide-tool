@@ -60,7 +60,7 @@ describe('schema_version and the migration list (STO-04)', () => {
     const agg = db.prepare('SELECT MAX(version) AS m, COUNT(*) AS c FROM schema_version').get() as { m: number; c: number };
     db.close();
 
-    expect(MIGRATIONS.length).toBe(20);
+    expect(MIGRATIONS.length).toBe(27);
     expect(agg.m).toBe(MIGRATIONS.length);
     expect(agg.c).toBe(MIGRATIONS.length);
     expect(readVersions(dbPath).map((r) => r.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
@@ -146,7 +146,7 @@ describe('schema_version and the migration list (STO-04)', () => {
     }
   });
 
-  it('5. versions are 1..N, names are unique <table>.<column>, and each names a column that really exists', () => {
+  it('5. versions are 1..N, names are unique <table>.<column> (bar the one data step), and each names a column that really exists', () => {
     expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
     const names = MIGRATIONS.map((m) => m.name);
     expect(new Set(names).size).toBe(names.length);
@@ -156,6 +156,8 @@ describe('schema_version and the migration list (STO-04)', () => {
     const db = new Database(dbPath, { readonly: true });
     try {
       for (const name of names) {
+        // The one data-only step: it adds no column, it fails the jobs left open at the upgrade.
+        if (name === 'multi_event.close_open_jobs') continue;
         expect(name).toMatch(/^[a-z_]+\.[A-Za-z_]+$/);
         const [table, column] = name.split('.');
         const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
