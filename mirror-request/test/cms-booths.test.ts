@@ -24,12 +24,15 @@ const CMS_CFG = {
 interface FakeChannel extends AgentChannel {
   online: boolean;
   events: Array<{ type: string }>;
+  disconnects: Array<number | undefined>;
 }
 
 function fakeChannel(): FakeChannel {
   const c: FakeChannel = {
     online: true,
     events: [],
+    disconnects: [],
+    disconnect(code) { c.disconnects.push(code); },
     sendCommand: () => true,
     sendEvent(p) { c.events.push(p); return c.online; },
     isAgentOnline: () => c.online,
@@ -102,6 +105,8 @@ describe('CMS booths', () => {
     expect(rotated.body.token).not.toBe(created.body.token);
     expect(h.store.findBoothByToken(created.body.token)).toBeUndefined();
     expect(h.store.findBoothByToken(rotated.body.token)?.id).toBe(created.body.id);
+    // The Agent still connected on the old code is cut off, so it cannot hold the booth.
+    expect(h.channels.get(created.body.id)?.disconnects).toEqual([4001]);
     const again = await request(h.app).get('/cms/booths').set('Cookie', h.cookie);
     expect(again.text).not.toContain(rotated.body.token);
   });

@@ -22,6 +22,7 @@ import { createCmsEventRoutes, type CmsEventStore } from './cmsEventRoutes';
 import { createCmsAgentRoutes, type CmsAgentLink } from './cmsAgentRoutes';
 import { createCmsBoothRoutes, type CmsBoothStore } from './cmsBoothRoutes';
 import type { BoothRuntime } from '../booth/boothRuntime';
+import type { AgentChannel } from '../agent/agentServer';
 import { createCmsPhotoRoutes, type CmsPhotoStore } from './cmsPhotoRoutes';
 import { createCmsNotificationRoutes, type CmsNotificationStore } from './cmsNotificationRoutes';
 
@@ -135,7 +136,7 @@ export function safeNextTarget(raw: unknown): string {
 export function createCmsRouter(
   store: CmsEventStore & CmsBoothStore & CmsPhotoStore & CmsNotificationStore,
   cfg: CmsConfig,
-  agentServer: { channel(boothId: string): CmsAgentLink },
+  agentServer: { channel(boothId: string): CmsAgentLink & Pick<AgentChannel, 'disconnect'> },
   runtime: BoothRuntime,
   opts: { now?: () => number } = {},
 ): ReturnType<typeof Router> {

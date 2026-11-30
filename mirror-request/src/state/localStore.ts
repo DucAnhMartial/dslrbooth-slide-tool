@@ -3000,6 +3000,16 @@ export class LocalStore {
    * event is not a reason to touch a guest who is still waiting to be
    * photographed.
    */
+  /** Why the event must not be deleted yet, or null: deleting it would strand its booth and guests. */
+  eventInUse(eventId: string): 'open' | 'booth' | 'jobs' | null {
+    if (this.db.prepare('SELECT 1 FROM event WHERE id = ? AND is_open = 1').get(eventId)) return 'open';
+    if (this.db.prepare('SELECT 1 FROM booth WHERE event_id = ?').get(eventId)) return 'booth';
+    const job = this.db
+      .prepare("SELECT 1 FROM queue_job WHERE event_id = ? AND status IN ('queued','dispatched','in_progress') LIMIT 1")
+      .get(eventId);
+    return job ? 'jobs' : null;
+  }
+
   deleteEvent(id: string): { deleted: boolean; photosDeleted: number; wasActive: boolean } {
     const run = this.db.transaction((eventId: string) => {
       const wasActive = this.getActiveEventId() === eventId;

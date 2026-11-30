@@ -23,7 +23,7 @@ interface FakeChannel extends AgentChannel {
   ack: Ack | null;
   event: Ev | null;
   config: (() => Record<string, unknown> | undefined) | null;
-  disconnect: (() => void) | null;
+  onDisconnect: (() => void) | null;
 }
 
 function fakeChannel(): FakeChannel {
@@ -33,15 +33,16 @@ function fakeChannel(): FakeChannel {
     ack: null,
     event: null,
     config: null,
-    disconnect: null,
+    onDisconnect: null,
+    disconnect() { c.onDisconnect?.(); },
     sendCommand(p) { c.sent.push(p); return true; },
     sendEvent() { return true; },
     isAgentOnline() { return c.online; },
     registerAckHandler(fn) { c.ack = fn; },
     registerEventHandler(fn) { c.event = fn; },
-    registerDisconnectHandler(fn) { c.disconnect = fn; },
+    registerDisconnectHandler(fn) { c.onDisconnect = fn; },
     registerConfigRequestHandler(fn) { c.config = fn; },
-    clearHandlers() { c.ack = null; c.event = null; c.disconnect = null; },
+    clearHandlers() { c.ack = null; c.event = null; c.onDisconnect = null; },
   };
   return c;
 }
@@ -369,14 +370,14 @@ describe('BoothRuntime', () => {
     expect(ch(y).sent).toEqual([]);
     expect(status('a1')).toBe('dispatched'); // Y's recovery never swept X's guest
 
-    ch(x).disconnect?.(); // before session_start: X's own guest goes back in line
+    ch(x).onDisconnect?.(); // before session_start: X's own guest goes back in line
     expect(status('a1')).toBe('queued');
     advance(1_000);
     expect(runtime!.forEvent(ea)?.boothId).toBe(y);
     advance(11_000);
     expect(ch(y).sent.map((s) => s.jobId)).toEqual(['a1']);
 
-    ch(x).disconnect?.(); // X, now on B, dropping again never touches Y's guest
+    ch(x).onDisconnect?.(); // X, now on B, dropping again never touches Y's guest
     expect(status('a1')).toBe('dispatched');
   });
 

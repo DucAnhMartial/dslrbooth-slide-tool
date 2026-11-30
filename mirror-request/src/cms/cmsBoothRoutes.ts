@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { labelLogger } from '../logging/logger';
+import type { AgentChannel } from '../agent/agentServer';
 import type { BoothRuntime } from '../booth/boothRuntime';
 import type { LocalStore } from '../state/localStore';
 import {
@@ -52,7 +53,7 @@ export type CmsBoothStore = Pick<
 >;
 
 export interface CmsBoothAgents {
-  channel(boothId: string): { isAgentOnline(): boolean };
+  channel(boothId: string): Pick<AgentChannel, 'isAgentOnline' | 'disconnect'>;
 }
 
 const NAME_MAX = 100;
@@ -115,6 +116,9 @@ export function createCmsBoothRoutes(
       return;
     }
     const token = store.rotateBoothToken(boothId);
+    // An Agent still on the old code (possibly a leaked one) would otherwise keep the booth
+    // and, with its fresh heartbeat, lock the real Agent out.
+    agents.channel(boothId).disconnect(4001);
     log.info(`Rotated the connect code of booth ${boothId}`);
     res.status(200).json({ id: boothId, token });
   });

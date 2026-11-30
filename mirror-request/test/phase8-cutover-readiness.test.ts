@@ -405,6 +405,11 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
       .set('Cookie', sessionCookie)
       .send({ logo_url: logoUrl });
     expect(saved.status).toBe(200);
+    await request(baseUrl)
+      .post(`/cms/api/events/${eventId}/ets-code`)
+      .set('Cookie', sessionCookie)
+      .send({ etsEventCode: 'EVT1' })
+      .expect(200);
 
     const opened = await request(baseUrl)
       .post(`/cms/api/events/${eventId}/open`)

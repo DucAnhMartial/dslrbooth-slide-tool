@@ -449,6 +449,11 @@ describe('the tracer: login -> create -> open -> live screen feed', () => {
       .set('Cookie', cookie)
       .send({ name: 'Tiệc cưới A' });
     expect(created.status).toBe(201);
+    await request(app)
+      .post(`/cms/api/events/${created.body.id}/ets-code`)
+      .set('Cookie', cookie)
+      .send({ etsEventCode: 'EVT1' })
+      .expect(200);
 
     await request(app)
       .post(`/cms/api/events/${created.body.id}/open`)

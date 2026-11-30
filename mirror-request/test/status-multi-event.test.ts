@@ -29,6 +29,7 @@ function channel(id: string): AgentChannel {
     registerDisconnectHandler() {},
     registerConfigRequestHandler() {},
     clearHandlers() {},
+    disconnect() {},
   };
 }
 
