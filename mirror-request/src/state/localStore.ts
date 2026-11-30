@@ -623,6 +623,28 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; name: string; up: (db:
       }
     },
   },
+  {
+    // Multi-event §5.1: the ticket's ets_web event, read from the VIEW. Rows
+    // ingested before the new VIEW keep NULL (they cannot be re-read).
+    version: 21,
+    name: 'registration.ets_event_id',
+    up: (db) => {
+      const columns = db.prepare('PRAGMA table_info(registration)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'ets_event_id')) {
+        db.exec('ALTER TABLE registration ADD COLUMN ets_event_id INTEGER');
+      }
+    },
+  },
+  {
+    version: 22,
+    name: 'registration.ets_event_code',
+    up: (db) => {
+      const columns = db.prepare('PRAGMA table_info(registration)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'ets_event_code')) {
+        db.exec('ALTER TABLE registration ADD COLUMN ets_event_code TEXT');
+      }
+    },
+  },
 ];
 
 export class LocalStore {
@@ -1058,14 +1080,16 @@ export class LocalStore {
   // registrations
   upsertRegistration(r: Registration & { raw_payload?: string; received_at?: number }): Registration {
     const stmt = this.db.prepare(
-      `INSERT OR REPLACE INTO registration (id, name, email, phone, mode, registered_at, raw_payload, received_at)
-       VALUES (@id, @name, @email, @phone, @mode, @registered_at, @raw_payload, @received_at)`
+      `INSERT OR REPLACE INTO registration (id, name, email, phone, mode, registered_at, raw_payload, received_at, ets_event_id, ets_event_code)
+       VALUES (@id, @name, @email, @phone, @mode, @registered_at, @raw_payload, @received_at, @ets_event_id, @ets_event_code)`
     );
     stmt.run({
       id: r.id, name: r.name, email: r.email, phone: r.phone,
       mode: r.mode, registered_at: r.registered_at,
       raw_payload: r.raw_payload ?? null,
       received_at: r.received_at ?? Date.now(),
+      ets_event_id: r.ets_event_id ?? null,
+      ets_event_code: r.ets_event_code ?? null,
     });
     return r;
   }
@@ -1160,7 +1184,9 @@ export class LocalStore {
    * outside the transaction, may report a position that is already stale.
    */
   ingestRegistration(
-    input: Registration & { raw_payload?: string; received_at?: number; queued_at: number }
+    input: Registration & { raw_payload?: string; received_at?: number; queued_at: number },
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- routing is applied by the event-intake change
+    routing?: { etsEventCode: string | null }
   ): { enqueued: boolean } {
     const txn = this.db.transaction(() => {
       this.upsertRegistration({ ...input });

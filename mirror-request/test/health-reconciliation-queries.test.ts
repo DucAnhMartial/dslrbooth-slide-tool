@@ -232,10 +232,10 @@ describe('OBS-01/OBS-02 store half — four windowed reconciliation reads', () =
     expect(
       (rdb.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'idx_queue_job_status_completed_at'").get() as { n: number }).n,
     ).toBe(1);
-    // D-04: this phase adds no column, so the migration list ends where it did.
+    // D-04: this phase adds no column; 21-22 are the later multi-event registration columns.
     expect((rdb.prepare('SELECT MAX(version) AS v, COUNT(*) AS n FROM schema_version').get() as { v: number; n: number })).toEqual({
-      v: 20,
-      n: 20,
+      v: 22,
+      n: 22,
     });
     // ...and pending_print got no second index.
     const ppIdx = rdb.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pending_print' AND name LIKE 'idx_%'").all();

@@ -60,7 +60,7 @@ describe('schema_version and the migration list (STO-04)', () => {
     const agg = db.prepare('SELECT MAX(version) AS m, COUNT(*) AS c FROM schema_version').get() as { m: number; c: number };
     db.close();
 
-    expect(MIGRATIONS.length).toBe(20);
+    expect(MIGRATIONS.length).toBe(22);
     expect(agg.m).toBe(MIGRATIONS.length);
     expect(agg.c).toBe(MIGRATIONS.length);
     expect(readVersions(dbPath).map((r) => r.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
