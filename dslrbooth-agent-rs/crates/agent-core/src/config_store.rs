@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -142,10 +143,14 @@ impl ConfigStore {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
-        // tmp + rename: a power cut mid-save must not leave a corrupt config, which would
-        // also skip the one-time Electron import on the next start.
+        // tmp + fsync + rename: a power cut mid-save must not leave a corrupt or empty
+        // config, which would also skip the one-time Electron import on the next start.
+        // Without the fsync the rename can reach disk before the data (audit N6).
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
         fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
     }
 
