@@ -8,7 +8,7 @@ dotenv.config();
 type BackupSettings = Pick<EnvConfig, 'BACKUP_DEST_DIR' | 'BACKUP_KEEP_COUNT' | 'BACKUP_SOURCE_PATH'>;
 
 // OPS-04 (phase 14). Factored out of loadConfig() so that scripts/backupDatabase.ts
-// can read ONLY these keys. loadConfig() also demands AGENT_WS_TOKEN, the CMS
+// can read ONLY these keys. loadConfig() also demands the CMS
 // hash and a database password; a backup cron that went red because an
 // unrelated secret was unset would be a silent loss of the recovery point,
 // which is the exact failure this key group exists to prevent.
@@ -93,7 +93,11 @@ export function loadConfig(): EnvConfig {
     return val ?? '';
   };
 
-  required('AGENT_WS_TOKEN', 'replace-with-agent-token');
+  // Multi-event: optional. Each booth has its own connect code in the store;
+  // when set, this is only adopted as booth 'default' (ensureDefaultBooth).
+  if (get('AGENT_WS_TOKEN') === 'replace-with-agent-token') {
+    errors.push('AGENT_WS_TOKEN must be a real token or unset (not placeholder)');
+  }
   required('DB_PASSWORD', 'replace-with-readonly-password');
   // D-14 (phase 8): the single CMS operator account. CMS_PASSWORD_HASH is a
   // salted scrypt digest minted offline by `npm run cms:hash-password` — the

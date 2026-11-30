@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { randomUUID, timingSafeEqual } from 'crypto';
+import { hashBoothToken, newBoothToken } from '../booth/boothToken';
 import { getConfig } from '../config';
 import logger from '../logging/logger';
 import { countRetentionCandidates as countRetentionCandidatesOn } from './retentionQueries';
@@ -3006,6 +3007,74 @@ export class LocalStore {
     ).run(restored, new Date().toISOString(), this.boothId);
 
     return parsed;
+  }
+
+  // ── Booth registry (multi-event §5.2–5.3) ────────────────────────────────
+  // A booth is one Agent install. Only the sha256 of its connect code is kept;
+  // the code itself is returned once, by createBooth/rotateBoothToken.
+
+  createBooth(name: string): { id: string; token: string } {
+    const id = randomUUID();
+    const token = newBoothToken();
+    this.db.prepare('INSERT INTO booth (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, name, hashBoothToken(token), Date.now());
+    return { id, token };
+  }
+
+  rotateBoothToken(boothId: string): string {
+    const token = newBoothToken();
+    const r = this.db.prepare('UPDATE booth SET token_hash = ? WHERE id = ?').run(hashBoothToken(token), boothId);
+    if (r.changes === 0) throw new Error(`booth ${boothId} not found`);
+    return token;
+  }
+
+  /** Throws when the event already has another booth (booth.event_id UNIQUE) or the booth does not exist. */
+  attachBooth(boothId: string, eventId: string | null): void {
+    const owner = eventId === null ? undefined
+      : this.db.prepare('SELECT id FROM booth WHERE event_id = ? AND id <> ?').get(eventId, boothId);
+    if (owner) throw new Error(`event ${eventId} already has a booth`);
+    const r = this.db.prepare('UPDATE booth SET event_id = ? WHERE id = ?').run(eventId, boothId);
+    if (r.changes === 0) throw new Error(`booth ${boothId} not found`);
+  }
+
+  /** Fits AgentServer's resolveBooth. Compares every hash in constant time; booths are few. */
+  findBoothByToken(token: string): { id: string; eventId: string | null } | undefined {
+    const presented = Buffer.from(hashBoothToken(token), 'hex');
+    const rows = this.db.prepare('SELECT id, token_hash, event_id FROM booth').all() as
+      Array<{ id: string; token_hash: string; event_id: string | null }>;
+    let found: { id: string; eventId: string | null } | undefined;
+    for (const row of rows) {
+      const stored = Buffer.from(row.token_hash, 'hex');
+      if (stored.length === presented.length && timingSafeEqual(stored, presented)) {
+        found = { id: row.id, eventId: row.event_id };
+      }
+    }
+    return found;
+  }
+
+  listBooths(): Array<{ id: string; name: string; eventId: string | null; lastSeenAt: number | null }> {
+    const rows = this.db.prepare('SELECT id, name, event_id, last_seen_at FROM booth ORDER BY created_at, id').all() as
+      Array<{ id: string; name: string; event_id: string | null; last_seen_at: number | null }>;
+    return rows.map((r) => ({ id: r.id, name: r.name, eventId: r.event_id, lastSeenAt: r.last_seen_at }));
+  }
+
+  /** Fits AgentServer's onBoothSeen. */
+  touchBooth(boothId: string, now: number): void {
+    this.db.prepare('UPDATE booth SET last_seen_at = ? WHERE id = ?').run(now, boothId);
+  }
+
+  /**
+   * Upgrade path (§5.3): an Agent already installed with AGENT_WS_TOKEN keeps
+   * connecting as booth 'default', attached to the old active event. Runs
+   * once: an existing 'default' row is never changed by a later boot.
+   */
+  ensureDefaultBooth(legacyToken: string | undefined): void {
+    if (!legacyToken) return;
+    this.db.prepare(
+      `INSERT INTO booth (id, name, token_hash, event_id, created_at)
+       VALUES ('default', 'Booth mặc định', ?, (SELECT event_id FROM active_event WHERE id = 1), ?)
+       ON CONFLICT(id) DO NOTHING`
+    ).run(hashBoothToken(legacyToken), Date.now());
   }
 
   /**

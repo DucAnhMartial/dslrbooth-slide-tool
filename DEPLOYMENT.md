@@ -156,15 +156,16 @@ dành ghi ở cột bên phải.
 
 | Khoá | Giá trị chỗ dành |
 |---|---|
-| `AGENT_WS_TOKEN` | `replace-with-agent-token` |
 | `DB_PASSWORD` | `replace-with-readonly-password` |
 | `CMS_USERNAME` | `replace-with-cms-username` |
 | `CMS_PASSWORD_HASH` | `replace-with-cms-password-hash` |
 
 Hệ quả thực tế: một `.env` thiếu hoặc còn chuỗi chỗ dành ở bất kỳ khoá nào ở trên
 thì service không khởi động, và nếu bạn `pm2 start` thì nó crash-loop tới
-`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` là
-Bearer token của Agent (so sánh bằng `timingSafeEqual`); `CMS_USERNAME` và
+`max_restarts` có backoff (§5) — đúng kịch bản đoạn mở §3 nói là cần tránh. `AGENT_WS_TOKEN` (nhiều sự kiện)
+nay **tuỳ chọn**: mỗi booth có mã kết nối riêng tạo trong CMS; nếu đặt, mã này
+được nhận làm "Booth mặc định" để Agent đã cài vẫn kết nối. Để trống thì được,
+còn để nguyên `replace-with-agent-token` thì service không khởi động. `CMS_USERNAME` và
 `CMS_PASSWORD_HASH` đặt theo §6, trong đó hash sinh bằng `cms:hash-password` chứ
 không bao giờ là mật khẩu thô.
 
