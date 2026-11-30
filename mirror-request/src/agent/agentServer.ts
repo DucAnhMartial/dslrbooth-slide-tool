@@ -40,7 +40,8 @@ type AgentEventHandler = (
   jobId?: string,
   payload?: Record<string, unknown>,
   meta?: { timestamp?: number },
-) => void;
+  // false = declined (a frame for a job this booth's queues do not own): not marked seen, not event_acked.
+) => void | boolean;
 /**
  * Answers "what configuration should this booth be running?" — and takes no
  * arguments, deliberately (D-17, T-08-19). The inbound `config_request` is a
@@ -331,14 +332,15 @@ export class AgentServer implements AgentChannel {
             logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
             return;
           }
+          let handled = true;
           const apply = (): void => {
-            eventHandler(
+            handled = eventHandler(
               String(msg.event ?? ''),
               typeof msg.jobId === 'string' ? msg.jobId : undefined,
               msg.payload as Record<string, unknown> | undefined,
               { timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined },
-            );
-            if (eventId && this.store && !this.store.markAgentEventSeen(eventId)) {
+            ) !== false;
+            if (handled && eventId && this.store && !this.store.markAgentEventSeen(eventId)) {
               logger.debug(`Agent WS: duplicate event ignored (${eventId})`);
             }
           };
@@ -349,7 +351,7 @@ export class AgentServer implements AgentChannel {
             // the handler already started stay as they are.
             if (eventId && this.store) this.store.inTransaction(apply);
             else apply();
-            if (eventId) ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
+            if (eventId && handled) ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             logger.error(`Agent WS: event application failed (${eventId ?? 'legacy'}): ${message}`);

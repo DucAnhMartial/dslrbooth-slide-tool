@@ -1403,6 +1403,12 @@ export class QueueService {
       this.announcementTimer = null;
       this.announcingJobId = null;
       this.announcementEndsAt = null;
+      // The event closed or the booth was detached during the countdown: call nobody.
+      if (this.dispatchPaused) {
+        queueLogger.info(`Announcement for job ${job.id} cancelled: dispatch paused (job stays queued)`);
+        this.store.setBoothIdle();
+        return;
+      }
       this.dispatchJob(job);
     }, countdownMs);
   }
