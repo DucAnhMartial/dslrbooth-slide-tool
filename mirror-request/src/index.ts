@@ -39,7 +39,11 @@ const notifier = createNotificationService();
 const runtime = new BoothRuntime({ store, agentServer, notifier });
 // Interim, until Tasks 8-12: the single-queue readers see booth 'default'.
 const queue = defaultBoothQueue(runtime);
-const displayServer = new DisplayServer(queue, agentServer);
+// Multi-event §5.5: each screen follows the event in its `?event=`; none or unknown is refused.
+const displayServer = new DisplayServer(queue, agentServer, store, {
+  requireEvent: true,
+  resolveEvent: (eventId) => runtime.forEvent(eventId),
+});
 
 // PHO-04: retries the image resolution that lost its first 4 s race. It is
 // handed QueueService.resolveAndStorePhotoImage, the method the capture path
@@ -89,7 +93,7 @@ const poller = new DBPoller(
 // This call is unconditional, exactly as the inline construction was: there is
 // no `require.main` guard and no branch that could leave a started process
 // serving nothing.
-const app = createApp({ config, store, runtime, queue, agentServer, poller });
+const app = createApp({ config, store, runtime, queue, agentServer, poller, requireDisplayEvent: true });
 
 // D-09: a broken registrations VIEW never blocks startup or the process —
 // probe.start() runs its first cycle detached, inside the app.listen
