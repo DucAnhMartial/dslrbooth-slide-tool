@@ -33,6 +33,8 @@ export interface QueueJob {
   ack_error_message?: string;
   stall_reason?: string;
   retries: number;
+  /** The CMS event this job belongs to (multi-event); NULL for jobs from before it. */
+  event_id?: string | null;
 }
 
 export interface AgentMessage {

@@ -1,5 +1,5 @@
 import { getStore, LocalStore } from '../state/localStore';
-import type { AgentServer } from '../agent/agentServer';
+import type { AgentChannel } from '../agent/agentServer';
 import { getConfig } from '../config';
 import type { EnvConfig } from '../types';
 import logger, { labelLogger } from '../logging/logger';
@@ -200,6 +200,8 @@ export class QueueService {
   private captureCounts = new Map<string, number>();
   private busyNakCounts = new Map<string, number>();
   private dispatchHoldUntil = 0;
+  // Multi-event: set by BoothRuntime while the event is closed or the booth is draining after a detach.
+  private dispatchPaused = false;
   // D6 (audit 2026-11-29): the dslrBooth config fault holding dispatch, until a good ack.
   private boothFault: { reason: string; since: number } | undefined;
   /**
@@ -437,6 +439,10 @@ export class QueueService {
   bindSendCommand(cb: (payload: { type: 'command'; action: 'start_session'; jobId: string; mode?: string }) => boolean | void): void {
       this.sendCommandCb = cb;
     }
+  /** Stops (or resumes) calling new guests; a session already running carries on. */
+  setDispatchPaused(paused: boolean): void {
+    this.dispatchPaused = paused;
+  }
   bindIsAgentOnline(cb: () => boolean): void {
     this.isAgentOnlineCb = cb;
   }
@@ -1365,6 +1371,7 @@ export class QueueService {
     if (booth !== 'IDLE') return;
     if (this.announcingJobId) return;
     if (Date.now() < this.dispatchHoldUntil) return;
+    if (this.dispatchPaused) return;
     const job = this.store.getNextQueuedJob();
     if (!job) return;
     if (!this.isAgentOnlineCb()) {
@@ -1981,38 +1988,30 @@ private clearBusyTimer(): void {
 }
 
 export function createQueueService(
-  agentServer?: AgentServer,
-  notificationService?: { sendPhotoLink: (jid: string, url: string) => Promise<void> }
+  channel?: AgentChannel,
+  notificationService?: { sendPhotoLink: (jid: string, url: string) => Promise<void> },
+  store: LocalStore = getStore(),
 ): QueueService {
-  const qs = new QueueService();
+  const qs = new QueueService(store);
 
-  if (agentServer) {
+  if (channel) {
     // AGT-10: the late-failure path. This is the only line that connects a real
     // ws write error to the queue, so it has its own source gate (GATE-WR05)
     // rather than a behavioural test.
     //
-    // An earlier version of this comment claimed no test could call
-    // createQueueService safely because new QueueService() inside it opens the
-    // production database. That was measured and found false (18-09): under
-    // vitest.config.ts the LOCAL_STORE_PATH key is pinned to
-    // ./data/test-extension-service.sqlite, a TEST database, and config.ts only
-    // falls back to ./data/extension-service.sqlite when that key is absent.
-    // Three test files call this factory today — cms-upload-boundary,
-    // cms-upload-ip-order and phase8-cutover-readiness — and all three set
-    // LOCAL_STORE_PATH themselves. The real hazard is narrower and still worth
-    // knowing: the factory takes no store, so a caller that also builds its own
-    // store ends up with two handles naming two different databases, and the
-    // getStore() singleton never gets closed. That is why a caller wanting
-    // isolation should use new QueueService(store) instead.
-    qs.bindSendCommand((cmd) => agentServer.sendCommand(
+    // Multi-event: `channel` is ONE booth's Agent link and `store` that booth's
+    // scoped store (BoothRuntime builds both). Production never calls this on
+    // the root store; tests may, with the AgentServer itself as the channel
+    // (it delegates to booth 'default').
+    qs.bindSendCommand((cmd) => channel.sendCommand(
       { type: cmd.type, action: cmd.action, jobId: cmd.jobId, mode: cmd.mode },
       (err) => qs.onCommandWriteFailed(cmd.jobId, err),
     ));
-    agentServer.registerAckHandler((jobId, ok, err) => qs.onAgentAck(jobId, ok, err));
-    agentServer.registerEventHandler((eventType, jobId, payload, meta) => qs.onAgentEvent(eventType, jobId, payload, meta));
-    qs.bindAnnouncement((data) => agentServer.sendEvent({ type: 'announcement', data }));
-    qs.bindIsAgentOnline(() => agentServer.isAgentOnline());
-    agentServer.registerDisconnectHandler(() => qs.onAgentDisconnected());
+    channel.registerAckHandler((jobId, ok, err) => qs.onAgentAck(jobId, ok, err));
+    channel.registerEventHandler((eventType, jobId, payload, meta) => qs.onAgentEvent(eventType, jobId, payload, meta));
+    qs.bindAnnouncement((data) => channel.sendEvent({ type: 'announcement', data }));
+    qs.bindIsAgentOnline(() => channel.isAgentOnline());
+    channel.registerDisconnectHandler(() => qs.onAgentDisconnected());
   }
   if (notificationService) {
     qs.bindNotificationService(notificationService);
