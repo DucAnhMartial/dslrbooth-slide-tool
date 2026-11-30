@@ -9,6 +9,7 @@ import {
   renderCmsEventCreatePage,
   renderCmsEventFormPage,
   renderCmsOpenCloseConfirmPage,
+  renderCmsRejectWaitingConfirmPage,
   renderCmsDeleteConfirmPage,
   FONT_CHOICES,
   LAYOUT_STYLES,
@@ -47,7 +48,9 @@ const log = labelLogger('cms');
  * a way to.
  *
  * Opening or closing an event changes intake and dispatch only through the
- * event row and `runtime.refresh()`; no method here can change a queue row.
+ * event row and `runtime.refresh()`. The one queue write is
+ * `rejectQueuedJobs`, which can only fail an event's still-`queued` jobs
+ * (spec §5.2) — never dispatch, requeue or touch a job already in flight.
  */
 export interface CmsEventStore {
   createEvent(input: { name: string }): EventSummary;
@@ -63,6 +66,7 @@ export interface CmsEventStore {
   openEvent(eventId: string): void;
   closeEvent(eventId: string): void;
   countEventPhotos(eventId: string): number;
+  rejectQueuedJobs(eventId: string): number;
 }
 
 /**
@@ -470,6 +474,30 @@ export function createCmsEventRoutes(
       res.status(200).json({ id, isOpen: action === 'open' });
     });
   }
+
+  router.get('/events/:id/reject-waiting', (req: Request, res: Response) => {
+    const event = store.listEvents().find((candidate) => candidate.id === req.params.id);
+    if (!event) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+    res.type('html').send(renderCmsRejectWaitingConfirmPage({ event }));
+  });
+
+  router.post('/api/events/:id/reject-waiting', (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!store.getEventConfig(id)) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+    if (((req.body ?? {}) as { confirmed?: unknown }).confirmed !== true) {
+      res.status(409).json({ error: 'Confirmation required' });
+      return;
+    }
+    const rejected = store.rejectQueuedJobs(id);
+    log.info(`Rejected ${rejected} waiting guest(s) of event ${id}`);
+    res.status(200).json({ rejected });
+  });
 
   /** Link (or unlink with an empty value) the ets_web event code whose guests this event takes. */
   router.post('/api/events/:id/ets-code', (req: Request, res: Response) => {

@@ -279,6 +279,8 @@ export interface EventSummary {
   updatedAt: number;
   etsEventCode: string | null;
   isOpen: boolean;
+  /** Jobs of this event still `queued` — what "Từ chối khách đang chờ" would fail. */
+  waitingCount: number;
 }
 
 /**
@@ -2575,7 +2577,7 @@ export class LocalStore {
     this.db.prepare(
       `INSERT INTO event (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`
     ).run(id, input.name, now, now);
-    return { id, name: input.name, createdAt: now, updatedAt: now, etsEventCode: null, isOpen: false };
+    return { id, name: input.name, createdAt: now, updatedAt: now, etsEventCode: null, isOpen: false, waitingCount: 0 };
   }
 
   /**
@@ -2620,8 +2622,12 @@ export class LocalStore {
   /** Newest first — the order the CMS event list renders. */
   listEvents(): EventSummary[] {
     const rows = this.db
-      .prepare('SELECT id, name, created_at, updated_at, ets_event_code, is_open FROM event ORDER BY created_at DESC')
-      .all() as Array<{ id: string; name: string; created_at: number; updated_at: number; ets_event_code: string | null; is_open: number }>;
+      .prepare(
+        `SELECT id, name, created_at, updated_at, ets_event_code, is_open,
+           (SELECT COUNT(*) FROM queue_job WHERE event_id = event.id AND status = 'queued') AS waiting_count
+         FROM event ORDER BY created_at DESC`,
+      )
+      .all() as Array<{ id: string; name: string; created_at: number; updated_at: number; ets_event_code: string | null; is_open: number; waiting_count: number }>;
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -2629,6 +2635,7 @@ export class LocalStore {
       updatedAt: row.updated_at,
       etsEventCode: row.ets_event_code,
       isOpen: row.is_open === 1,
+      waitingCount: row.waiting_count,
     }));
   }
 
@@ -3000,6 +3007,13 @@ export class LocalStore {
    * event is not a reason to touch a guest who is still waiting to be
    * photographed.
    */
+  /** The operator drops an event's waiting guests (spec §5.2): failed, never deleted; in-flight jobs are untouched. */
+  rejectQueuedJobs(eventId: string): number {
+    return this.db
+      .prepare("UPDATE queue_job SET status = 'failed', stall_reason = 'operator_rejected' WHERE event_id = ? AND status = 'queued'")
+      .run(eventId).changes;
+  }
+
   /** Why the event must not be deleted yet, or null: deleting it would strand its booth and guests. */
   eventInUse(eventId: string): 'open' | 'booth' | 'jobs' | null {
     if (this.db.prepare('SELECT 1 FROM event WHERE id = ? AND is_open = 1').get(eventId)) return 'open';
