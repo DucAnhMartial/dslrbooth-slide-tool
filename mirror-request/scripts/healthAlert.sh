@@ -2,7 +2,8 @@
 # K3 (audit 2026-11-29): /health is pull-only and nobody pulled it. Run this
 # from cron every 5 minutes (DEPLOYMENT.md §5): it POSTs to ALERT_WEBHOOK_URL
 # when the service turns degraded, stops answering, or recovers - only when
-# that state CHANGES, so a standing warning does not page every 5 minutes.
+# that state CHANGES, so a standing warning does not page every 5 minutes
+# (it is re-sent once a day while it stands).
 # If HEALTHCHECK_PING_URL is set it is pinged on every run where /health
 # answered with a real report: an external dead-man's switch (e.g.
 # healthchecks.io) then alerts when the pings stop (host down, cron broken,
@@ -30,7 +31,8 @@ state_file="${HEALTH_ALERT_STATE_FILE:-$dir/logs/health-alert.state}"
 mkdir -p "$(dirname "$state_file")"
 
 # Line 1: the state key (numbers masked, so "held for 183s" vs "188s" is the
-# same state). Lines 2+: the human message.
+# same state; a degraded key carries today's date, so it repeats daily).
+# Lines 2+: the human message.
 if body="$(curl -fsS --max-time 10 "$health_url" 2>&1)"; then
   report="$(printf '%s' "$body" | node -e '
     let s = "";
@@ -43,7 +45,9 @@ if body="$(curl -fsS --max-time 10 "$health_url" 2>&1)"; then
         console.log("ok\nExtension Service /health is ok again.");
       } else {
         const w = (Array.isArray(r.warnings) ? r.warnings : []).map(String).sort();
-        console.log(["degraded", ...w].join(" | ").replace(/\d+/g, "#").replace(/\n/g, " "));
+        // The local date (added after masking) re-sends a standing state once a day (audit N4).
+        const key = w.join(" | ").replace(/\d+/g, "#").replace(/\n/g, " ");
+        console.log(`degraded | ${new Date().toLocaleDateString("sv")} | ${key}`);
         console.log(`Extension Service /health is ${r.status}:\n` + w.map((x) => `- ${x}`).join("\n"));
       }
     });')"

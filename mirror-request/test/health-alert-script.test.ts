@@ -127,4 +127,19 @@ describe('scripts/healthAlert.sh', () => {
     await once();
     expect(alerts).toHaveLength(1);
   });
+
+  it('a standing degraded state is re-sent once a day, so a count that grows is not silent forever (audit N4)', async () => {
+    health = { status: 'degraded', warnings: ['1 job(s) failed'] };
+    await once();
+    health = { status: 'degraded', warnings: ['12 job(s) failed'] };
+    await once();
+    expect(alerts).toHaveLength(1);
+
+    // The next day: the stored key carries yesterday's date.
+    const state = path.join(dir, 'state');
+    fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace(/\d{4}-\d{2}-\d{2}/, '2000-01-01'));
+    await once();
+    expect(alerts).toHaveLength(2);
+    expect(alerts[1].message).toContain('12 job(s) failed');
+  });
 });

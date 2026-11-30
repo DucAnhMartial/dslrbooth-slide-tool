@@ -337,7 +337,7 @@ trước sự kiện.
 `source/severity/message/timestamp` của view probe) khi service **chuyển** sang
 `degraded`, khi `/health` không trả lời hay trả rác (service chết), và khi hết lỗi.
 Chỉ gửi khi trạng thái **đổi** (con số trong câu cảnh báo bị che trước khi so),
-nên một cảnh báo đứng yên không báo lại mỗi 5 phút; trạng thái cuối nằm ở
+nên một cảnh báo đứng yên không báo lại mỗi 5 phút, nhưng còn `degraded` thì nhắc lại mỗi ngày một lần (số đếm tăng sẽ hiện trong lần nhắc); trạng thái cuối nằm ở
 `logs/health-alert.state` (git-ignore; có thể chứa mã job). POST hỏng thì không lưu trạng thái, lần sau gửi lại.
 
 Thêm vào crontab của user chạy service (`crontab -e`), sửa đường dẫn cho đúng host:
