@@ -31,6 +31,13 @@ import type { EventConfig, CaptionItem } from '../types';
  * apologies.
  */
 export const SAVE_SUCCESS = 'Đã lưu cấu hình sự kiện';
+export const ETS_CODE_MAX = 64;
+export const ETS_CODE_TAKEN = 'Mã sự kiện này đã gắn với một sự kiện khác.';
+
+/** Fixed confirmation copy (multi-event plan Task 10). */
+export const OPEN_CONFIRM = 'Chỉ khách check-in từ bây giờ mới vào hàng chờ.';
+export const CLOSE_CONFIRM = 'Ngưng nhận khách mới và ngưng gọi. Khách đang chờ được giữ lại.';
+
 export const SAVE_ERROR = 'Không lưu được cấu hình — vui lòng thử lại. Nếu vẫn lỗi, liên hệ kỹ thuật.';
 
 /**
@@ -323,6 +330,18 @@ export const WARNING_ICON =`<svg width="16" height="16" viewBox="0 0 16 16" fill
 // The event list
 // ---------------------------------------------------------------------------
 
+/** The state is written out, never colour alone. */
+function openStateBadge(isOpen: boolean): string {
+  return isOpen ? '<span class="badge">Đang mở</span>' : '<span class="badge closed">Đã đóng</span>';
+}
+
+function openCloseLink(event: EventSummary): string {
+  const id = escapeHtml(event.id);
+  return event.isOpen
+    ? `<a class="btn secondary" href="/cms/events/${id}/close">Đóng sự kiện</a>`
+    : `<a class="btn" href="/cms/events/${id}/open">Mở sự kiện</a>`;
+}
+
 /**
  * The event library, and the operator's landing page after login.
  *
@@ -332,23 +351,21 @@ export const WARNING_ICON =`<svg width="16" height="16" viewBox="0 0 16 16" fill
  */
 export function renderCmsEventListPage(data: {
   events: EventSummary[];
-  activeEventId?: string;
 }): string {
   const rows = data.events
     .map((event) => {
-      const isActive = event.id === data.activeEventId;
       const name = escapeHtml(event.name);
       const id = escapeHtml(event.id);
+      const code = event.etsEventCode
+        ? `<span class="muted">Mã ets: <code>${escapeHtml(event.etsEventCode)}</code></span>`
+        : '<span class="muted">Chưa gắn mã ets</span>';
       return `<li class="row">
         <span class="name" title="${name}">${name}</span>
-        <span class="badge">${isActive ? 'Đang phát' : ''}</span>
+        ${code}
+        ${openStateBadge(event.isOpen)}
         <a class="btn secondary" href="/cms/events/${id}">Sửa cấu hình</a>
         <a class="btn secondary" href="/cms/photos?event=${id}">Lịch sử ảnh</a>
-        ${
-          isActive
-            ? '<span class="muted">Đang hoạt động</span>'
-            : `<a class="btn" href="/cms/events/${id}/activate">Kích hoạt</a>`
-        }
+        ${openCloseLink(event)}
       </li>`;
     })
     .join('');
@@ -377,7 +394,7 @@ export function renderCmsEventListPage(data: {
   <div class="card">
     <h2>Địa chỉ màn hình phòng</h2>
     <p class="muted">Mở địa chỉ phù hợp trên mỗi TV trong phòng. Địa chỉ giống nhau cho mọi sự kiện —
-      màn hình luôn hiển thị sự kiện đang hoạt động, không cần sửa lại khi đổi khách.</p>
+      không cần sửa lại khi đổi khách.</p>
     <div class="screenUrlRow">
       <p class="muted"><strong>Loại 1 — Thứ tự + slide</strong> (màn hình hiện tại, không đổi)</p>
       <div class="actions">
@@ -399,11 +416,12 @@ export function renderCmsEventListPage(data: {
 
   const styles = `
     ul{list-style:none;padding:0;margin:0;max-height:60vh;overflow-y:auto}
-    .row{display:grid;grid-template-columns:1fr auto auto auto auto;gap:var(--sp-md);align-items:center;
+    .row{display:grid;grid-template-columns:1fr auto auto auto auto auto;gap:var(--sp-md);align-items:center;
       min-height:44px;padding:var(--sp-md) 0;border-top:1px solid var(--border)}
     .row:first-child{border-top:0}
     .name{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .badge{color:var(--accent);font-weight:600}
+    .badge.closed{color:var(--text-muted)}
     .empty{padding:var(--sp-2xl) 0;text-align:center}
     code{font-size:16px;background:var(--bg);padding:var(--sp-sm) var(--sp-md);border-radius:6px}
     .screenUrlRow{margin-bottom:var(--sp-md)}
@@ -690,6 +708,7 @@ function captionRow(item: CaptionItem, index: number, event: EventConfig): strin
 
 export function renderCmsEventFormPage(data: {
   event: EventConfig;
+  summary: EventSummary;
   notice?: 'saved' | 'error';
   photoCount?: number;
 }): string {
@@ -720,6 +739,22 @@ export function renderCmsEventFormPage(data: {
     ${notice}
     <p class="ok" id="saveOk" role="status" hidden>${SAVE_SUCCESS}</p>
     <p class="error" id="saveError" role="alert" hidden>${SAVE_ERROR}</p>
+    <h2>Gắn sự kiện ets và nhận khách</h2>
+    <form id="etsForm">
+      <div class="field">
+        <label for="ets_event_code">Mã sự kiện ets (event_code)</label>
+        <input id="ets_event_code" name="ets_event_code" type="text" maxlength="${ETS_CODE_MAX}"
+          autocomplete="off" value="${escapeHtml(data.summary.etsEventCode ?? '')}" aria-describedby="etsHelp">
+        <p class="muted" id="etsHelp">Chỉ khách check-in của sự kiện ets có mã này mới vào hàng chờ. Để trống để gỡ.</p>
+        <p class="error" id="etsError" role="alert" hidden></p>
+        <p class="ok" id="etsOk" role="status" hidden>Đã lưu mã sự kiện.</p>
+      </div>
+      <div class="actions">
+        <button type="submit" class="secondary" id="etsBtn" data-mutating data-inflight-label="Đang lưu…">Lưu mã</button>
+        ${openStateBadge(data.summary.isOpen)}
+        ${openCloseLink(data.summary)}
+      </div>
+    </form>
     <form id="eventForm" data-event-id="${id}">
       <p class="screenlegend">
         <b>Mỗi cài đặt bên dưới có nhãn cho biết nó đổi màn nào:</b>
@@ -881,7 +916,6 @@ export function renderCmsEventFormPage(data: {
 
       <div class="actions">
         <button type="submit" id="saveBtn" data-mutating data-inflight-label="Đang lưu…">Lưu cấu hình</button>
-        <a class="btn secondary" href="/cms/events/${id}/activate">Kích hoạt sự kiện này</a>
         <a class="btn destructive" href="/cms/events/${id}/delete">Xóa sự kiện</a>
       </div>
     </form>
@@ -891,6 +925,29 @@ export function renderCmsEventFormPage(data: {
   const script = `
   var form = document.querySelector('#eventForm');
   var eventId = form.dataset.eventId;
+
+  document.querySelector('#etsForm').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var button = document.querySelector('#etsBtn');
+    if (!cmsBusy(button)) return;
+    var err = document.querySelector('#etsError');
+    err.hidden = true;
+    document.querySelector('#etsOk').hidden = true;
+    var message = ${JSON.stringify(SAVE_ERROR)};
+    try {
+      var res = await fetch('/cms/api/events/' + encodeURIComponent(eventId) + '/ets-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ etsEventCode: document.querySelector('#ets_event_code').value })
+      });
+      if (cmsHandleAuth(res)) return;
+      if (res.ok) message = '';
+      else if (res.status === 409) message = ${JSON.stringify(ETS_CODE_TAKEN)};
+    } catch (ex) {}
+    cmsRelease(button);
+    if (message) { err.textContent = message; err.hidden = false; }
+    else document.querySelector('#etsOk').hidden = false;
+  });
 
   function collect(){
     var payload = {};
@@ -1046,46 +1103,32 @@ export function renderCmsEventFormPage(data: {
 // The two confirmations
 // ---------------------------------------------------------------------------
 
-/**
- * D-02's confirmation, and the reason it is a WARNING rather than a block.
- *
- * The count comes from the live queue and is stated plainly, because the
- * operator's real question at 8pm is "how many people am I about to confuse?"
- * — not "may I?". Blocking until the queue drained was rejected on measured
- * evidence: a ticket once sat queued with nobody to shoot it and had to be
- * fixed by hand in the database. A CMS that refuses to switch until that
- * clears is a CMS that is unusable exactly when the room is busiest.
- */
-export function renderCmsActivateConfirmPage(data: {
+/** Open or close one event; the server requires the `confirmed` flag this page sends. */
+export function renderCmsOpenCloseConfirmPage(data: {
   event: EventSummary;
-  queueLength: number;
-  alreadyActive: boolean;
+  action: 'open' | 'close';
 }): string {
   const name = escapeHtml(data.event.name);
   const id = escapeHtml(data.event.id);
-  const waiting =
-    data.queueLength > 0
-      ? `<p class="warn">${WARNING_ICON}<span>Còn ${data.queueLength} khách đang chờ trong hàng đợi.</span></p>
-       ${data.alreadyActive
-         ? `<p class="muted">Sự kiện này đang phát — ${data.queueLength} khách đang chờ vẫn được chụp bình thường.</p>`
-         : `<p class="muted">Đổi sự kiện đang phát sẽ thay đổi giao diện mọi màn hình ngay lập tức.
-         ${data.queueLength} khách đang chờ của sự kiện trước sẽ không được gọi lên booth của sự kiện mới
-         (họ được giữ lại và hiện trong cảnh báo /health).</p>`}`
-      : `<p class="muted">Hiện không có khách nào đang chờ.</p>`;
+  const opening = data.action === 'open';
+  const title = opening ? 'Mở sự kiện' : 'Đóng sự kiện';
+  const noCode = opening && !data.event.etsEventCode
+    ? `<p class="muted">Sự kiện chưa gắn mã ets — chưa có khách nào vào hàng chờ cho tới khi gắn mã.</p>`
+    : '';
 
   const body = `<main>
   <header>
-    <h1>Kích hoạt sự kiện</h1>
+    <h1>${title}</h1>
     <a class="btn secondary" href="/cms/events">Quay lại danh sách</a>
   </header>
   <div class="card">
     <h2>${name}</h2>
-    ${waiting}
+    <p class="warn">${WARNING_ICON}<span>${opening ? OPEN_CONFIRM : CLOSE_CONFIRM}</span></p>
+    ${noCode}
     <p class="error" id="switchError" role="alert" hidden>${SAVE_ERROR}</p>
-    <form id="activateForm" data-event-id="${id}" data-waiting="${data.queueLength}">
+    <form id="openCloseForm" data-event-id="${id}" data-action="${data.action}">
       <div class="actions">
-        <button type="submit" id="activateBtn" data-mutating data-inflight-label="Đang kích hoạt…"
-          ${data.alreadyActive ? 'disabled' : ''}>Kích hoạt sự kiện này</button>
+        <button type="submit" id="openCloseBtn" data-mutating data-inflight-label="Đang lưu…">${title}</button>
         <a class="btn secondary" href="/cms/events">Hủy</a>
       </div>
     </form>
@@ -1095,19 +1138,16 @@ export function renderCmsActivateConfirmPage(data: {
   const styles = `.warn{display:flex;align-items:center;gap:var(--sp-sm);color:var(--destructive);font-size:16px;font-weight:600}`;
 
   const script = `
-  var form = document.querySelector('#activateForm');
+  var form = document.querySelector('#openCloseForm');
   form.addEventListener('submit', async function(e){
     e.preventDefault();
-    var button = document.querySelector('#activateBtn');
+    var button = document.querySelector('#openCloseBtn');
     if (!cmsBusy(button)) return;
     var ok = false;
     try {
-      var res = await fetch('/cms/api/events/' + encodeURIComponent(form.dataset.eventId) + '/activate', {
+      var res = await fetch('/cms/api/events/' + encodeURIComponent(form.dataset.eventId) + '/' + form.dataset.action, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // The confirmation is carried to the SERVER, which is what enforces
-        // it. A dialog the browser could skip is not the decision D-02 asks
-        // for; this field is.
         body: JSON.stringify({ confirmed: true })
       });
       if (cmsHandleAuth(res)) return;
@@ -1119,7 +1159,7 @@ export function renderCmsActivateConfirmPage(data: {
   });
 `;
 
-  return page('Kích hoạt sự kiện', styles, body, script);
+  return page(title, styles, body, script);
 }
 
 /**
@@ -1130,7 +1170,6 @@ export function renderCmsActivateConfirmPage(data: {
 export function renderCmsDeleteConfirmPage(data: {
   event: EventSummary;
   photoCount: number;
-  isActive: boolean;
 }): string {
   const name = escapeHtml(data.event.name);
   const id = escapeHtml(data.event.id);
@@ -1143,8 +1182,8 @@ export function renderCmsDeleteConfirmPage(data: {
   <div class="card">
     <p class="warn">${WARNING_ICON}<span>Xóa sự kiện “${name}”? Toàn bộ cấu hình và lịch sử ảnh sẽ mất. Không thể hoàn tác.</span></p>
     <p class="muted">Sự kiện này đang có ${data.photoCount} ảnh trong lịch sử.${
-      data.isActive
-        ? ' Đây là sự kiện đang phát — sau khi xóa, mọi màn hình sẽ quay về giao diện mặc định.'
+      data.event.isOpen
+        ? ' Sự kiện đang mở — sau khi xóa, khách mới của sự kiện này không vào hàng chờ nữa.'
         : ''
     }</p>
     <p class="error" id="deleteError" role="alert" hidden>${SAVE_ERROR}</p>

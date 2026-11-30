@@ -16,7 +16,7 @@ import { DisplayServer } from '../src/display/displayServer';
 import type { QueueService } from '../src/queue/queueService';
 import type { AgentServer } from '../src/agent/agentServer';
 import type { DisplaySnapshot } from '../src/types';
-import { BOOTH_LINK } from './helpers/cmsBoothLink';
+import { BOOTH_LINK, NOOP_RUNTIME } from './helpers/cmsBoothLink';
 
 // ---------------------------------------------------------------------------
 // Plan 08-03 Task 1 — the RECEIVING half of D-15, and the structural closure
@@ -123,7 +123,7 @@ function buildUploadApp(opts: { maxBytes?: number; store?: LocalStore } = {}): U
     createCmsIpGate([WHITELISTED_IP]),
     express.json(),
     createRequireSession(sessions, 'cms_session'),
-    createCmsEventRoutes(store, { uploadDir, maxBytes }),
+    createCmsEventRoutes(store, NOOP_RUNTIME, { uploadDir, maxBytes }),
   );
 
   return { app, uploadDir, cookie: `cms_session=${token}`, store };
@@ -491,7 +491,8 @@ describe('the upload tracer: operator uploads a logo and the room screen receive
       .send({ logo_url: uploaded.body.url });
     expect(saved.status).toBe(200);
 
-    await request(app).post(`/cms/api/events/${created.body.id}/activate`).set('Cookie', cookie).expect(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    store.setActiveEvent(created.body.id);
 
     const after = await awaitSnapshot(ws, (snap) => snap.eventConfig.name === 'Tiệc cưới B');
     expect(after.eventConfig.logoUrl).toBe(uploaded.body.url);

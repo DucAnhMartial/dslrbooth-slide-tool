@@ -1,3 +1,4 @@
+import { NOOP_RUNTIME } from './helpers/cmsBoothLink';
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -77,7 +78,7 @@ function build(store: LocalStore = makeStore()): Harness {
     express.urlencoded({ extended: false }),
     express.json(),
     createRequireSession(sessions, 'cms_session'),
-    createCmsEventRoutes(store, { uploadDir: makeTmpDir('gsd-cms-switch-uploads-'), maxBytes: 5_242_880 }),
+    createCmsEventRoutes(store, NOOP_RUNTIME, { uploadDir: makeTmpDir('gsd-cms-switch-uploads-'), maxBytes: 5_242_880 }),
   );
   return { app, cookie: `cms_session=${token}`, store };
 }
@@ -200,97 +201,46 @@ afterEach(async () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-02 — the warning, and the fact that it is a warning
+// Multi-event: the global switch is replaced by per-event open/close
 // ---------------------------------------------------------------------------
 
-describe('D-02: switching the live event states how many guests are waiting', () => {
-  it('names the live queue length in the confirmation view', async () => {
-    const h = build();
-    seedQueue(h.store, 3);
-    const id = await createEvent(h, 'Tiệc cưới B');
-
-    const res = await request(h.app).get(`/cms/events/${id}/activate`).set('Cookie', h.cookie);
-
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('3');
-    expect(res.text).toMatch(/3 khách đang chờ/);
-  });
-
-  it('reports zero waiting guests without inventing a warning', async () => {
+describe('open/close replaces the activate switch', () => {
+  it('has no activate route any more', async () => {
     const h = build();
     const id = await createEvent(h, 'Tiệc cưới B');
-
-    const res = await request(h.app).get(`/cms/events/${id}/activate`).set('Cookie', h.cookie);
-    expect(res.text).toContain('Hiện không có khách nào đang chờ');
+    await request(h.app).get(`/cms/events/${id}/activate`).set('Cookie', h.cookie).expect(404);
+    await request(h.app).post(`/cms/api/events/${id}/activate`).set('Cookie', h.cookie).send({ confirmed: true }).expect(404);
   });
 
-  it('ALLOWS the switch with guests queued once the confirmation is carried', async () => {
-    const h = build();
-    seedQueue(h.store, 3);
-    const first = await createEvent(h, 'Sự kiện 1');
-    const second = await createEvent(h, 'Sự kiện 2');
-    await request(h.app).post(`/cms/api/events/${first}/activate`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);
-
-    const res = await request(h.app)
-      .post(`/cms/api/events/${second}/activate`)
-      .set('Cookie', h.cookie)
-      .send({ confirmed: true });
-
-    // Blocking here is the behaviour D-02 rejected on measured evidence.
-    expect(res.status).toBe(200);
-    expect(res.body.activeEventId).toBe(second);
-    expect(h.store.getActiveEventId()).toBe(second);
-  });
-
-  it('enforces the confirmation on the SERVER — an unconfirmed switch with guests waiting is refused', async () => {
-    const h = build();
-    seedQueue(h.store, 2);
-    const first = await createEvent(h, 'Sự kiện 1');
-    const second = await createEvent(h, 'Sự kiện 2');
-    await request(h.app).post(`/cms/api/events/${first}/activate`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);
-
-    const res = await request(h.app).post(`/cms/api/events/${second}/activate`).set('Cookie', h.cookie).send({});
-
-    // A dialog the browser can skip is not the decision D-02 asks for.
-    expect(res.status).toBe(409);
-    expect(res.body.waitingGuests).toBe(2);
-    expect(h.store.getActiveEventId()).toBe(first);
-  });
-
-  it('needs no confirmation when nobody is waiting — the prompt exists for the queue, not for ceremony', async () => {
+  it('enforces the open confirmation on the SERVER — an unconfirmed open is refused', async () => {
     const h = build();
     const id = await createEvent(h, 'Sự kiện 1');
-
-    const res = await request(h.app).post(`/cms/api/events/${id}/activate`).set('Cookie', h.cookie).send({});
-    expect(res.status).toBe(200);
-    expect(h.store.getActiveEventId()).toBe(id);
+    const res = await request(h.app).post(`/cms/api/events/${id}/open`).set('Cookie', h.cookie).send({});
+    // A dialog the browser can skip is not a confirmation.
+    expect(res.status).toBe(409);
+    expect(h.store.getOpenEvents()).toEqual([]);
   });
 });
 
 // ---------------------------------------------------------------------------
-// D-01/D-02 — the queue is not this route's business
+// D-01 — the queue is not this route's business
 // ---------------------------------------------------------------------------
 
-describe('the switch writes ONLY the active-event pointer', () => {
-  it('leaves queue_job and booth_state byte-identical across the switch', async () => {
+describe('open/close writes ONLY the event row', () => {
+  it('leaves queue_job and booth_state byte-identical across open and close', async () => {
     const h = build();
     seedQueue(h.store, 3);
     h.store.setBoothBusy('reg-0');
-    const first = await createEvent(h, 'Sự kiện 1');
-    const second = await createEvent(h, 'Sự kiện 2');
-    await request(h.app).post(`/cms/api/events/${first}/activate`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);
+    const id = await createEvent(h, 'Sự kiện 1');
 
     const before = dumpTables(h.store);
-    await request(h.app)
-      .post(`/cms/api/events/${second}/activate`)
-      .set('Cookie', h.cookie)
-      .send({ confirmed: true })
-      .expect(200);
+    await request(h.app).post(`/cms/api/events/${id}/open`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);
+    await request(h.app).post(`/cms/api/events/${id}/close`).set('Cookie', h.cookie).send({ confirmed: true }).expect(200);
     const after = dumpTables(h.store);
 
     expect(after.queue).toEqual(before.queue);
     expect(after.booth).toEqual(before.booth);
-    // ...and the queue is still SERVING those guests, not merely unchanged.
+    // Closing keeps waiting guests: nothing was failed or removed.
     expect(h.store.getQueueLength()).toBe(3);
   });
 });
@@ -305,7 +255,8 @@ describe('CMS-02: one switch updates every connected screen', () => {
     const { port } = await startDisplay(h.store);
     const first = await createEvent(h, 'Sự kiện 1');
     const second = await createEvent(h, 'Sự kiện 2');
-    await request(h.app).post(`/cms/api/events/${second}/activate`).set('Cookie', h.cookie).send({}).expect(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    h.store.setActiveEvent(second);
     await request(h.app)
       .post(`/cms/api/events/${second}`)
       .set('Cookie', h.cookie)
@@ -315,11 +266,7 @@ describe('CMS-02: one switch updates every connected screen', () => {
     const ws = connectDisplayClient(port);
     await awaitSnapshot(ws, (snap) => snap.eventConfig.name === 'Sự kiện 2');
 
-    await request(h.app)
-      .post(`/cms/api/events/${first}/activate`)
-      .set('Cookie', h.cookie)
-      .send({ confirmed: true })
-      .expect(200);
+    h.store.setActiveEvent(first);
 
     const after = await awaitSnapshot(ws, (snap) => snap.eventConfig.name === 'Sự kiện 1');
     expect(after.eventConfig.id).toBe(first);
@@ -354,7 +301,7 @@ describe('D-03: nothing in the CMS can schedule an activation', () => {
     const h = build();
     const id = await createEvent(h, 'Sự kiện 1');
 
-    for (const url of ['/cms/events', '/cms/events/new', `/cms/events/${id}`, `/cms/events/${id}/activate`]) {
+    for (const url of ['/cms/events', '/cms/events/new', `/cms/events/${id}`, `/cms/events/${id}/open`, `/cms/events/${id}/close`]) {
       const res = await request(h.app).get(url).set('Cookie', h.cookie);
       expect(res.text, `${url} must offer no scheduling control`).not.toContain('type="datetime-local"');
       expect(res.text, `${url} must offer no scheduling control`).not.toContain('type="date"');
@@ -436,7 +383,7 @@ describe('deleting an event removes exactly what the confirmation promises', () 
   it('clears the pointer when the ACTIVE event is deleted, and screens fall back to the defaults', async () => {
     const h = build();
     const id = await createEvent(h, 'Sự kiện đang phát');
-    await request(h.app).post(`/cms/api/events/${id}/activate`).set('Cookie', h.cookie).send({}).expect(200);
+    h.store.setActiveEvent(id);
 
     await request(h.app)
       .post(`/cms/api/events/${id}/delete`)

@@ -336,7 +336,7 @@ describe('event creation and the single-active-event pointer (D-01)', () => {
     expect(config?.photoDurationMs).toBe(DEFAULT_EVENT_CONFIG.photoDurationMs);
   });
 
-  it('activating a second event REPLACES the pointer rather than adding a row', async () => {
+  it('setting a second active event REPLACES the pointer rather than adding a row', async () => {
     const store = makeStore();
     const app = buildCmsApp(store);
     const cookie = await login(app);
@@ -344,8 +344,9 @@ describe('event creation and the single-active-event pointer (D-01)', () => {
     const first = await request(app).post('/cms/api/events').set('Cookie', cookie).send({ name: 'Sự kiện 1' });
     const second = await request(app).post('/cms/api/events').set('Cookie', cookie).send({ name: 'Sự kiện 2' });
 
-    await request(app).post(`/cms/api/events/${first.body.id}/activate`).set('Cookie', cookie).expect(200);
-    await request(app).post(`/cms/api/events/${second.body.id}/activate`).set('Cookie', cookie).expect(200);
+    // The CMS no longer moves this pointer (multi-event); the store still keeps it single-row.
+    store.setActiveEvent(first.body.id);
+    store.setActiveEvent(second.body.id);
 
     const db = new Database(storePaths.get(store)!, { readonly: true });
     const count = db.prepare('SELECT COUNT(*) AS n FROM active_event').get() as { n: number };
@@ -357,13 +358,22 @@ describe('event creation and the single-active-event pointer (D-01)', () => {
     expect(store.getActiveEventConfig().name).toBe('Sự kiện 2');
   });
 
-  it('event creation and activation both require a session (layer two is live on mutations)', async () => {
+  it('event creation, open, close and code linking all require a session (layer two is live on mutations)', async () => {
     const store = makeStore();
     const app = buildCmsApp(store);
 
     const create = await request(app).post('/cms/api/events').send({ name: 'Không được phép' });
     expect(create.status).toBe(401);
     expect(store.listEvents()).toHaveLength(0);
+
+    const event = store.createEvent({ name: 'Sự kiện' });
+    for (const action of ['open', 'close']) {
+      const res = await request(app).post(`/cms/api/events/${event.id}/${action}`).send({ confirmed: true });
+      expect(res.status).toBe(401);
+    }
+    const link = await request(app).post(`/cms/api/events/${event.id}/ets-code`).send({ etsEventCode: 'EVT1' });
+    expect(link.status).toBe(401);
+    expect(store.listEvents()[0]).toMatchObject({ isOpen: false, etsEventCode: null });
   });
 });
 
@@ -421,7 +431,7 @@ describe('UI-01: the shipped default config holds with zero events', () => {
 // The tracer proper — login to a live screen, end to end (D-01, D-12, CMS-02)
 // ---------------------------------------------------------------------------
 
-describe('the tracer: login -> create -> activate -> live screen feed', () => {
+describe('the tracer: login -> create -> open -> live screen feed', () => {
   it('drives one path from CMS login to a connected screen receiving the event config, with no reload', async () => {
     const store = makeStore();
     const app = buildCmsApp(store);
@@ -441,9 +451,12 @@ describe('the tracer: login -> create -> activate -> live screen feed', () => {
     expect(created.status).toBe(201);
 
     await request(app)
-      .post(`/cms/api/events/${created.body.id}/activate`)
+      .post(`/cms/api/events/${created.body.id}/open`)
       .set('Cookie', cookie)
+      .send({ confirmed: true })
       .expect(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    store.setActiveEvent(created.body.id);
 
     const after = await awaitSnapshot(ws, (snap) => snap.eventConfig.name === 'Tiệc cưới A');
 

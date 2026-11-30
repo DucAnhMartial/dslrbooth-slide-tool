@@ -9,3 +9,6 @@ import type { BoothRuntime } from '../../src/booth/boothRuntime';
  * router factory call supplying its fourth argument.
  */
 export const BOOTH_LINK = { all: () => [], refresh: () => {} } as unknown as BoothRuntime;
+
+/** The booth runtime stub for CMS routers: event open/close/link only needs refresh(). */
+export const NOOP_RUNTIME = BOOTH_LINK;

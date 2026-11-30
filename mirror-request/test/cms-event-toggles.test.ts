@@ -1,3 +1,4 @@
+import { NOOP_RUNTIME } from './helpers/cmsBoothLink';
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -71,7 +72,7 @@ function build(store: LocalStore = makeStore()): Harness {
     express.urlencoded({ extended: false }),
     express.json(),
     createRequireSession(sessions, 'cms_session'),
-    createCmsEventRoutes(store, { uploadDir: makeTmpDir('gsd-cms-toggles-uploads-'), maxBytes: 5_242_880 }),
+    createCmsEventRoutes(store, NOOP_RUNTIME, { uploadDir: makeTmpDir('gsd-cms-toggles-uploads-'), maxBytes: 5_242_880 }),
   );
   return { app, cookie: `cms_session=${token}`, store };
 }
@@ -359,7 +360,8 @@ describe('CMS event save — a toggle reaches a live WS /display snapshot with n
   it('saving show_guest_name=false is carried to the next snapshot for the active event', async () => {
     const h = build();
     const id = await createEvent(h, 'Sự kiện đang phát');
-    await request(h.app).post(`/cms/api/events/${id}/activate`).set('Cookie', h.cookie).send({}).expect(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    h.store.setActiveEvent(id);
 
     const { port } = await startDisplay(h.store);
     const ws = connectDisplayClient(port);
@@ -375,7 +377,8 @@ describe('CMS event save — a toggle reaches a live WS /display snapshot with n
   it('saving hero_enabled=false is carried to the next snapshot for the active event', async () => {
     const h = build();
     const id = await createEvent(h, 'Sự kiện đang phát 2');
-    await request(h.app).post(`/cms/api/events/${id}/activate`).set('Cookie', h.cookie).send({}).expect(200);
+    // The TV still follows the global pointer until it is chosen by ?event= (multi-event Task 9).
+    h.store.setActiveEvent(id);
 
     const { port } = await startDisplay(h.store);
     const ws = connectDisplayClient(port);

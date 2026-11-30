@@ -277,6 +277,8 @@ export interface EventSummary {
   name: string;
   createdAt: number;
   updatedAt: number;
+  etsEventCode: string | null;
+  isOpen: boolean;
 }
 
 /**
@@ -2573,7 +2575,7 @@ export class LocalStore {
     this.db.prepare(
       `INSERT INTO event (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`
     ).run(id, input.name, now, now);
-    return { id, name: input.name, createdAt: now, updatedAt: now };
+    return { id, name: input.name, createdAt: now, updatedAt: now, etsEventCode: null, isOpen: false };
   }
 
   /**
@@ -2618,13 +2620,15 @@ export class LocalStore {
   /** Newest first — the order the CMS event list renders. */
   listEvents(): EventSummary[] {
     const rows = this.db
-      .prepare('SELECT id, name, created_at, updated_at FROM event ORDER BY created_at DESC')
-      .all() as Array<{ id: string; name: string; created_at: number; updated_at: number }>;
+      .prepare('SELECT id, name, created_at, updated_at, ets_event_code, is_open FROM event ORDER BY created_at DESC')
+      .all() as Array<{ id: string; name: string; created_at: number; updated_at: number; ets_event_code: string | null; is_open: number }>;
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      etsEventCode: row.ets_event_code,
+      isOpen: row.is_open === 1,
     }));
   }
 
