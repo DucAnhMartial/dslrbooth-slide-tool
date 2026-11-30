@@ -132,6 +132,14 @@ describe('Test 2 — the sweeper is registered in the process lifecycle', () => 
     expect(code.indexOf('photoSweeper.stop()')).toBeGreaterThan(code.indexOf('notifier.stop()'));
   });
 
+  it('index.ts resolves swept photos without a booth runtime, so a job of an event with no booth is retried', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8');
+    const block = src.slice(src.indexOf('createPhotoImageSweeper({'), src.indexOf('localPrefix:'));
+    expect(block).not.toMatch(/runtime\./);
+    expect(block).toMatch(/photoResolver\.resolveAndStorePhotoImage\(/);
+    expect(src).toMatch(/const photoResolver = createQueueService\(undefined, undefined, store\);/);
+  });
+
   it('start() twice makes one timer, stop() clears it, stop() twice does not throw', () => {
     const { store } = makeStore();
     const setSpy = vi.spyOn(globalThis, 'setInterval');

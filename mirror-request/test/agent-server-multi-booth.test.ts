@@ -152,4 +152,15 @@ describe('AgentServer: one live connection per booth', () => {
     expect(got).toEqual(['session_start']);
     expect(frames.filter((f) => f.type === 'event_ack')).toHaveLength(1);
   });
+
+  it('an event its handler declines (returns false) is not event_acked', async () => {
+    const a = await connect('tok-a');
+    const frames: Array<Record<string, unknown>> = [];
+    a.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
+    agentServer?.channel('A').registerEventHandler((_type, jobId) => (jobId === 'foreign' ? false : undefined));
+    a.send(JSON.stringify({ type: 'event', event: 'file_upload', jobId: 'foreign', event_id: 'ev-1' }));
+    a.send(JSON.stringify({ type: 'event', event: 'file_upload', jobId: 'own', event_id: 'ev-2' }));
+    await tick();
+    expect(frames.filter((f) => f.type === 'event_ack')).toEqual([{ type: 'event_ack', event_id: 'ev-2' }]);
+  });
 });

@@ -11,11 +11,11 @@ vi.mock('../src/queue/queueService', async (importOriginal) => {
   return { ...actual, createQueueService: vi.fn(actual.createQueueService) };
 });
 
-import { createQueueService } from '../src/queue/queueService';
+import { createQueueService, PENDING_PRINT_EXPIRY_MS } from '../src/queue/queueService';
 import { BoothRuntime, defaultBoothQueue, legacyTokenDrifted } from '../src/booth/boothRuntime';
 
 type Ack = (jobId: string, ok: boolean, err?: string) => void;
-type Ev = (type: string, jobId?: string, payload?: Record<string, unknown>) => void;
+type Ev = (type: string, jobId?: string, payload?: Record<string, unknown>) => unknown;
 
 interface FakeChannel extends AgentChannel {
   online: boolean;
@@ -23,6 +23,7 @@ interface FakeChannel extends AgentChannel {
   ack: Ack | null;
   event: Ev | null;
   config: (() => Record<string, unknown> | undefined) | null;
+  disconnect: (() => void) | null;
 }
 
 function fakeChannel(): FakeChannel {
@@ -32,14 +33,15 @@ function fakeChannel(): FakeChannel {
     ack: null,
     event: null,
     config: null,
+    disconnect: null,
     sendCommand(p) { c.sent.push(p); return true; },
     sendEvent() { return true; },
     isAgentOnline() { return c.online; },
     registerAckHandler(fn) { c.ack = fn; },
     registerEventHandler(fn) { c.event = fn; },
-    registerDisconnectHandler() {},
+    registerDisconnectHandler(fn) { c.disconnect = fn; },
     registerConfigRequestHandler(fn) { c.config = fn; },
-    clearHandlers() { c.ack = null; c.event = null; },
+    clearHandlers() { c.ack = null; c.event = null; c.disconnect = null; },
   };
   return c;
 }
@@ -196,7 +198,8 @@ describe('BoothRuntime', () => {
     expect(ch(a).sent.map((s) => s.jobId)).toEqual(['a1']);
     expect(status('a2')).toBe('queued');
     expect(runtime!.forEvent(ea)).toBeUndefined();
-    expect(ch(a).event).toBeNull();
+    // Retired: only a late upload/printing/ack of its jobs is still taken; a session frame is declined.
+    expect(ch(a).event?.('session_start', 'a2', {})).toBe(false);
   });
 
   it('re-attaching a busy booth starts the new event\'s queue only after the old session drains', () => {
@@ -327,5 +330,122 @@ describe('BoothRuntime', () => {
     expect(legacyTokenDrifted(store, 'tok')).toBe(false);
     expect(legacyTokenDrifted(store, '')).toBe(false);
     expect(legacyTokenDrifted(store, 'tok-changed')).toBe(true);
+  });
+
+  it('a booth moved away and back before its session ends keeps calling its event\'s guests', () => {
+    const ea = openEvent('A');
+    const eb = openEvent('B');
+    const a = booth('Booth A', ea);
+    addJob('a1', ea);
+    addJob('a2', ea);
+    newRuntime().start();
+    advance(11_000);
+    expect(ch(a).sent.map((s) => s.jobId)).toEqual(['a1']);
+
+    store.attachBooth(a, eb);
+    runtime!.refresh();
+    store.attachBooth(a, ea);
+    runtime!.refresh();
+    store.forBooth(a, ea).setBoothIdle(); // the session ends
+    advance(11_000);
+    expect(ch(a).sent.map((s) => s.jobId)).toEqual(['a1', 'a2']);
+  });
+
+  it('one queue per event: a booth attached to an event another booth is draining waits for the drain', () => {
+    const ea = openEvent('A');
+    const eb = openEvent('B');
+    const x = booth('Booth X', ea);
+    addJob('a1', ea);
+    newRuntime().start();
+    advance(11_000);
+    expect(ch(x).sent.map((s) => s.jobId)).toEqual(['a1']);
+
+    store.attachBooth(x, eb);
+    const y = booth('Booth Y', ea);
+    runtime!.refresh();
+    advance(11_000);
+    expect(runtime!.forEvent(ea)?.boothId).toBe(x);
+    expect(ch(y).event).toBeNull();
+    expect(ch(y).sent).toEqual([]);
+    expect(status('a1')).toBe('dispatched'); // Y's recovery never swept X's guest
+
+    ch(x).disconnect?.(); // before session_start: X's own guest goes back in line
+    expect(status('a1')).toBe('queued');
+    advance(1_000);
+    expect(runtime!.forEvent(ea)?.boothId).toBe(y);
+    advance(11_000);
+    expect(ch(y).sent.map((s) => s.jobId)).toEqual(['a1']);
+
+    ch(x).disconnect?.(); // X, now on B, dropping again never touches Y's guest
+    expect(status('a1')).toBe('dispatched');
+  });
+
+  const upload = { param3: 'print', param2: 'https://share.example/i/a1' };
+  function drainedWithOpenSlot(nextEvent: string | null): { x: string; ea: string } {
+    const ea = openEvent('A');
+    const x = booth('Booth X', ea);
+    addJob('a1', ea);
+    newRuntime().start();
+    advance(11_000);
+    expect(ch(x).sent.map((s) => s.jobId)).toEqual(['a1']);
+    store.forBooth(x, ea).openOrOverwritePendingPrint({
+      jobId: 'a1', compositePath: 'C:\\dslrBooth\\A\\Prints\\a1.jpg', attemptNo: 1,
+      openedAt: Date.now(), expiresAt: Date.now() + PENDING_PRINT_EXPIRY_MS,
+    });
+    store.attachBooth(x, nextEvent);
+    runtime!.refresh();
+    store.forBooth(x, ea).setBoothIdle(); // the session ends; the print upload trails it
+    advance(1_000);
+    expect(runtime!.forEvent(ea)).toBeUndefined();
+    return { x, ea };
+  }
+
+  it('a late print upload for the old event still reaches its job after the handover', () => {
+    const eb = openEvent('B');
+    const { x } = drainedWithOpenSlot(eb);
+    expect(runtime!.forEvent(eb)?.boothId).toBe(x);
+
+    expect(ch(x).event?.('file_upload', 'a1', upload)).not.toBe(false);
+    expect(store.getPendingPrint('a1')?.photoUrl).toBe(upload.param2);
+  });
+
+  it('a late frame past the late window, or for any other event\'s job, is left unhandled so it is not acked', () => {
+    const ec = openEvent('C');
+    addJob('c1', ec);
+    const { x } = drainedWithOpenSlot(null);
+    expect(ch(x).event?.('file_upload', 'c1', upload)).toBe(false);
+    expect(ch(x).event?.('session_start', 'a1', {})).toBe(false);
+    expect(ch(x).event?.('file_upload', 'a1', upload)).not.toBe(false); // detached, still in the window
+    expect(store.getPendingPrint('a1')?.photoUrl).toBe(upload.param2);
+
+    advance(PENDING_PRINT_EXPIRY_MS + 1_000);
+    expect(ch(x).event?.('file_upload', 'a1', upload) ?? false).toBe(false);
+  });
+
+  it('a countdown running when the event closes calls nobody', () => {
+    const ea = openEvent('A');
+    const a = booth('Booth A', ea);
+    addJob('a1', ea);
+    newRuntime().start();
+    advance(300);
+    expect(store.forBooth(a, ea).getBoothState()).toBe('ANNOUNCING');
+
+    store.closeEvent(ea);
+    runtime!.refresh();
+    advance(11_000);
+    expect(ch(a).sent).toEqual([]);
+    expect(status('a1')).toBe('queued');
+    expect(store.forBooth(a, ea).getBoothState()).toBe('IDLE');
+    expect(runtime!.forEvent(ea)?.queue.getAnnouncement()).toBeNull();
+  });
+
+  it('one booth failing to build does not stop the others, and is retried on the next refresh', () => {
+    booth('Booth A', openEvent('A'));
+    booth('Booth B', openEvent('B'));
+    vi.mocked(createQueueService).mockImplementationOnce(() => { throw new Error('boom'); });
+    expect(() => newRuntime().start()).not.toThrow();
+    expect(runtime!.all()).toHaveLength(1);
+    runtime!.refresh();
+    expect(runtime!.all()).toHaveLength(2);
   });
 });
