@@ -12,6 +12,7 @@ import { DisplayServer } from './display/displayServer';
 import { createPhotoImageSweeper, PHOTO_SWEEP_RESOLVE_TIMEOUT_MS } from './photos/photoImageSweeper';
 import { PHOTO_ROUTE_PREFIX } from './photos/photoAssetStore';
 import { createApp } from './app';
+import { createQueueService } from './queue/queueService';
 
 const config = getConfig();
 const log = labelLogger('server');
@@ -46,17 +47,13 @@ const displayServer = new DisplayServer(queue, agentServer);
 // itself calls, so the sweep and the first attempt cannot drift apart; and it
 // is handed the route prefix by parameter rather than re-spelling it, so the
 // "is this image_url already local?" test cannot drift from the route either.
+// resolveAndStorePhotoImage is jobId-keyed and scope-free, so a QueueService on
+// the root store resolves a job of any event, booth or not. Used ONLY for this:
+// never started and bound to no channel, so it dispatches nothing.
+const photoResolver = createQueueService(undefined, undefined, store);
 const photoSweeper = createPhotoImageSweeper({
   store,
-  // The job's own booth queue; a job whose event has no running booth is skipped this round.
-  resolveAndStore: async (jobId, shareUrl, opts) => {
-    const owner = runtime.forJob(jobId);
-    if (!owner) {
-      log.debug(`Photo sweep: job ${jobId} has no running booth; skipped`);
-      return;
-    }
-    await owner.queue.resolveAndStorePhotoImage(jobId, shareUrl, opts);
-  },
+  resolveAndStore: (jobId, shareUrl, opts) => photoResolver.resolveAndStorePhotoImage(jobId, shareUrl, opts),
   localPrefix: PHOTO_ROUTE_PREFIX,
   intervalMs: config.PHOTO_SWEEP_INTERVAL_MS,
   limit: config.PHOTO_SWEEP_LIMIT,
