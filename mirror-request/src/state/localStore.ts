@@ -2629,7 +2629,9 @@ export class LocalStore {
   }
 
   /** Link (or unlink, with null) a CMS event to an ets_web event_code; one code maps to at most one event. */
-  linkEventToEts(eventId: string, etsEventCode: string | null): void {
+  linkEventToEts(eventId: string, rawCode: string | null): void {
+    // A stray space would silently keep every guest of the event out of the queue.
+    const etsEventCode = rawCode?.trim() || null;
     if (etsEventCode !== null) {
       const other = this.db
         .prepare('SELECT id FROM event WHERE ets_event_code = ? AND id <> ?')
@@ -2653,7 +2655,8 @@ export class LocalStore {
   }
 
   /** The CMS event that takes this ticket now, or undefined (no code, unlinked, closed, or before the cut-off). */
-  resolveIntakeEvent(etsEventCode: string | null, receivedAt: number): string | undefined {
+  resolveIntakeEvent(rawCode: string | null, receivedAt: number): string | undefined {
+    const etsEventCode = rawCode?.trim() || null;
     if (etsEventCode === null) return undefined;
     const row = this.db
       .prepare('SELECT id FROM event WHERE ets_event_code = ? AND is_open = 1 AND opened_at <= ?')
@@ -2669,6 +2672,9 @@ export class LocalStore {
   }
 
   getActiveEventId(): string | undefined {
+    // A booth-scoped store belongs to exactly one event: its photos and
+    // history must never be filed under the global pointer (multi-event).
+    if (this.eventId !== null) return this.eventId;
     const row = this.db.prepare('SELECT event_id FROM active_event WHERE id = 1').get() as
       | { event_id: string | null }
       | undefined;
@@ -3150,7 +3156,10 @@ export class LocalStore {
     if (!legacyToken) return;
     this.db.prepare(
       `INSERT INTO booth (id, name, token_hash, event_id, created_at)
-       VALUES ('default', 'Booth mặc định', ?, (SELECT event_id FROM active_event WHERE id = 1), ?)
+       VALUES ('default', 'Booth mặc định', ?,
+         -- adopt the old active event only if no booth has taken it (event_id is UNIQUE)
+         (SELECT a.event_id FROM active_event a WHERE a.id = 1
+            AND NOT EXISTS (SELECT 1 FROM booth b WHERE b.event_id = a.event_id)), ?)
        ON CONFLICT(id) DO NOTHING`
     ).run(hashBoothToken(legacyToken), Date.now());
   }

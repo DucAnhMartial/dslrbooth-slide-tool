@@ -10,6 +10,7 @@ import logger from '../src/logging/logger';
 import { DBPoller } from '../src/ingestion/dbPoller';
 import { createMirrorReceiver } from '../src/ingestion/mirrorReceiver';
 import { jsonWithRawBody } from '../src/ingestion/webhookAuth';
+import { openWebhookEvent } from './helpers/webhookEvent';
 
 // dbPoller.ts loads mysql2 through a lazy runtime require(); the established
 // way to intercept it (see test/db-poller.test.ts) is to spy on the real
@@ -255,9 +256,11 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
     const SECRET = '';
     let onEnqueue: ReturnType<typeof vi.fn>;
     let app: express.Express;
+    let eventCode: string;
 
     beforeEach(() => {
       onEnqueue = vi.fn();
+      eventCode = openWebhookEvent(store);
       app = express();
       app.use(jsonWithRawBody());
       // hmacSecret '' disables signature checking: auth is not what is under
@@ -271,6 +274,7 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
       email: '',
       phone: '',
       mode: 'standard',
+      event_code: eventCode,
       ...extra,
     });
 
@@ -314,7 +318,7 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
       store.markProcessed('receiver-atomic-11a');
       const byProcessed = await request(app).post('/on-register').send(body('receiver-atomic-11a'));
       expect(byProcessed.status).toBe(200);
-      expect(byProcessed.body).toEqual({ duplicate: true, jobId: 'receiver-atomic-11a' });
+      expect(byProcessed.body).toEqual({ duplicate: true }); // no job behind this id, so no jobId is echoed (multi-event)
       expect(store.getJob('receiver-atomic-11a')).toBeUndefined();
       expect(store.getRegistration('receiver-atomic-11a')).toBeUndefined();
 
