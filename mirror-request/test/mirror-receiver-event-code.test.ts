@@ -103,6 +103,7 @@ describe('POST /on-register routes by event_code', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.duplicate).toBe(true);
+    expect(res.body.jobId).toBeUndefined(); // no job exists, so none is echoed
     expect(store.getJob('reg-5')).toBeUndefined();
   });
 });

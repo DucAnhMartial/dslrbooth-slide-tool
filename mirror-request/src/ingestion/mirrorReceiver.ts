@@ -50,7 +50,8 @@ export function createMirrorReceiver(store: LocalStore, whitelist: string[], opt
     // before: an id seen at any point in the past (even outside the dedup
     // window) always echoes its own jobId.
     if (store.isProcessed(id)) {
-      return res.status(200).json({ duplicate: true, jobId: id });
+      // Multi-event: an id stored without a job (202) has no job to echo.
+      return res.status(200).json(store.getJob(id) ? { duplicate: true, jobId: id } : { duplicate: true });
     }
 
     // D-01/D-03 time-windowed dedup by id only. D-02's email/phone fallback is

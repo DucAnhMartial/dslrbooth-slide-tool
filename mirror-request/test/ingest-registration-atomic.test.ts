@@ -318,7 +318,7 @@ describe('the two ingestion paths share one atomic ingestRegistration (STO-03)',
       store.markProcessed('receiver-atomic-11a');
       const byProcessed = await request(app).post('/on-register').send(body('receiver-atomic-11a'));
       expect(byProcessed.status).toBe(200);
-      expect(byProcessed.body).toEqual({ duplicate: true, jobId: 'receiver-atomic-11a' });
+      expect(byProcessed.body).toEqual({ duplicate: true }); // no job behind this id, so no jobId is echoed (multi-event)
       expect(store.getJob('receiver-atomic-11a')).toBeUndefined();
       expect(store.getRegistration('receiver-atomic-11a')).toBeUndefined();
 
