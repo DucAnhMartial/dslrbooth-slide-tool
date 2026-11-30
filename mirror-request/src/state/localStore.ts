@@ -2664,6 +2664,18 @@ export class LocalStore {
     return row?.id;
   }
 
+  /** /health: tickets since `sinceMs` with no job, grouped by an ets_web event code no CMS event carries (null = no code). */
+  countUnlinkedEtsEventTickets(sinceMs: number): Array<{ etsEventCode: string | null; tickets24h: number }> {
+    const rows = this.db.prepare(`
+      SELECT NULLIF(TRIM(r.ets_event_code), '') AS code, COUNT(*) AS n FROM registration r
+      WHERE r.received_at >= ?
+        AND NOT EXISTS (SELECT 1 FROM queue_job q WHERE q.registration_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM event e WHERE e.ets_event_code = NULLIF(TRIM(r.ets_event_code), ''))
+      GROUP BY code ORDER BY n DESC
+    `).all(sinceMs) as Array<{ code: string | null; n: number }>;
+    return rows.map((r) => ({ etsEventCode: r.code, tickets24h: Number(r.n) }));
+  }
+
   getOpenEvents(): Array<{ id: string; name: string; etsEventCode: string | null }> {
     const rows = this.db
       .prepare('SELECT id, name, ets_event_code FROM event WHERE is_open = 1 ORDER BY created_at ASC')

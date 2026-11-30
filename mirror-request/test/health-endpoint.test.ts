@@ -531,19 +531,16 @@ describe('reconciliation warnings (OBS-01 / OBS-02)', () => {
   });
 });
 
-describe('queue holds on /health (Lane Q getters, wired at merge)', () => {
-  it('warns while the queue is held on a dslrBooth config fault', () => {
-    const report = buildHealthReport(makeDeps({ boothFault: () => true }));
+describe('queue holds on /health (per booth since multi-event)', () => {
+  const booth = { boothId: 'b1', name: 'Booth 1', eventId: null, agentOnline: true, boothState: 'IDLE', queued: 0 };
+
+  it('warns while a booth is held on a dslrBooth config fault', () => {
+    const report = buildHealthReport(makeDeps({ booths: () => [{ ...booth, fault: 'Local API unreachable' }] }));
     expect(report.warnings).toEqual([expect.stringContaining('dslrBooth configuration fault')]);
   });
 
-  it('warns with the count of queued jobs the active-event gate holds back', () => {
-    const report = buildHealthReport(makeDeps({ queuedBlockedByEventGate: () => 4 }));
-    expect(report.warnings).toEqual([expect.stringMatching(/^4 queued job\(s\)/)]);
-  });
-
-  it('is quiet when both are clear or not wired', () => {
-    expect(buildHealthReport(makeDeps({ boothFault: () => false, queuedBlockedByEventGate: () => 0 })).warnings).toEqual([]);
+  it('is quiet when no booth is faulted or booths are not wired', () => {
+    expect(buildHealthReport(makeDeps({ booths: () => [booth] })).warnings).toEqual([]);
     expect(buildHealthReport(makeDeps()).warnings).toEqual([]);
   });
 });
