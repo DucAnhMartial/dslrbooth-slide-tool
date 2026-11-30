@@ -44,7 +44,7 @@ export function toGivenName(fullName: string): string {
 
 export class DisplayServer {
   private clients: Set<WSType> = new Set();
-  private queue: QueueService;
+  private queue: Pick<QueueService, 'getBoothFault' | 'getAnnouncement' | 'getQueueLength'>;
   private agent: AgentServer;
   private store: LocalStore;
   private displayWhitelist: string[];
@@ -58,7 +58,7 @@ export class DisplayServer {
   private lastSent: string | null = null;
 
   constructor(
-    queue: QueueService,
+    queue: Pick<QueueService, 'getBoothFault' | 'getAnnouncement' | 'getQueueLength'>,
     agent: AgentServer,
     store: LocalStore = getStore(),
     opts: { displayWhitelist?: string[]; pollIntervalMs?: number; heroMomentDurationMs?: number } = {},

@@ -64,19 +64,29 @@ export interface AgentChannel {
   registerEventHandler(fn: AgentEventHandler): void;
   registerDisconnectHandler(fn: () => void): void;
   registerConfigRequestHandler(fn: AgentConfigRequestHandler): void;
+  /** Drops the ack/event/disconnect handlers (not the config one); events are then left unacked for replay. */
+  clearHandlers(): void;
 }
 
 class BoothChannel implements AgentChannel {
   conn: AgentConn | null = null;
-  ackHandler: AgentAckHandler = () => {};
-  eventHandler: AgentEventHandler = () => {};
-  disconnectHandler: () => void = () => {};
+  // null = no running queue takes this booth's frames.
+  ackHandler: AgentAckHandler | null = null;
+  eventHandler: AgentEventHandler | null = null;
+  disconnectHandler: (() => void) | null = null;
   configRequestHandler: AgentConfigRequestHandler = () => undefined;
+  /** One "nobody takes these frames" warning per unhandled stretch, not one per frame. */
+  unhandledWarned = false;
 
-  registerAckHandler(fn: AgentAckHandler): void { this.ackHandler = fn; }
-  registerEventHandler(fn: AgentEventHandler): void { this.eventHandler = fn; }
+  registerAckHandler(fn: AgentAckHandler): void { this.ackHandler = fn; this.unhandledWarned = false; }
+  registerEventHandler(fn: AgentEventHandler): void { this.eventHandler = fn; this.unhandledWarned = false; }
   registerDisconnectHandler(fn: () => void): void { this.disconnectHandler = fn; }
   registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.configRequestHandler = fn; }
+  clearHandlers(): void {
+    this.ackHandler = null;
+    this.eventHandler = null;
+    this.disconnectHandler = null;
+  }
 
   isAgentOnline(): boolean {
     return this.conn !== null && this.conn.online;
@@ -190,6 +200,7 @@ export class AgentServer implements AgentChannel {
   registerEventHandler(fn: AgentEventHandler): void { this.boothChannel(DEFAULT_BOOTH).registerEventHandler(fn); }
   registerDisconnectHandler(fn: () => void): void { this.boothChannel(DEFAULT_BOOTH).registerDisconnectHandler(fn); }
   registerConfigRequestHandler(fn: AgentConfigRequestHandler): void { this.boothChannel(DEFAULT_BOOTH).registerConfigRequestHandler(fn); }
+  clearHandlers(): void { this.boothChannel(DEFAULT_BOOTH).clearHandlers(); }
 
   /**
    * The default booth resolver: compares the bearer token (already stripped
@@ -295,13 +306,25 @@ export class AgentServer implements AgentChannel {
           return;
         }
         const type = msg.type as string;
-        if (type === 'ack') {
-          ch.ackHandler(
+        const ackHandler = ch.ackHandler;
+        const eventHandler = ch.eventHandler;
+        if ((type === 'ack' && !ackHandler) || (type === 'event' && !eventHandler)) {
+          // No queue runs for this booth (not attached to an event, or between
+          // runtimes). No event_ack and no seen-marker: the event stays in the
+          // Agent's outbox and is replayed once a queue takes this booth.
+          if (!ch.unhandledWarned) {
+            ch.unhandledWarned = true;
+            logger.warn(`Agent WS: no queue takes this booth's frames; ${type} left unprocessed${where}`);
+          }
+          return;
+        }
+        if (type === 'ack' && ackHandler) {
+          ackHandler(
             String(msg.jobId ?? ''),
             Boolean(msg.ok),
             typeof msg.errorMessage === 'string' ? msg.errorMessage : undefined
           );
-        } else if (type === 'event') {
+        } else if (type === 'event' && eventHandler) {
           const eventId = typeof msg.event_id === 'string' ? msg.event_id : undefined;
           if (eventId && this.store?.hasSeenAgentEvent(eventId)) {
             ws.send(JSON.stringify({ type: 'event_ack', event_id: eventId }));
@@ -309,7 +332,7 @@ export class AgentServer implements AgentChannel {
             return;
           }
           const apply = (): void => {
-            ch.eventHandler(
+            eventHandler(
               String(msg.event ?? ''),
               typeof msg.jobId === 'string' ? msg.jobId : undefined,
               msg.payload as Record<string, unknown> | undefined,
@@ -354,7 +377,7 @@ export class AgentServer implements AgentChannel {
         if (ch.conn?.id === id) {
           ch.conn = null;
           logger.info(`Agent disconnected${where}`);
-          ch.disconnectHandler();
+          ch.disconnectHandler?.();
         }
       });
 
@@ -424,7 +447,7 @@ export class AgentServer implements AgentChannel {
         ch.conn.online = false;
         try { ch.conn.ws.close(4002, 'heartbeat timeout'); } catch { /* ignore */ }
         ch.conn = null;
-        ch.disconnectHandler();
+        ch.disconnectHandler?.();
       }
     }, this.heartbeatIntervalMs);
   }

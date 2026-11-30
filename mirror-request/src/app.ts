@@ -3,12 +3,11 @@ import path from 'path';
 import fs from 'fs';
 import type { EnvConfig } from './types';
 import type { LocalStore } from './state/localStore';
-import type { QueueService } from './queue/queueService';
+import type { BoothRuntime, DefaultBoothQueue } from './booth/boothRuntime';
 import type { AgentServer } from './agent/agentServer';
 import { labelLogger } from './logging/logger';
 import { createMirrorReceiver } from './ingestion/mirrorReceiver';
 import { jsonWithRawBody } from './ingestion/webhookAuth';
-import { readAgentConfigForAgent } from './agent/agentConfigContract';
 import { renderDisplayPage } from './display/displayPage';
 import { renderSlidesPage, safeInsetFromQuery } from './display/slidesPage';
 import { createStatusRouter } from './status/statusRoute';
@@ -23,7 +22,14 @@ const log = labelLogger('server');
 export interface ServiceDeps {
   config: EnvConfig;
   store: LocalStore;
-  queue: QueueService;
+  /**
+   * Multi-event: one queue per booth. Not read by any route yet; Tasks 8-12
+   * switch status, display, CMS and /health from `queue`/`agentServer` to it.
+   */
+  runtime: BoothRuntime;
+  /** Interim: booth 'default''s queue (defaultBoothQueue(runtime) in production). */
+  queue: DefaultBoothQueue;
+  /** Its single-booth methods (isAgentOnline, sendEvent) are booth 'default''s channel. */
   agentServer: AgentServer;
   // OBS-04: REQUIRED, so `tsc` (which covers src/**, not test/) refuses an
   // index.ts that builds the app without the DB poller - the one wiring step no
@@ -33,8 +39,8 @@ export interface ServiceDeps {
 
 /**
  * Every HTTP route and middleware this service serves, in the ONE order that
- * makes them correct, plus the one non-HTTP wiring step (the Agent's
- * configuration answer) that used to sit inline beside them.
+ * makes them correct. (The Agent's configuration answer that used to sit
+ * here is now per booth, in BoothRuntime.)
  *
  * WHY THIS IS A FUNCTION AND NOT THE TOP OF `index.ts` (plan 08-06):
  * `index.ts` builds its world at module load and calls `app.listen()` there,
@@ -214,18 +220,9 @@ export function createApp(deps: ServiceDeps): express.Express {
     }),
   );
 
-  // UI-02 / D-17: the Agent PULLS its configuration. This is the whole of the
-  // service's side of that round trip — the Agent asks on connect (and again
-  // whenever a CMS save sends it a `reload_config`), and this callback answers
-  // from `agent_config`, projected onto D-16's allow-list. It takes no argument
-  // because there is nothing about the request worth reading: configuration
-  // travels one way.
-  //
-  // Not an HTTP route, and deliberately here anyway: it is wiring, it lives at
-  // the same seam as the routes below, and a service whose Agent link is
-  // unwired looks exactly like a healthy one until a booth asks for its
-  // configuration mid-event.
-  agentServer.registerConfigRequestHandler(() => readAgentConfigForAgent(store));
+  // UI-02 / D-17: the Agent's config_request is answered per booth, from that
+  // booth's agent_config, by BoothRuntime (src/booth/boothRuntime.ts) — no
+  // longer wired here.
 
   app.use(createStatusRouter(store, queue, agentServer, config));
 

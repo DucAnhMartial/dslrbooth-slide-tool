@@ -62,7 +62,7 @@ beforeAll(() => {
   const base = getConfig();
   store = getStore();
   agentServer = new AgentServer();
-  queue = createQueueService(agentServer);
+  queue = createQueueService(agentServer, undefined, store);
   fs.mkdirSync(photoDir, { recursive: true });
   fs.writeFileSync(path.join(photoDir, 'JOB1234.jpg'), JPEG);
   fs.writeFileSync(path.join(photoDir, 'plain.txt'), 'this is not an image\n');

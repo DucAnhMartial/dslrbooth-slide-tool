@@ -41,6 +41,7 @@ import { getStore, type LocalStore } from '../src/state/localStore';
 import { AgentServer } from '../src/agent/agentServer';
 import { DisplayServer } from '../src/display/displayServer';
 import { createQueueService, type QueueService } from '../src/queue/queueService';
+import { BoothRuntime } from '../src/booth/boothRuntime';
 import { createNotificationService } from '../src/notifications/notificationService';
 import { FORWARDED_EVENT_TYPES_FIELD, SAFE_AGENT_CONFIG_FIELDS } from '../src/agent/agentConfigContract';
 import { STORED_ASSET_URL_RE } from '../src/cms/uploadHandler';
@@ -173,6 +174,7 @@ const CURRENT_BOOTH_STATE_SQL = `CREATE TABLE booth_state (
 let config: EnvConfig;
 let store: LocalStore;
 let queue: QueueService;
+let runtime: BoothRuntime;
 let agentServer: AgentServer;
 let displayServer: DisplayServer;
 let server: http.Server;
@@ -242,10 +244,16 @@ beforeAll(async () => {
   config = getConfig();
   store = getStore();
   agentServer = new AgentServer();
-  queue = createQueueService(agentServer, createNotificationService());
+  // Multi-event: as index.ts, the legacy token becomes booth 'default' and the
+  // runtime answers its config_request. No event is attached yet, so the
+  // runtime builds no queue and this probe keeps its own legacy one below.
+  store.ensureDefaultBooth(config.AGENT_WS_TOKEN);
+  runtime = new BoothRuntime({ store, agentServer });
+  runtime.start();
+  queue = createQueueService(agentServer, createNotificationService(), store);
   displayServer = new DisplayServer(queue, agentServer);
 
-  server = http.createServer(createApp({ config, store, queue, agentServer }));
+  server = http.createServer(createApp({ config, store, runtime, queue, agentServer }));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('no server address');
@@ -273,6 +281,7 @@ afterAll(async () => {
   try { agentSocket?.terminate(); } catch { /* already closed */ }
   displayServer?.stop();
   agentServer?.stop();
+  runtime?.stop();
   if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
   try { store?.close(); } catch { /* already closed */ }
   try { fs.rmSync(path.resolve(PATHS.uploadDir), { recursive: true, force: true }); } catch { /* best effort */ }
