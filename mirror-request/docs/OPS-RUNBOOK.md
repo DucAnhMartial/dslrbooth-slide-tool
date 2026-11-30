@@ -673,6 +673,7 @@ fixed, server-authored `stall_reason` values — never guest-supplied text:
 | `agent_nak` | The Agent explicitly rejected the dispatched session |
 | `pre_multi_event` | Written once, by multi-event migration 27 on the first start of that version: the job was still `queued`/`dispatched`/`in_progress` and carries no `event_id`, so no booth would ever take it. It is failed, never deleted; the boot log says `Multi-event upgrade: failed <n> open job(s) with stall_reason pre_multi_event`. Not a retry outcome |
 | `stale_backlog` | Written by the operator, never by the server: the one-off SQL in `DEPLOYMENT.md` §11a.5 that closed jobs the pre-multi-event activation gate held forever. Not a retry outcome |
+| `operator_rejected` | Written by the CMS action "Từ chối khách đang chờ" (§15): the operator dropped this event's still-`queued` guests. Failed, never deleted; in-flight jobs are never touched. Not a retry outcome |
 | `booth_busy_timeout` | The Agent refused eight dispatches of the same job with the "not on the start screen" message (see "/api/start error vocabulary" below). The server fails the job on the eighth refusal; none of the eight charged `retries`. The refusal count is held in memory, so a restart starts it again from zero |
 
 **An empty `stall_reason` on a terminal job is now meaningful, not a bug.**
@@ -2826,11 +2827,15 @@ Upgrade order: `DEPLOYMENT.md` §11b. Spec:
 - **Close** (`POST /cms/api/events/:id/close`): stops intake **and** calling.
   Guests already `queued` stay queued, untouched; a session already running
   finishes. **Reopen** continues calling them, with the cut-off unchanged.
-- **Removing waiting guests** of an event: there is no CMS button for it in
-  this version. Fail them by hand (data kept), after `npm run db:backup`, with
-  the statement under §6 "Marking a job as do not re-dispatch", scoped by
-  `event_id`:
-  `UPDATE queue_job SET status = 'failed', stall_reason = 'manual_operator_stop' WHERE status = 'queued' AND event_id = '<event-id>';`
+- **Removing waiting guests** of an event: the CMS action "Từ chối khách
+  đang chờ (N)" on the event list or event page (shown only while the event
+  has `queued` jobs) opens a confirmation page; confirming posts
+  `POST /cms/api/events/:id/reject-waiting` with `{ "confirmed": true }`
+  (`409` without it, `404` for an unknown event) and answers `{ "rejected": N }`.
+  Only that event's `queued` jobs are failed with `stall_reason =
+  'operator_rejected'`; nothing is deleted, and `dispatched`/`in_progress`
+  jobs and other events are untouched. The log says
+  `Rejected <N> waiting guest(s) of event <event-id>`.
 - **Delete** an event is refused (`409`) while it is open, has a booth
   attached, or still has waiting or in-flight guests. Close it, detach its
   booth and let its queue empty first.

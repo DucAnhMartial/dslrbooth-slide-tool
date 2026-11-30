@@ -4,7 +4,7 @@ import type { EventConfig, CaptionItem } from '../types';
 
 /**
  * The CMS Console's event surface: the library list, the configuration form,
- * and the two confirmation pages.
+ * and the confirmation pages.
  *
  * Same inline template-string idiom as `displayPage.ts` and `cmsPages.ts` — no
  * framework, no bundler, no build step beyond `tsc` (08-UI-SPEC, locked).
@@ -349,6 +349,13 @@ function openCloseLink(event: EventSummary): string {
     : `<a class="btn" href="/cms/events/${id}/open">Mở sự kiện</a>`;
 }
 
+/** Only offered while there is someone to reject. */
+function rejectWaitingLink(event: EventSummary): string {
+  return event.waitingCount > 0
+    ? `<a class="btn secondary" href="/cms/events/${escapeHtml(event.id)}/reject-waiting">Từ chối khách đang chờ (${event.waitingCount})</a>`
+    : '';
+}
+
 /**
  * The event library, and the operator's landing page after login.
  *
@@ -373,6 +380,7 @@ export function renderCmsEventListPage(data: {
         <a class="btn secondary" href="/cms/events/${id}">Sửa cấu hình</a>
         <a class="btn secondary" href="/cms/photos?event=${id}">Lịch sử ảnh</a>
         ${openCloseLink(event)}
+        ${rejectWaitingLink(event)}
       </li>`;
     })
     .join('');
@@ -760,6 +768,7 @@ export function renderCmsEventFormPage(data: {
         <button type="submit" class="secondary" id="etsBtn" data-mutating data-inflight-label="Đang lưu…">Lưu mã</button>
         ${openStateBadge(data.summary.isOpen)}
         ${openCloseLink(data.summary)}
+        ${rejectWaitingLink(data.summary)}
       </div>
     </form>
     <form id="eventForm" data-event-id="${id}">
@@ -1164,6 +1173,56 @@ export function renderCmsOpenCloseConfirmPage(data: {
     if (ok) { location.href = '/cms/events'; return; }
     cmsRelease(button);
     document.querySelector('#switchError').hidden = false;
+  });
+`;
+
+  return page(title, styles, body, script);
+}
+
+/** Reject an event's waiting guests; the server requires the `confirmed` flag this page sends. */
+export function renderCmsRejectWaitingConfirmPage(data: { event: EventSummary }): string {
+  const name = escapeHtml(data.event.name);
+  const id = escapeHtml(data.event.id);
+  const title = 'Từ chối khách đang chờ';
+
+  const body = `<main>
+  <header>
+    <h1>${title}</h1>
+    <a class="btn secondary" href="/cms/events">Quay lại danh sách</a>
+  </header>
+  <div class="card">
+    <p class="warn">${WARNING_ICON}<span>Từ chối ${data.event.waitingCount} khách đang chờ của sự kiện «${name}»? Họ sẽ không được gọi nữa. Dữ liệu vẫn được giữ; khách đang chụp không bị ảnh hưởng.</span></p>
+    <p class="error" id="rejectError" role="alert" hidden>${SAVE_ERROR}</p>
+    <form id="rejectForm" data-event-id="${id}">
+      <div class="actions">
+        <button type="submit" class="destructive" id="rejectBtn" data-mutating data-inflight-label="Đang lưu…">${title}</button>
+        <a class="btn secondary" href="/cms/events">Hủy</a>
+      </div>
+    </form>
+  </div>
+</main>`;
+
+  const styles = `.warn{display:flex;align-items:center;gap:var(--sp-sm);color:var(--destructive);font-size:16px;font-weight:600}`;
+
+  const script = `
+  var form = document.querySelector('#rejectForm');
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    var button = document.querySelector('#rejectBtn');
+    if (!cmsBusy(button)) return;
+    var ok = false;
+    try {
+      var res = await fetch('/cms/api/events/' + encodeURIComponent(form.dataset.eventId) + '/reject-waiting', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmed: true })
+      });
+      if (cmsHandleAuth(res)) return;
+      ok = res.ok;
+    } catch (err) { ok = false; }
+    if (ok) { location.href = '/cms/events'; return; }
+    cmsRelease(button);
+    document.querySelector('#rejectError').hidden = false;
   });
 `;
 
