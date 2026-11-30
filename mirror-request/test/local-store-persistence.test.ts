@@ -1167,7 +1167,8 @@ describe('LocalStore persistence — webhook replay + poll cursor', () => {
       // block below for the same two tables proven against a real database),
       // and again for multi-event (queue_job.event_id, booth_state keyed by booth_id).
       const baseline: Record<string, string[]> = {
-        registration: ['id', 'name', 'email', 'phone', 'mode', 'registered_at', 'raw_payload', 'received_at'],
+        // Multi-event (additive): ets_event_id, ets_event_code.
+        registration: ['id', 'name', 'email', 'phone', 'mode', 'registered_at', 'raw_payload', 'received_at', 'ets_event_id', 'ets_event_code'],
         queue_job: [
           'id', 'registration_id', 'status', 'queued_at', 'dispatched_at', 'acknowledged_at',
           'session_started_at', 'session_ended_at', 'completed_at', 'ack_error_message',

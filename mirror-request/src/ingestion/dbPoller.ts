@@ -28,7 +28,10 @@ export interface DBPollerStatus {
   reconcileRecovered: number;
 }
 
-type SourceRow = { id: string; name: string; email: string; phone: string; mode: string; registered_at: string };
+type SourceRow = {
+  id: string; name: string; email: string; phone: string; mode: string; registered_at: string;
+  ets_event_id: number | null; ets_event_code: string | null;
+};
 
 const OVERLAP_MS = 10 * 60_000;
 const OVERLAP_EVERY_MS = 60_000;
@@ -185,7 +188,7 @@ export class DBPoller {
 
       const [rows] = await conn.query(
         {
-          sql: 'SELECT id, name, email, phone, mode, registered_at FROM registrations WHERE registered_at > ? ORDER BY registered_at ASC LIMIT ?',
+          sql: 'SELECT id, name, email, phone, mode, registered_at, ets_event_id, ets_event_code FROM registrations WHERE registered_at > ? ORDER BY registered_at ASC LIMIT ?',
           timeout: 10_000,
         },
         [lastAt, this.batchSize]
@@ -251,7 +254,7 @@ export class DBPoller {
       const shifted = shiftSourceTime(cursor, -deltaMs);
       const [rows] = await conn.query(
         {
-          sql: 'SELECT id, name, email, phone, mode, registered_at FROM registrations WHERE registered_at > ? AND registered_at <= ? ORDER BY registered_at ASC',
+          sql: 'SELECT id, name, email, phone, mode, registered_at, ets_event_id, ets_event_code FROM registrations WHERE registered_at > ? AND registered_at <= ? ORDER BY registered_at ASC',
           timeout: 10_000,
         },
         [floor > shifted ? floor : shifted, cursor]
@@ -299,8 +302,10 @@ export class DBPoller {
         phone: row.phone ?? '',
         mode: row.mode,
         registered_at: row.registered_at ?? new Date().toISOString(),
+        ets_event_id: row.ets_event_id ?? null,
+        ets_event_code: row.ets_event_code ?? null,
         queued_at: Date.now(),
-      });
+      }, { etsEventCode: row.ets_event_code ?? null });
       logger.info(`DB poller ingested ${row.id}`);
     }
   }
