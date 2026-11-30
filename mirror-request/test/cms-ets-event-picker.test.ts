@@ -10,8 +10,8 @@ import { createSessionStore, createRequireSession } from '../src/cms/cmsAuth';
 import { createCmsEventRoutes } from '../src/cms/cmsEventRoutes';
 import { createEtsEventCatalog, type EtsEvent, type EtsEventCatalog } from '../src/ingestion/etsEventCatalog';
 
-// The ets event code is picked from ets_web's own list (VIEW photobooth.ets_events),
-// never typed: a typo used to leave an open event that silently received no guest.
+// A CMS event IS an ets_web event: it is added by picking from ets_web's own
+// list (VIEW photobooth.ets_events), never created free-hand and linked later.
 
 const IP = '10.0.0.5';
 const tmpDirs: string[] = [];
@@ -49,51 +49,56 @@ function build(catalog: EtsEventCatalog) {
 const ok: EtsEventCatalog = { list: async () => ETS };
 const broken: EtsEventCatalog = { list: async () => { throw new Error('ER_NO_SUCH_TABLE'); } };
 
-describe('CMS ets event picker', () => {
-  it('the event page offers ets events as a list, the linked one selected and one taken elsewhere disabled', async () => {
+describe('CMS add event from ets', () => {
+  it('the add page lists ets events, one already added disabled, and has no free-text name', async () => {
     const h = build(ok);
-    const a = h.store.createEvent({ name: 'A' });
-    const b = h.store.createEvent({ name: 'B' });
-    h.store.linkEventToEts(a.id, 'GALA26');
-    h.store.linkEventToEts(b.id, 'EXPO26');
+    await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: 'EXPO26' }).expect(201);
 
-    const page = await request(h.app).get(`/cms/events/${a.id}`).set('Cookie', h.cookie).expect(200);
+    const page = await request(h.app).get('/cms/events/new').set('Cookie', h.cookie).expect(200);
     expect(page.text).toMatch(/<select id="ets_event_code"/);
-    expect(page.text).not.toMatch(/<input id="ets_event_code"/);
-    expect(page.text).toContain('<option value="GALA26" selected>Gala 2026 — GALA26 — 2026-12-05 18:00</option>');
-    expect(page.text).toContain('<option value="EXPO26" disabled>Expo &lt;2026&gt; — EXPO26 — 2026-11-01 09:00 (đã gắn sự kiện khác)</option>');
-    expect(page.text).toContain('<option value="">— Chưa gắn —</option>');
+    expect(page.text).not.toMatch(/<input id="name"/);
+    expect(page.text).toContain('<option value="GALA26">Gala 2026 — GALA26 — 2026-12-05 18:00</option>');
+    expect(page.text).toContain('<option value="EXPO26" disabled>Expo &lt;2026&gt; — EXPO26 — 2026-11-01 09:00 (đã thêm)</option>');
   });
 
-  it('a code that is not an ets event is refused with 422 and nothing is linked', async () => {
+  it('picking an ets event creates the event already linked, named after ets', async () => {
     const h = build(ok);
-    const a = h.store.createEvent({ name: 'A' });
-    const res = await request(h.app).post(`/cms/api/events/${a.id}/ets-code`).set('Cookie', h.cookie)
-      .send({ etsEventCode: 'GALA2G' });
-    expect(res.status).toBe(422);
-    expect(h.store.listEvents().find((e) => e.id === a.id)?.etsEventCode).toBeNull();
-
-    await request(h.app).post(`/cms/api/events/${a.id}/ets-code`).set('Cookie', h.cookie)
-      .send({ etsEventCode: ' GALA26 ' }).expect(200);
-    expect(h.store.listEvents().find((e) => e.id === a.id)?.etsEventCode).toBe('GALA26');
+    const res = await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: ' GALA26 ' });
+    expect(res.status).toBe(201);
+    const ev = h.store.listEvents().find((e) => e.id === res.body.id);
+    expect(ev?.name).toBe('Gala 2026');
+    expect(ev?.etsEventCode).toBe('GALA26');
   });
 
-  it('when the ets list cannot be read, linking is refused with 503 and the page says why; unlinking still works', async () => {
-    const h = build(broken);
-    const a = h.store.createEvent({ name: 'A' });
-    h.store.linkEventToEts(a.id, 'GALA26');
+  it('refuses an unknown code (422), a code already added (409) and an unreadable list (503), creating nothing', async () => {
+    const h = build(ok);
+    await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: 'GALA2G' }).expect(422);
+    await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: 'GALA26' }).expect(201);
+    await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: 'GALA26' }).expect(409);
+    await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ name: 'free text' }).expect(400);
+    expect(h.store.listEvents()).toHaveLength(1);
 
-    const page = await request(h.app).get(`/cms/events/${a.id}`).set('Cookie', h.cookie).expect(200);
+    const b = build(broken);
+    await request(b.app).post('/cms/api/events').set('Cookie', b.cookie).send({ etsEventCode: 'GALA26' }).expect(503);
+    const page = await request(b.app).get('/cms/events/new').set('Cookie', b.cookie).expect(200);
     expect(page.text).toContain('Không đọc được danh sách sự kiện ETS');
-    expect(page.text).toContain('<option value="GALA26" selected>GALA26</option>');
+    expect(b.store.listEvents()).toHaveLength(0);
+  });
 
-    await request(h.app).post(`/cms/api/events/${a.id}/ets-code`).set('Cookie', h.cookie)
-      .send({ etsEventCode: 'EXPO26' }).expect(503);
-    expect(h.store.listEvents().find((e) => e.id === a.id)?.etsEventCode).toBe('GALA26');
+  it('the event page shows its ets event read-only; an unlinked event is told to be deleted and re-added', async () => {
+    const h = build(ok);
+    const res = await request(h.app).post('/cms/api/events').set('Cookie', h.cookie).send({ etsEventCode: 'GALA26' });
+    const page = await request(h.app).get(`/cms/events/${res.body.id}`).set('Cookie', h.cookie).expect(200);
+    expect(page.text).toContain('Sự kiện ETS: <code>GALA26</code>');
+    expect(page.text).not.toMatch(/id="ets_event_code"/);
 
-    await request(h.app).post(`/cms/api/events/${a.id}/ets-code`).set('Cookie', h.cookie)
-      .send({ etsEventCode: null }).expect(200);
-    expect(h.store.listEvents().find((e) => e.id === a.id)?.etsEventCode).toBeNull();
+    const legacy = h.store.createEvent({ name: 'test' });
+    const old = await request(h.app).get(`/cms/events/${legacy.id}`).set('Cookie', h.cookie).expect(200);
+    expect(old.text).toContain('Chưa gắn sự kiện ETS');
+    const list = await request(h.app).get('/cms/events').set('Cookie', h.cookie).expect(200);
+    expect(list.text).toContain(`href="/cms/events/${legacy.id}/delete"`);
+    expect(list.text).not.toContain(`href="/cms/events/${legacy.id}/open"`);
+    expect(list.text).toContain(`href="/cms/events/${res.body.id}/open"`);
   });
 
   it('the catalog reads the VIEW read-only and trims codes', async () => {

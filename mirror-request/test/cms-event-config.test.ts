@@ -106,8 +106,8 @@ describe('CMS event list — the empty state is authored, not blank', () => {
 
     expect(res.status).toBe(200);
     expect(res.text).toContain('Chưa có sự kiện nào');
-    expect(res.text).toContain('Tạo sự kiện đầu tiên để bắt đầu cấu hình màn hình phòng.');
-    expect(res.text).toContain('+ Tạo sự kiện mới');
+    expect(res.text).toContain('Thêm sự kiện đầu tiên từ ETS để bắt đầu cấu hình màn hình phòng.');
+    expect(res.text).toContain('+ Thêm sự kiện từ ETS');
     // "never a blank table" is the requirement; the strongest form of it is
     // that there is no table to be blank.
     expect(res.text).not.toContain('<table');
@@ -191,8 +191,10 @@ describe('CMS-01: the form exposes every configurable field', () => {
     const h = build();
     const res = await request(h.app).get('/cms/events/new').set('Cookie', h.cookie);
     expect(res.status).toBe(200);
-    expect(res.text).toContain('name="name"');
-    expect(res.text).toContain('Tạo sự kiện mới');
+    // An event is added by picking its ets event, never by typing a name.
+    expect(res.text).toContain('name="ets_event_code"');
+    expect(res.text).not.toContain('name="name"');
+    expect(res.text).toContain('Thêm sự kiện từ ETS');
   });
 });
 

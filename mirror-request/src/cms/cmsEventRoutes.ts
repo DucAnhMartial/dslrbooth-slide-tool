@@ -383,48 +383,79 @@ export function createCmsEventRoutes(
   router.get('/events', (_req: Request, res: Response) => renderList(res));
 
   // Before '/events/:id', or 'new' would be read as an event id.
-  router.get('/events/new', (_req: Request, res: Response) => {
-    res.type('html').send(renderCmsEventCreatePage());
-  });
+  router.get('/events/new', (_req: Request, res: Response, next: NextFunction) => void (async () => {
+    let etsEvents: EtsEvent[] | null = null;
+    try {
+      etsEvents = opts.etsEvents ? await opts.etsEvents.list() : [];
+    } catch {
+      log.warn('ets event list unreadable: is VIEW photobooth.ets_events (docs/migrations/08-ets-events.sql) in place?');
+    }
+    const addedCodes = store.listEvents().flatMap((e) => (e.etsEventCode ? [e.etsEventCode] : []));
+    res.type('html').send(renderCmsEventCreatePage({ etsEvents, addedCodes }));
+  })().catch(next));
 
-  router.get('/events/:id', (req: Request, res: Response, next: NextFunction) => void (async () => {
-    const events = store.listEvents();
+  router.get('/events/:id', (req: Request, res: Response) => {
     const event = store.getEventConfig(req.params.id);
-    const summary = events.find((candidate) => candidate.id === req.params.id);
+    const summary = store.listEvents().find((candidate) => candidate.id === req.params.id);
     if (!event || !summary) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
     const notice =
       req.query.saved !== undefined ? 'saved' : req.query.error !== undefined ? 'error' : undefined;
-    let etsEvents: EtsEvent[] | null = null;
-    try {
-      etsEvents = opts.etsEvents ? await opts.etsEvents.list() : null;
-    } catch {
-      log.warn('ets event list unreadable: is VIEW photobooth.ets_events (docs/migrations/08-ets-events.sql) in place?');
-    }
-    const takenCodes = events
-      .filter((other) => other.id !== summary.id && other.etsEventCode)
-      .map((other) => other.etsEventCode as string);
-    res.type('html').send(renderCmsEventFormPage({ event, summary, notice, etsEvents, takenCodes }));
-  })().catch(next));
+    res.type('html').send(renderCmsEventFormPage({ event, summary, notice }));
+  });
 
-  router.post('/api/events', (req: Request, res: Response) => {
-    const raw = (req.body ?? {}) as { name?: unknown };
-    const name = nameField(raw.name);
-    if (typeof name !== 'string') {
+  /** An event is added by picking its ets_web event: created, named after it and linked in one step. */
+  router.post('/api/events', (req: Request, res: Response, next: NextFunction) => void (async () => {
+    const raw = (req.body ?? {}) as { name?: unknown; etsEventCode?: unknown };
+    if (!opts.etsEvents) {
+      // Test seam: unit suites without an ets catalog still create an unlinked event by name.
+      const name = nameField(raw.name);
+      if (typeof name !== 'string') {
+        res.status(400).json({ error: SAVE_ERROR });
+        return;
+      }
+      const created = store.createEvent({ name });
+      log.info(`Created event ${created.id} ("${created.name}")`);
+      res.status(201).json(created);
+      return;
+    }
+    const code = typeof raw.etsEventCode === 'string' ? raw.etsEventCode.trim() : '';
+    if (!code || code.length > ETS_CODE_MAX) {
       res.status(400).json({ error: SAVE_ERROR });
       return;
     }
-
-    const created = store.createEvent({ name });
+    let ets: EtsEvent | undefined;
+    try {
+      ets = (await opts.etsEvents.list()).find((candidate) => candidate.eventCode === code);
+    } catch {
+      res.status(503).json({ error: ETS_LIST_UNAVAILABLE });
+      return;
+    }
+    if (!ets) {
+      res.status(422).json({ error: ETS_CODE_UNKNOWN });
+      return;
+    }
+    if (store.listEvents().some((e) => e.etsEventCode === code)) {
+      res.status(409).json({ error: ETS_CODE_TAKEN });
+      return;
+    }
+    const name = nameField((ets.name || code).slice(0, FIELD_CAPS.name));
+    const created = store.createEvent({ name: typeof name === 'string' ? name : code });
+    try {
+      store.linkEventToEts(created.id, code);
+    } catch (err) {
+      store.deleteEvent(created.id);
+      throw err;
+    }
     // Template string, never an object — the winston masking formatters only
     // run mask() on strings. Event names are operator-authored, but they are
     // free text and may carry a guest's or a couple's name, so they take the
     // same masked path every guest-data line in this service takes.
-    log.info(`Created event ${created.id} ("${created.name}")`);
-    res.status(201).json(created);
-  });
+    log.info(`Created event ${created.id} ("${created.name}") from ets event ${code}`);
+    res.status(201).json({ ...created, etsEventCode: code });
+  })().catch(next));
 
   /**
    * D-15's upload endpoint. Everything that makes it safe lives in

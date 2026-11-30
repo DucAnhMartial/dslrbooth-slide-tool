@@ -59,7 +59,7 @@ describe('CMS event open/close (multi-event)', () => {
     await request(h.app).post(`/cms/api/events/${a.id}/ets-code`).set('Cookie', h.cookie)
       .send({ etsEventCode: '  EVT42 ' }).expect(200);
     const pageA = await request(h.app).get(`/cms/events/${a.id}`).set('Cookie', h.cookie).expect(200);
-    expect(pageA.text).toContain('value="EVT42"');
+    expect(pageA.text).toContain('Sự kiện ETS: <code>EVT42</code>');
     const list = await request(h.app).get('/cms/events').set('Cookie', h.cookie).expect(200);
     expect(list.text).toContain('EVT42');
     expect(h.runtime.refreshes).toBe(1);

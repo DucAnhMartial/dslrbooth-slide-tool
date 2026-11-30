@@ -287,7 +287,7 @@ describe('CMS login and session cookie (D-14)', () => {
 
     const dashboard = await request(app).get('/cms/').set('Cookie', cookie);
     expect(dashboard.status).toBe(200);
-    expect(dashboard.text).toContain('Tạo sự kiện mới');
+    expect(dashboard.text).toContain('Thêm sự kiện từ ETS');
 
     await request(app).post('/cms/logout').set('Cookie', cookie);
     const afterLogout = await request(app).get('/cms/').set('Cookie', cookie);
