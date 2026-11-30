@@ -841,9 +841,10 @@ export class QueueService {
       this.clearBusyTimer();
       // dslrBooth configuration faults no retry cures (app not listening, port
       // answered by something else, wrong API password — audit 2026-11-29 D6):
-      // the guest stays queued and is never failed; dispatch is held and probed
+      // the guest stays queued and is never failed (the refused wordings cover the
+      // Rust Agent's cause chain, audit N1); dispatch is held and probed
       // once a minute until an operator fixes the booth.
-      if (/ECONNREFUSED|Cannot GET \/api\/start|Incorrect password/i.test(reason)) {
+      if (/ECONNREFUSED|connection refused|actively refused|Cannot GET \/api\/start|Incorrect password/i.test(reason)) {
         this.captureCounts.delete(jobId);
         this.store.requeueNoRetry(jobId);
         this.boothFault = { reason, since: this.boothFault?.since ?? Date.now() };

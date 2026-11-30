@@ -76,3 +76,32 @@ fn nak_strings_take_the_servers_no_retry_path_exactly_as_the_ts_agent_does() {
     // A walk-up session is the booth's state, not the guest's: no retry charged (server K9).
     assert!(re.is_match(NAK_LOCAL_SESSION));
 }
+
+/// The config-fault regex in `QueueService.onAgentAck`, compiled here as-is.
+fn server_config_fault_regex() -> regex_lite::Regex {
+    let queue = server_file("src/queue/queueService.ts");
+    let line = queue
+        .lines()
+        .find(|l| l.contains("Incorrect password") && l.contains(".test(reason)"))
+        .expect("config-fault regex line in queueService.ts");
+    let pattern = &line[line.find('/').unwrap() + 1..line.find("/i.test").unwrap()];
+    regex_lite::Regex::new(&format!("(?i){pattern}")).unwrap()
+}
+
+/// dslrBooth not running must hold the queue, not fail the guest (audit N1):
+/// the real NAK text for a closed port takes the server's config-fault path.
+#[tokio::test]
+async fn a_closed_dslrbooth_port_takes_the_servers_config_fault_path() {
+    let port = {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let result = agent_core::dslrbooth::DslrBoothClient::new(port, "pw".into())
+        .start_session("print")
+        .await;
+    assert!(
+        server_config_fault_regex().is_match(&result.error_message),
+        "{}",
+        result.error_message
+    );
+}

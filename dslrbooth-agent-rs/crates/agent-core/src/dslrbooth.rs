@@ -25,6 +25,26 @@ impl ApiResult {
     }
 }
 
+/// The NAK text the server classifies (audit N1). A refused connect (dslrBooth
+/// not running) is worded exactly as the TS Agent's Node error, so the server
+/// holds the queue instead of failing the guest; anything else carries its
+/// cause chain for the log. `without_url`: the URL holds the API password.
+fn connection_failed(e: reqwest::Error, port: u16) -> String {
+    let e = e.without_url();
+    let mut text = format!("Connection failed: {e}");
+    let mut source = std::error::Error::source(&e);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::ConnectionRefused {
+                return format!("Connection failed: connect ECONNREFUSED 127.0.0.1:{port}");
+            }
+        }
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
+}
+
 pub struct DslrBoothClient {
     credentials: Mutex<(u16, String)>,
     http: reqwest::Client,
@@ -63,24 +83,14 @@ impl DslrBoothClient {
             Err(e) if e.is_timeout() => {
                 return ApiResult::failed("Request timeout (10s)".into(), String::new())
             }
-            Err(e) => {
-                return ApiResult::failed(
-                    format!("Connection failed: {}", e.without_url()),
-                    String::new(),
-                )
-            }
+            Err(e) => return ApiResult::failed(connection_failed(e, port), String::new()),
         };
         let body = match response.text().await {
             Ok(b) => b,
             Err(e) if e.is_timeout() => {
                 return ApiResult::failed("Request timeout (10s)".into(), String::new())
             }
-            Err(e) => {
-                return ApiResult::failed(
-                    format!("Connection failed: {}", e.without_url()),
-                    String::new(),
-                )
-            }
+            Err(e) => return ApiResult::failed(connection_failed(e, port), String::new()),
         };
         match serde_json::from_str::<Value>(&body) {
             Ok(Value::Object(parsed)) => ApiResult {

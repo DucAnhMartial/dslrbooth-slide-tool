@@ -105,6 +105,9 @@ describe('QueueService busy booth NAK backoff', () => {
     // wrappers (dslrbooth-agent/src/dslrbooth/client.ts), the last dslrBooth's own.
     for (const reason of [
       'Connection failed: connect ECONNREFUSED 127.0.0.1:1500',
+      // Rust Agent cause chains (audit N1): Windows and Linux wording of a refused connect.
+      'Connection failed: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)',
+      'Connection failed: error sending request: tcp connect error: Connection refused (os error 111)',
       'Invalid JSON response: <!DOCTYPE html><pre>Cannot GET /api/start</pre>',
       'Incorrect password',
     ]) {

@@ -96,7 +96,12 @@ async fn a_closed_port_is_a_connection_failure_not_a_panic() {
         .start_session("print")
         .await;
     assert!(!result.is_successful);
-    assert!(result.error_message.starts_with("Connection failed: "));
+    // The TS Agent's exact text: the server's config-fault regex (ECONNREFUSED)
+    // holds the queue on it instead of failing the guest (audit N1).
+    assert_eq!(
+        result.error_message,
+        format!("Connection failed: connect ECONNREFUSED 127.0.0.1:{port}")
+    );
     // The message is logged and sent to the server in the NAK: it must not carry the URL's password.
     assert!(
         !result.error_message.contains("S3CRETPW"),
