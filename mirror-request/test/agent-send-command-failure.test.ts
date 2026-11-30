@@ -65,9 +65,9 @@ describe('AgentServer.sendCommand — real ws write failure (AGT-10 transport)',
   // say UNOBSERVABLE rather than die on a TypeError: a test that cannot observe
   // is not evidence, and a red TypeError would read as a regression.
   function serverSideSocket(): { destroy: () => void } {
-    const conn = (agentServer as unknown as {
-      agentConn?: { ws?: { _socket?: { destroy?: unknown } } } | null;
-    }).agentConn;
+    const conn = (agentServer?.channel('default') as unknown as {
+      conn?: { ws?: { _socket?: { destroy?: unknown } } } | null;
+    } | undefined)?.conn;
     const sock = conn?.ws?._socket;
     if (!sock || typeof sock.destroy !== 'function') {
       expect.fail('UNOBSERVABLE: could not reach the server-side ws socket (ws._socket) — this gate observes nothing');
@@ -429,7 +429,7 @@ describe('closure composed exactly as the store-less factory in queueService.ts 
       (err) => service!.onCommandWriteFailed(cmd.jobId, err),
     ));
 
-    const conn = (agentServer as unknown as { agentConn?: { ws?: { _socket?: { destroy?: unknown } } } | null }).agentConn;
+    const conn = (agentServer?.channel('default') as unknown as { conn?: { ws?: { _socket?: { destroy?: unknown } } } | null } | undefined)?.conn;
     const sock = conn?.ws?._socket;
     if (!sock || typeof sock.destroy !== 'function') {
       expect.fail('UNOBSERVABLE: could not reach the server-side ws socket (ws._socket) — this gate observes nothing');
