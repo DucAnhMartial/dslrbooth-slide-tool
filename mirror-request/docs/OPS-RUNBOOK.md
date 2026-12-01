@@ -395,6 +395,14 @@ scrypt hash. If you see repeated `CMS login throttled for <ip>` warnings,
 that is this control working — check §5's log vocabulary and find out whose
 device that address is.
 
+**Behind the reverse proxy** (`booth.damartial.io.vn` via nginx on
+`192.168.12.3`) every request arrives from the proxy's address. The throttle
+then keys on the `X-Real-IP` nginx sets — but only when the direct peer is
+listed in `PROXY_IP_WHITELIST`; from any other peer the header is ignored, so
+it cannot be spoofed. Put the proxy's address in `PROXY_IP_WHITELIST`, or one
+operator's typos lock out every operator for the window. The login log lines
+then name the real client address.
+
 Session lifecycle variables added in Phase 7 (optional, working default —
 see §5 for the two anchors this governs):
 
