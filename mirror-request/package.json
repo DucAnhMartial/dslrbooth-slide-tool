@@ -17,7 +17,7 @@
     "db:retention": "ts-node -T scripts/retention.ts"
   },
   "dependencies": {
-    "better-sqlite3": "^11.0.0",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^16.4.5",
     "express": "^4.21.1",
     "mysql2": "^3.23.2",
