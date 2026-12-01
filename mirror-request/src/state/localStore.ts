@@ -1358,6 +1358,11 @@ export class LocalStore {
     return eventId ? { enqueued: changes === 1, eventId } : { enqueued: changes === 1 };
   }
 
+  /** The first session_start of a job; a retake keeps the first stamp (D10 reads it). */
+  markSessionStarted(id: string, at: number): void {
+    this.db.prepare('UPDATE queue_job SET session_started_at = ? WHERE id = ? AND session_started_at IS NULL').run(at, id);
+  }
+
   updateJobStatus(id: string, status: QueueJob['status'], tsField: keyof QueueJob, tsValue: number): void {
     const map: Record<string, string> = {
       dispatched_at: 'dispatched_at', acknowledged_at: 'acknowledged_at',
@@ -1578,9 +1583,9 @@ export class LocalStore {
   //   could close a job whose composite is still legitimately in flight.
   //
   // acknowledged_at is used as the age anchor because it is the only
-  // timestamp an in_progress row actually carries: session_started_at is
-  // declared in the schema but written by nothing in this codebase (the same
-  // trap getRecentSessionDurationsMs() documents above), and session_ended_at
+  // timestamp every in_progress row carries: session_started_at is written only
+  // by a session_start trigger (markSessionStarted, since 2026-12-01), so a
+  // job acked by command alone has none, and session_ended_at
   // is not written until a job closes.
   getJobsAwaitingNoPhotoClose(cutoff: number, currentJobId?: string): string[] {
     const rows = this.db.prepare(`
@@ -2133,10 +2138,9 @@ export class LocalStore {
   // getDueNotifications() below and requeueWithRetry() above.
   //
   // The duration pair is `completed_at - acknowledged_at`, NOT anything
-  // involving session_started_at — that column is declared but never written
-  // anywhere in this codebase, so a query built on it would return zero
-  // samples forever, silently, and every test would still pass
-  // (D-01 as CORRECTED).
+  // involving session_started_at — that column was never written before
+  // 2026-12-01 and older rows still lack it, so a query built on it would
+  // silently miss them (D-01 as CORRECTED).
   getRecentSessionDurationsMs(limit: number): number[] {
     const rows = this.db.prepare(`
       SELECT completed_at - acknowledged_at AS duration_ms

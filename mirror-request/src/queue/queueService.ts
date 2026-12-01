@@ -641,6 +641,8 @@ export class QueueService {
       // path must too.
       this.clearReleaseGraceTimer();
       this.store.openBoothAttempt();
+      // Optional call: many tests hand onAgentEvent a plain-object store.
+      this.store.markSessionStarted?.(jobId, Date.now());
     } else if (currentJobId === undefined && this.store.sealPendingPrint(jobId)) {
       // X1 (audit 2026-11-29): the Agent keeps a finished job's jobId, so this
       // is a walk-up session; its upload must not be delivered late to that job.
