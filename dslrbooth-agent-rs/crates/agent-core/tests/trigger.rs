@@ -159,8 +159,12 @@ async fn health_reports_ok_with_a_timestamp() {
 }
 
 #[tokio::test]
-async fn a_port_already_held_on_every_interface_fails_the_bind_synchronously() {
-    let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+async fn a_port_already_held_on_loopback_fails_the_bind_synchronously() {
+    // Loopback, not 0.0.0.0: Windows lets 127.0.0.1:P bind beside a wildcard
+    // 0.0.0.0:P (the specific socket then gets loopback traffic, so dslrBooth's
+    // triggers still reach the Agent). The real clash is another loopback
+    // listener, e.g. the Electron Agent on 127.0.0.1:3001.
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = held.local_addr().unwrap().port();
     let err = TriggerServer::bind(port, Arc::new(|_, _| {}))
         .err()
