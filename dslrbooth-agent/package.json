@@ -20,7 +20,7 @@
   ],
   "license": "UNLICENSED",
   "dependencies": {
-    "dotenv": "^16.4.5",
+    "dotenv": "^18.0.10",
     "express": "^4.19.2",
     "winston": "^3.13.0",
     "winston-daily-rotate-file": "^5.0.0",
