@@ -310,8 +310,9 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     expect(JSON.stringify(seen[0])).not.toContain('leaked-token');
   });
 
-  it('keeps the allow-list at exactly four names and excludes every read-only one', () => {
-    expect(SAFE_AGENT_CONFIG_FIELDS).toHaveLength(4);
+  it('keeps the allow-list at exactly three names and excludes every read-only one and the dslrBooth password', () => {
+    expect(SAFE_AGENT_CONFIG_FIELDS).toHaveLength(3);
+    expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('dslrBoothPassword')).toBe(false);
     expect(READ_ONLY_AGENT_CONFIG_FIELDS).toHaveLength(4);
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('extensionServiceWsUrl')).toBe(false);
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('extensionServiceWsToken')).toBe(false);
@@ -319,7 +320,7 @@ describe('Agent configuration over the existing WS link (UI-02, D-16, D-17)', ()
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('logDir')).toBe(false);
   });
 
-  it('the service allow-list and the Agent allow-list name exactly the same four fields', () => {
+  it('the service allow-list and the Agent allow-list name exactly the same three fields', () => {
     // If these two ever disagree, one side sends a field the other refuses —
     // or worse, applies one the other thought it had forbidden. That failure is
     // silent in production and red here.

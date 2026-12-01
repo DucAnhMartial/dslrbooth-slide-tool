@@ -50,8 +50,6 @@ export const AGENT_RESTORE_SUCCESS = 'Đã khôi phục cấu hình trước đ�
 export const AGENT_MANUAL_EDIT_NOTE =
   'Chỉ sửa trực tiếp trên máy booth (tệp .env). Không sửa được từ xa — nếu sai, Agent sẽ không kết nối lại được và phải đến tận nơi.';
 
-export const AGENT_PASSWORD_SET = 'Đã có mật khẩu — để trống nếu không đổi.';
-export const AGENT_PASSWORD_UNSET = 'Chưa đặt mật khẩu.';
 
 const READ_ONLY_LABELS: Record<string, string> = {
   extensionServiceWsUrl: 'Địa chỉ Extension Service (WebSocket)',
@@ -74,7 +72,6 @@ export interface CmsAgentPageData {
   logLevel: string;
   autoOpenDisplay: boolean;
   dslrBoothApiPort: number | null;
-  passwordSet: boolean;
   agentOnline: boolean;
   boothId: string;
   boothName: string;
@@ -138,12 +135,7 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
         <input type="number" id="dslrBoothApiPort" name="dslrBoothApiPort" min="1" max="65535"
           value="${data.dslrBoothApiPort === null ? '' : String(data.dslrBoothApiPort)}">
       </div>
-      <div class="field">
-        <label for="dslrBoothPassword">Mật khẩu dslrBooth Local API</label>
-        <input type="password" id="dslrBoothPassword" name="dslrBoothPassword" value=""
-          autocomplete="new-password">
-        <p class="muted">${data.passwordSet ? AGENT_PASSWORD_SET : AGENT_PASSWORD_UNSET}</p>
-      </div>
+      <p class="muted">Mật khẩu dslrBooth Local API là cài đặt riêng của máy booth: nhập trong Agent, không đặt ở đây.</p>
       <div class="actions">
         <button type="submit" id="saveBtn" data-mutating data-inflight-label="Đang lưu…">Lưu cấu hình</button>
         <button type="button" class="secondary" id="testBtn" data-mutating data-inflight-label="Đang kiểm tra…">Kiểm tra kết nối</button>
@@ -186,8 +178,6 @@ export function renderCmsAgentConfigPage(data: CmsAgentPageData): string {
         if (input.value !== '') payload[input.name] = Number(input.value);
       } else if (input.name === 'autoOpenDisplay') {
         payload[input.name] = input.value === 'true';
-      } else if (input.name === 'dslrBoothPassword') {
-        if (input.value !== '') payload[input.name] = input.value;
       } else {
         payload[input.name] = input.value;
       }

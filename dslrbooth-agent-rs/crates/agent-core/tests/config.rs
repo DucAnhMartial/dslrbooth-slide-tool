@@ -208,15 +208,10 @@ fn snapshot_reports_the_boot_values_before_anything_is_applied() {
 }
 
 #[test]
-fn names_its_four_safe_and_four_read_only_fields_without_overlap() {
+fn names_its_three_safe_and_four_read_only_fields_without_overlap() {
     assert_eq!(
         SAFE_AGENT_CONFIG_FIELDS,
-        [
-            "logLevel",
-            "autoOpenDisplay",
-            "dslrBoothApiPort",
-            "dslrBoothPassword"
-        ]
+        ["logLevel", "autoOpenDisplay", "dslrBoothApiPort"]
     );
     assert_eq!(
         READ_ONLY_AGENT_CONFIG_FIELDS,
@@ -233,26 +228,14 @@ fn names_its_four_safe_and_four_read_only_fields_without_overlap() {
 }
 
 #[test]
-fn applies_port_and_password_together_through_one_credentials_hook_call() {
-    let (live, creds, _) = live_with_hooks();
-    let applied = live.apply(&json!({"dslrBoothApiPort": 1700, "dslrBoothPassword": "new"}));
-    assert_eq!(applied, vec!["dslrBoothApiPort", "dslrBoothPassword"]);
-    assert_eq!(*creds.lock().unwrap(), vec![(1700, "new".to_string())]);
-    assert_eq!(live.dslr_booth_api_port(), 1700);
-}
-
-#[test]
-fn refuses_an_empty_password_and_never_logs_the_password() {
+fn applies_the_port_but_never_takes_the_password_from_the_wire() {
     let (logs, _g) = common::capture();
     let (live, creds, _) = live_with_hooks();
-    live.apply(&json!({"dslrBoothPassword": ""}));
+    let applied =
+        live.apply(&json!({"dslrBoothApiPort": 1700, "dslrBoothPassword": "s3cr3t-value"}));
+    assert_eq!(applied, vec!["dslrBoothApiPort"]);
+    assert_eq!(*creds.lock().unwrap(), vec![(1700, "pw".to_string())]);
     assert_eq!(live.dslr_booth_password(), "pw");
-    assert!(creds.lock().unwrap().is_empty());
-    assert_eq!(
-        logs.count("Ignored config field \"dslrBoothPassword\": expected a non-empty string"),
-        1
-    );
-    live.apply(&json!({"dslrBoothPassword": "s3cr3t-value"}));
     assert!(!logs.text().contains("s3cr3t-value"));
 }
 

@@ -2270,9 +2270,8 @@ wedding.
 
 ### Agent configuration, and one step back (D-16, D-18)
 
-`GET /cms/booths/:boothId/agent` configures one booth's Agent remotely (multi-event: `agent_config` is one row per booth; `GET /cms/agent` is gone). It is reached from the booth's card on `GET /cms/booths`. **Four fields are
-editable** — `logLevel`, `autoOpenDisplay`, `dslrBoothApiPort`,
-`dslrBoothPassword` — and **four are shown read-only**:
+`GET /cms/booths/:boothId/agent` configures one booth's Agent remotely (multi-event: `agent_config` is one row per booth; `GET /cms/agent` is gone). It is reached from the booth's card on `GET /cms/booths`. **Three fields are
+editable** — `logLevel`, `autoOpenDisplay`, `dslrBoothApiPort` — and **four are shown read-only**:
 `extensionServiceWsUrl`, `extensionServiceWsToken`, `triggerServerPort` and
 `logDir`. The read-only four are not a UI convenience: the server refuses a
 save carrying any of them, and the Agent ignores them on receipt. They are the
@@ -2280,6 +2279,13 @@ bootstrap credentials that create the very WebSocket a change would travel
 over — a wrong value means the Agent can never reconnect and **someone must
 physically go to the booth**. To change one of those four, edit the Agent's own
 `.env` on the booth machine and restart it.
+
+**The dslrBooth Local API password is not here.** It is the booth PC's own
+setting: type it in the Agent's settings ("Mật khẩu dslrBooth") to match
+dslrBooth's API password. The CMS neither stores nor sends it — a stale CMS
+copy used to overwrite the booth's correct password on every connect and every
+`start_session` failed with `Incorrect password` (UAT 2026-12-01). Migration 30
+removed every stored copy. A CMS save carrying it is refused (`400`).
 
 Configuration travels by **pull, not push** (D-17). The Agent asks for its
 configuration when it connects; when you save in the console the service sends

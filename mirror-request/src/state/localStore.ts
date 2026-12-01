@@ -758,6 +758,24 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; name: string; up: (db:
       }
     },
   },
+  {
+    // The dslrBooth password is no longer CMS-managed: drop every stored copy
+    // so a stale one can neither be pushed nor restored.
+    version: 30,
+    name: 'agent_config.current_json',
+    up: (db) => {
+      const strip = (json: string | null): string | null => {
+        if (json === null) return null;
+        const parsed = JSON.parse(json) as Record<string, unknown>;
+        delete parsed.dslrBoothPassword;
+        return JSON.stringify(parsed);
+      };
+      const rows = db.prepare('SELECT booth_id, current_json, previous_json FROM agent_config').all() as
+        Array<{ booth_id: string; current_json: string; previous_json: string | null }>;
+      const update = db.prepare('UPDATE agent_config SET current_json = ?, previous_json = ? WHERE booth_id = ?');
+      for (const r of rows) update.run(strip(r.current_json), strip(r.previous_json), r.booth_id);
+    },
+  },
 ];
 
 export class LocalStore {

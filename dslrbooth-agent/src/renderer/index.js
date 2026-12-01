@@ -30,7 +30,7 @@ const FIELDS = [
 // because the renderer is plain browser JS with no bundler and cannot import
 // it; test/electron-cms-managed-fields.test.ts asserts the two lists are equal,
 // so they cannot drift.
-const CMS_MANAGED_FIELDS = ['logLevel', 'autoOpenDisplay', 'dslrBoothApiPort', 'dslrBoothPassword']
+const CMS_MANAGED_FIELDS = ['logLevel', 'autoOpenDisplay', 'dslrBoothApiPort']
 const CMS_MANAGED_NOTICE =
   'Managed from the CMS. A change here applies now, but the Extension Service overwrites it the next time the relay connects — change it in /cms/agent to make it stick.'
 

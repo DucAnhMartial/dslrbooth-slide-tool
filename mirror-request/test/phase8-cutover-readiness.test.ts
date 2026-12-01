@@ -560,23 +560,9 @@ describe('Phase 8 cutover readiness — the replacement path, end to end', () =>
     // (AGT-11: plus the server-derived trigger list.)
     expect(Object.keys(payload).sort()).toEqual(['autoOpenDisplay', 'dslrBoothApiPort', FORWARDED_EVENT_TYPES_FIELD, 'logLevel']);
 
-    // ...and once an operator sets one in the CMS, all four travel. This is
-    // the "four allow-listed fields" claim, measured where it is true.
-    const saved = await request(baseUrl)
-      .post('/cms/api/booths/default/agent')
-      .set('Cookie', sessionCookie)
-      .send({ dslrBoothPassword: 'booth-local-secret' });
-    expect(saved.status).toBe(200);
-
-    answers.length = 0;
-    agentSocket?.send(JSON.stringify({ type: 'config_request' }));
-    await new Promise((resolve) => setTimeout(resolve, 250));
-
-    expect(answers).toHaveLength(1);
-    const full = answers[0].data as Record<string, unknown>;
-    // (AGT-11: the four allow-listed fields plus the server-derived trigger list.)
-    expect(Object.keys(full).sort()).toEqual([...SAFE_AGENT_CONFIG_FIELDS, FORWARDED_EVENT_TYPES_FIELD].sort());
-    expect(full.dslrBoothPassword).toBe('booth-local-secret');
+    // ...and that set is every allow-listed field: the dslrBooth password is
+    // the booth's own setting, never sent (UAT 2026-12-01).
+    expect([...SAFE_AGENT_CONFIG_FIELDS, FORWARDED_EVENT_TYPES_FIELD].sort()).toEqual(Object.keys(payload).sort());
   });
 
   it('leaves queue_job exactly as Phase 7 left it, and booth_state with no column beyond the ones Phase 7 and Phase 11 deliberately added (D-01)', () => {

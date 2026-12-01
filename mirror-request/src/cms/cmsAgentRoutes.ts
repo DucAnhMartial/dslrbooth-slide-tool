@@ -92,15 +92,6 @@ export function validateAgentConfigSubmission(raw: Record<string, unknown>): Val
       continue;
     }
 
-    if (key === 'dslrBoothPassword') {
-      if (typeof value !== 'string') return { ok: false };
-      // Empty means "leave unchanged", so it never enters the patch. It is not
-      // an error, and it is not a way to clear the password either — clearing
-      // it would take dslrBooth offline until somebody walked to the booth.
-      if (value !== '') patch.dslrBoothPassword = value;
-      continue;
-    }
-
     // EXHAUSTIVENESS. `isSafeAgentConfigField` has already narrowed `key` to
     // `SafeAgentConfigField`, and the four branches above consume all four
     // members — so `key` is `never` here and this assignment compiles only
@@ -167,8 +158,6 @@ export function createCmsAgentRoutes(
         logLevel: typeof stored.logLevel === 'string' ? stored.logLevel : 'info',
         autoOpenDisplay: stored.autoOpenDisplay !== false,
         dslrBoothApiPort: typeof stored.dslrBoothApiPort === 'number' ? stored.dslrBoothApiPort : null,
-        // The value never leaves the database; only the fact that there is one.
-        passwordSet: typeof stored.dslrBoothPassword === 'string' && stored.dslrBoothPassword.length > 0,
         agentOnline: agent.isAgentOnline(),
         boothId: req.params.boothId,
         boothName: name,

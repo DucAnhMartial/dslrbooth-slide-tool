@@ -128,9 +128,9 @@ describe('LiveConfig — the Agent applies what it is given, in memory only (D-1
     })
   })
 
-  it('names its four safe fields and its four read-only ones, and they do not overlap', () => {
+  it('names its three safe fields and its four read-only ones, and they do not overlap', () => {
     expect([...SAFE_AGENT_CONFIG_FIELDS].sort()).toEqual(
-      ['autoOpenDisplay', 'dslrBoothApiPort', 'dslrBoothPassword', 'logLevel'],
+      ['autoOpenDisplay', 'dslrBoothApiPort', 'logLevel'],
     )
     expect([...READ_ONLY_AGENT_CONFIG_FIELDS].sort()).toEqual(
       ['extensionServiceWsToken', 'extensionServiceWsUrl', 'logDir', 'triggerServerPort'],
@@ -185,7 +185,7 @@ describe('The four safe fields actually take effect (D-16)', () => {
     expect(written.join('')).toContain('after-the-change')
   })
 
-  it('applies dslrBoothApiPort and dslrBoothPassword together — both reach the next API call', async () => {
+  it('applies dslrBoothApiPort from the wire but keeps the booth\'s own dslrBoothPassword', async () => {
     const stub = await startBoothStub()
     const client = new DslrBoothClient(BOOT_CONFIG.dslrBoothApiPort, BOOT_CONFIG.dslrBoothPassword)
     const live = new LiveConfig(BOOT_CONFIG, makeLogger(), {
@@ -195,11 +195,11 @@ describe('The four safe fields actually take effect (D-16)', () => {
     live.apply({ dslrBoothApiPort: stub.port, dslrBoothPassword: 'rotated-password' })
     await client.startSession('print')
 
-    expect(stub.urls[0]).toContain('password=rotated-password')
-    expect(stub.urls[0]).not.toContain('boot-password')
+    expect(stub.urls[0]).toContain('password=boot-password')
+    expect(stub.urls[0]).not.toContain('rotated-password')
   })
 
-  it('refuses an empty dslrBoothPassword rather than taking the booth offline', () => {
+  it('never takes dslrBoothPassword from the wire, empty or not (it is the booth PC\'s own setting)', () => {
     const logger = makeLogger()
     const live = new LiveConfig(BOOT_CONFIG, logger)
 
@@ -307,8 +307,8 @@ describe('The four read-only fields are structurally unreachable from the wire (
     expect(String(logger.warn.mock.calls[0][0])).toContain('somethingNobodyShipped')
   })
 
-  it('keeps the allow-list at exactly four names and excludes every read-only one', () => {
-    expect(SAFE_AGENT_CONFIG_FIELDS).toHaveLength(4)
+  it('keeps the allow-list at exactly three names and excludes every read-only one', () => {
+    expect(SAFE_AGENT_CONFIG_FIELDS).toHaveLength(3)
     expect(READ_ONLY_AGENT_CONFIG_FIELDS).toHaveLength(4)
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('extensionServiceWsUrl')).toBe(false)
     expect((SAFE_AGENT_CONFIG_FIELDS as readonly string[]).includes('extensionServiceWsToken')).toBe(false)
@@ -437,8 +437,8 @@ describe('Service → Agent message handling (D-17 round trip)', () => {
       logLevel: 'warn',
       autoOpenDisplay: false,
       dslrBoothApiPort: 1600,
-      dslrBoothPassword: 'from-the-cms',
+      dslrBoothPassword: 'boot-password',
     })
-    expect(h.logger.warn).toHaveBeenCalledTimes(2)
+    expect(h.logger.warn).toHaveBeenCalledTimes(3)
   })
 })

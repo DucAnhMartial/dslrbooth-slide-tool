@@ -52,10 +52,11 @@ describe('the CMS-managed fields are labelled as such (UAT-06)', () => {
     }
   })
 
-  it('names the four fields explicitly rather than deriving them from a form scrape', () => {
+  it('names the three fields explicitly rather than deriving them from a form scrape', () => {
     // A list built by walking the DOM would silently re-label whatever the
     // markup happened to contain.
-    expect(arrayLiteral('CMS_MANAGED_FIELDS')).toHaveLength(4)
+    expect(arrayLiteral('CMS_MANAGED_FIELDS')).toHaveLength(3)
+    expect(arrayLiteral('CMS_MANAGED_FIELDS')).not.toContain('dslrBoothPassword')
   })
 
   it('the notice says the CMS overwrites a local edit, and where to change it for good', () => {

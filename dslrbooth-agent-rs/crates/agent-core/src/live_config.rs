@@ -13,12 +13,9 @@ use tracing::{info, warn};
 use crate::config::{Config, LOG_LEVELS};
 
 /// Must equal `SAFE_AGENT_CONFIG_FIELDS` in mirror-request (pinned by tests/contract.rs).
-pub const SAFE_AGENT_CONFIG_FIELDS: [&str; 4] = [
-    "logLevel",
-    "autoOpenDisplay",
-    "dslrBoothApiPort",
-    "dslrBoothPassword",
-];
+pub const SAFE_AGENT_CONFIG_FIELDS: [&str; 3] = ["logLevel", "autoOpenDisplay", "dslrBoothApiPort"];
+// dslrBoothPassword is the booth PC's own setting, typed in the Agent; the CMS no
+// longer manages it (a stale CMS copy overwrote the right one, UAT 2026-12-01).
 /// Never accepted from the wire.
 pub const READ_ONLY_AGENT_CONFIG_FIELDS: [&str; 4] = [
     "extensionServiceWsUrl",
@@ -204,16 +201,6 @@ fn assign(values: &mut SafeAgentConfig, key: &str, value: &Value) -> bool {
                     false
                 }
             },
-        },
-        "dslrBoothPassword" => match value.as_str().filter(|s| !s.is_empty()) {
-            Some(pw) => {
-                values.dslr_booth_password = pw.to_string();
-                true
-            }
-            None => {
-                warn!("Ignored config field \"dslrBoothPassword\": expected a non-empty string");
-                false
-            }
         },
         _ => false,
     }

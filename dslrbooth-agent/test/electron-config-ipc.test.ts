@@ -487,12 +487,11 @@ describe('the safe-field allow-list is imported, not copied (D10-03, T-10-15)', 
     }
   })
 
-  it('both exported allow-lists still hold exactly their pre-phase members, in order', () => {
+  it('both exported allow-lists hold exactly their members, in order (dslrBoothPassword left the safe list, UAT 2026-12-01)', () => {
     expect([...SAFE_AGENT_CONFIG_FIELDS]).toEqual([
       'logLevel',
       'autoOpenDisplay',
       'dslrBoothApiPort',
-      'dslrBoothPassword',
     ])
     expect([...READ_ONLY_AGENT_CONFIG_FIELDS]).toEqual([
       'extensionServiceWsUrl',

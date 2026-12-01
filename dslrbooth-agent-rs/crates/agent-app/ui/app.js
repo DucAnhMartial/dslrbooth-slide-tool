@@ -9,7 +9,7 @@ const FIELDS = ['extensionServiceWsUrl', 'dslrBoothApiPort', 'triggerServerPort'
 const SECRET_FIELDS = ['extensionServiceWsToken', 'dslrBoothPassword']
 const PRESENCE = { extensionServiceWsToken: 'hasExtensionServiceWsToken', dslrBoothPassword: 'hasDslrBoothPassword' }
 // Mirrors SAFE_AGENT_CONFIG_FIELDS: the server overwrites these on every connect.
-const CMS_MANAGED = ['logLevel', 'autoOpenDisplay', 'dslrBoothApiPort', 'dslrBoothPassword']
+const CMS_MANAGED = ['logLevel', 'autoOpenDisplay', 'dslrBoothApiPort']
 const CMS_NOTICE = 'Do CMS quản lý: máy chủ ghi đè giá trị này mỗi lần relay kết nối. Muốn đổi lâu dài, sửa trong /cms/agent.'
 const LOG_CAP = 500
 

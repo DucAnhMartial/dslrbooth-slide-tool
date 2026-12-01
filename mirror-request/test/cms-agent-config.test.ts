@@ -16,7 +16,6 @@ import {
   AGENT_OFFLINE_NOTICE,
   AGENT_NO_PREVIOUS,
   AGENT_MANUAL_EDIT_NOTE,
-  AGENT_PASSWORD_SET,
 } from '../src/cms/cmsAgentPages';
 import {
   SAFE_AGENT_CONFIG_FIELDS,
@@ -136,40 +135,14 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     expect(res.text).toContain(AGENT_MANUAL_EDIT_NOTE);
   });
 
-  it('never renders the stored dslrBooth password back into the page', async () => {
+  it('has no dslrBooth password field: that password is set in the Agent, not the CMS', async () => {
     const h = build();
-    h.store.saveAgentConfig({
-      logLevel: 'info',
-      autoOpenDisplay: true,
-      dslrBoothApiPort: 1500,
-      dslrBoothPassword: 'the-real-booth-password',
-    });
-
     const res = await request(h.app).get('/cms/booths/default/agent').set('Cookie', h.cookie);
-
-    expect(res.text).not.toContain('the-real-booth-password');
-    expect(controlFor(res.text, 'dslrBoothPassword')).toContain('value=""');
-    // The operator still needs to know one is set — otherwise "leave empty to
-    // keep it" is indistinguishable from "there is nothing here".
-    expect(res.text).toContain(AGENT_PASSWORD_SET);
-  });
-
-  it('treats an empty password submission as "leave unchanged"', async () => {
-    const h = build();
-    h.store.saveAgentConfig({ dslrBoothApiPort: 1500, dslrBoothPassword: 'keep-me' });
-
-    const res = await request(h.app)
-      .post('/cms/api/booths/default/agent')
-      .set('Cookie', h.cookie)
-      .send({ logLevel: 'warn', autoOpenDisplay: true, dslrBoothApiPort: 1600, dslrBoothPassword: '' });
-
-    expect(res.status).toBe(200);
-    expect(h.store.getAgentConfig()).toEqual({
-      logLevel: 'warn',
-      autoOpenDisplay: true,
-      dslrBoothApiPort: 1600,
-      dslrBoothPassword: 'keep-me',
-    });
+    expect(res.text).not.toContain('name="dslrBoothPassword"');
+    expect(res.text).toContain('nhập trong Agent');
+    const save = await request(h.app).post('/cms/api/booths/default/agent').set('Cookie', h.cookie)
+      .send({ dslrBoothPassword: 'x' });
+    expect(save.status).toBe(400);
   });
 
   it('saves, rotates the prior value into previous, and sends exactly one bare reload_config', async () => {
@@ -343,7 +316,7 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
     await request(h.app)
       .post('/cms/api/booths/default/agent')
       .set('Cookie', h.cookie)
-      .send({ logLevel: 'warn', autoOpenDisplay: false, dslrBoothApiPort: 1700, dslrBoothPassword: 'persisted' });
+      .send({ logLevel: 'warn', autoOpenDisplay: false, dslrBoothApiPort: 1700 });
     h.store.close();
 
     const reopened = makeStore(file);
@@ -352,7 +325,6 @@ describe('CMS Agent configuration page (UI-02, D-16)', () => {
       logLevel: 'warn',
       autoOpenDisplay: false,
       dslrBoothApiPort: 1700,
-      dslrBoothPassword: 'persisted',
     });
   });
 });

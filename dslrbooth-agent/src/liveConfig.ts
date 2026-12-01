@@ -14,8 +14,9 @@ export const SAFE_AGENT_CONFIG_FIELDS = [
   'logLevel',
   'autoOpenDisplay',
   'dslrBoothApiPort',
-  'dslrBoothPassword',
 ] as const
+// dslrBoothPassword is the booth PC's own setting, typed here; the CMS no
+// longer manages it (a stale CMS copy overwrote the right one, UAT 2026-12-01).
 
 export type SafeAgentConfigField = (typeof SAFE_AGENT_CONFIG_FIELDS)[number]
 
@@ -220,17 +221,6 @@ export class LiveConfig {
           return false
         }
         this.values.dslrBoothApiPort = value
-        return true
-      }
-      case 'dslrBoothPassword': {
-        // An empty password is refused rather than applied: it is a value, and
-        // applying it would take dslrBooth offline until somebody walked to the
-        // booth. The value itself is never logged.
-        if (typeof value !== 'string' || value.length === 0) {
-          this.logger.warn('Ignored config field "dslrBoothPassword": expected a non-empty string')
-          return false
-        }
-        this.values.dslrBoothPassword = value
         return true
       }
     }

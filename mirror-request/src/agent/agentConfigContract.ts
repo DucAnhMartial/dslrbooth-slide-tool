@@ -20,8 +20,10 @@ export const SAFE_AGENT_CONFIG_FIELDS = [
   'logLevel',
   'autoOpenDisplay',
   'dslrBoothApiPort',
-  'dslrBoothPassword',
 ] as const;
+// dslrBoothPassword is NOT here: it is the booth PC's own setting, typed in the
+// Agent. A stale CMS copy used to overwrite the booth's correct password on
+// every connect (UAT 2026-12-01).
 
 export type SafeAgentConfigField = (typeof SAFE_AGENT_CONFIG_FIELDS)[number];
 
