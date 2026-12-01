@@ -47,6 +47,7 @@ export type CmsConfig = Pick<
       | 'CMS_LOGIN_RATE_LIMIT_WINDOW_MS'
       | 'CMS_LOGIN_RATE_LIMIT_MAX'
       | 'CMS_LOGIN_RATE_LIMIT_MAX_KEYS'
+      | 'PROXY_IP_WHITELIST'
     >
   >;
 
@@ -196,8 +197,20 @@ export function createCmsRouter(
    * password refresh their own budget, and with a single operator account the
    * legitimate rate is a few logins a day — nowhere near ten per quarter hour.
    */
+  // Behind the reverse proxy every login arrives from the proxy's address, so
+  // one operator's typos would lock out everyone. Only a peer listed in
+  // PROXY_IP_WHITELIST is trusted to name the real client (nginx X-Real-IP);
+  // from anyone else the header is ignored, so it cannot dodge the throttle.
+  const loginClient = (req: Request): string => {
+    const peer = clientIp(req);
+    const forwarded = req.headers['x-real-ip'];
+    return typeof forwarded === 'string' && forwarded.trim() && (cfg.PROXY_IP_WHITELIST ?? []).includes(peer)
+      ? forwarded.trim()
+      : peer;
+  };
+
   router.post('/login', (req: Request, res: Response, next: NextFunction) => {
-    const key = clientIp(req) || 'unknown';
+    const key = loginClient(req) || 'unknown';
     const currentTime = now();
     const { limited } = checkRateLimit(key, currentTime, loginLimitState, loginLimit);
 
@@ -231,14 +244,14 @@ export function createCmsRouter(
       // Never log the presented username or password — only the source
       // address, which the operator needs in order to spot a real intrusion
       // attempt (D-14, T-08-06).
-      log.warn(`Failed CMS login attempt from ${clientIp(req)}`);
+      log.warn(`Failed CMS login attempt from ${loginClient(req)}`);
       res.status(401).type('html').send(renderCmsLoginPage({ error: LOGIN_ERROR }));
       return;
     }
 
     const token = sessions.create(cfg.CMS_USERNAME);
     res.setHeader('Set-Cookie', buildSessionCookie(cookieName, token));
-    log.info(`CMS login succeeded from ${clientIp(req)}`);
+    log.info(`CMS login succeeded from ${loginClient(req)}`);
     // 303 so the browser re-issues the follow-up as a GET rather than
     // replaying the POST body at the dashboard.
     res.redirect(303, safeNextTarget(req.body?.next));
