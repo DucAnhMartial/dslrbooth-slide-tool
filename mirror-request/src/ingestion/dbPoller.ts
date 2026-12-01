@@ -271,7 +271,7 @@ export class DBPoller {
     // next slot instead of re-running (a 24 h scan) every 3 s.
     if (now - this.lastOverlapAt >= OVERLAP_EVERY_MS) {
       this.lastOverlapAt = now;
-      this.ingestRows(await readUnder(OVERLAP_MS));
+      this.ingestRows(await readUnder(OVERLAP_MS), true);
     }
     if (now - this.lastReconcileAt >= RECONCILE_EVERY_MS) {
       this.lastReconcileAt = now;
@@ -286,14 +286,15 @@ export class DBPoller {
     }
   }
 
-  private ingestRows(records: SourceRow[]): void {
+  /** `reread`: the overlap pass, where rows already ingested are the norm, not news. */
+  private ingestRows(records: SourceRow[], reread = false): void {
     for (const row of records) {
       if (!row.id || !row.name) {
         logger.warn(`DB poller skipped malformed source row: id=${row.id ?? '(missing)'} name=${row.name ? 'present' : '(missing)'}`);
         continue;
       }
       if (this.store.isProcessed(row.id)) {
-        logger.info(`DB poller reconciled ${row.id}: already ingested via mirror webhook, skipping`);
+        if (!reread) logger.info(`DB poller reconciled ${row.id}: already ingested via mirror webhook, skipping`);
         continue;
       }
       // STO-03 (audit H2): registration + processed_id + queue_job are one

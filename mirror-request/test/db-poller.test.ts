@@ -506,6 +506,29 @@ describe('D4: overlap re-read and hourly reconciliation', () => {
     poller.stop();
   });
 
+  it('an already-ingested row seen again by the minute overlap re-read is skipped without an info line', async () => {
+    // UAT 2026-12-01: the newest registration sat under the cursor and logged
+    // "already ingested via mirror webhook" once a minute, all day.
+    store.setCursor('registrations', CURSOR);
+    store.setCursor('registrations_floor', OLD_FLOOR);
+    store.markProcessed('seen-2');
+    let overlapReads = 0;
+    queryMock.mockImplementation(async ({ sql }: { sql: string }, params: unknown[]) => {
+      if (/registered_at <= \?/.test(sql) && params[0] === '2026-08-11 09:50:00') {
+        overlapReads += 1;
+        return [[row('seen-2', '2026-08-11 09:58:00.000000')]];
+      }
+      return [[]];
+    });
+    const infoSpy = vi.mocked(logger.info);
+
+    const poller = new DBPoller(3000, 50, store, dbConfig);
+    poller.start();
+    await vi.waitFor(() => expect(overlapReads).toBe(1));
+    poller.stop();
+    expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('seen-2'));
+  });
+
   it('the reconciliation runs hourly, not daily', async () => {
     vi.useFakeTimers();
     store.setCursor('registrations', CURSOR);
